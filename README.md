@@ -111,6 +111,18 @@ diwarnai dari sampul album. Ukuran tiap keadaan, warna, keburaman, dan garis tep
 
 Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
 
+## Perilaku bar
+
+Semuanya mati secara bawaan.
+
+- `[bar] auto_hide`: bar tersembunyi, muncul saat kursor menyentuh tepi atas.
+- `[bar] hide_on_maximized`: bar tersembunyi selama ada jendela dimaksimalkan di monitor itu.
+- `[bar] all_monitors` (kecualikan lewat `exclude_monitors`): bar di setiap monitor.
+- Ctrl+drag item status (bahasa, volume, baterai, Wi-Fi, cari) untuk mengubah urutan; seret ke bawah
+  keluar bar untuk menyembunyikannya. Hasilnya disimpan di `order.txt` di samping `config.toml`;
+  hapus file itu lalu Restart wictop untuk mengembalikan.
+- `[items] stats_cpu`, `stats_mem`, `stats_disk`, `stats_net`: sel statistik di bar (klik = Task Manager).
+
 ## Struktur
 
 | File | Isi |
@@ -138,6 +150,8 @@ Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
 | `src/bar/battery.rs` | baterai (WM_POWERBROADCAST) |
 | `src/bar/network.rs` | Wi-Fi / kabel (thread yang dibangunkan event) |
 | `src/bar/privacy.rs` | titik privasi kamera/mikrofon (notifikasi registry CapabilityAccessManager) |
+| `src/bar/secondary.rs` | strip pemicu tepi atas (`WictopEdge` untuk auto-hide) dan bar monitor sekunder (`all_monitors`) |
+| `src/bar/stats.rs` | sel statistik opsional CPU/MEM/SSD/jaringan (1 Hz hanya saat aktif & bar terlihat) |
 | `src/bar/clock.rs` | format jam ala strftime |
 | `src/pill/mod.rs` | jendela pill: timer, region klik, input |
 | `src/pill/state.rs` | mesin keadaan (event → keadaan + timer), masa tahan musik, peralihan isi (murni) |

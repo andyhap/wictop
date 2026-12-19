@@ -11,6 +11,10 @@ pub enum Item {
     App,
     /// Judul menu aplikasi ke-n.
     Title(u8),
+    StatCpu,
+    StatMem,
+    StatDisk,
+    StatNet,
     Input,
     Volume,
     Battery,
@@ -19,6 +23,76 @@ pub enum Item {
     Control,
     Privacy,
     Clock,
+}
+
+/// Urutan bawaan item status yang bisa dipindah dengan Ctrl+drag.
+pub const DEFAULT_ORDER: [Item; 5] = [
+    Item::Input,
+    Item::Volume,
+    Item::Battery,
+    Item::Wifi,
+    Item::Search,
+];
+
+pub fn is_movable(item: Item) -> bool {
+    DEFAULT_ORDER.contains(&item)
+}
+
+pub fn item_key(item: Item) -> Option<&'static str> {
+    match item {
+        Item::Input => Some("input"),
+        Item::Volume => Some("volume"),
+        Item::Battery => Some("battery"),
+        Item::Wifi => Some("wifi"),
+        Item::Search => Some("search"),
+        _ => None,
+    }
+}
+
+pub fn item_from_key(key: &str) -> Option<Item> {
+    match key.trim().to_ascii_lowercase().as_str() {
+        "input" => Some(Item::Input),
+        "volume" | "sound" => Some(Item::Volume),
+        "battery" => Some(Item::Battery),
+        "wifi" => Some(Item::Wifi),
+        "search" | "spotlight" => Some(Item::Search),
+        _ => None,
+    }
+}
+
+/// Susun urutan penuh item yang bisa dipindah dari daftar nama config (duplikat dibuang,
+/// item yang tidak disebut tetap ditaruh di belakang sesuai urutan bawaan).
+pub fn resolve_order(names: &[String]) -> Vec<Item> {
+    let mut out = Vec::with_capacity(DEFAULT_ORDER.len());
+    for name in names {
+        if let Some(item) = item_from_key(name) {
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
+    }
+    for item in DEFAULT_ORDER {
+        if !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// Pindahkan `item` ke posisi `target` dalam `order`; true bila urutan berubah.
+pub fn reorder_move(order: &mut Vec<Item>, item: Item, target: Item) -> bool {
+    if item == target {
+        return false;
+    }
+    let (Some(from), Some(to)) = (
+        order.iter().position(|&i| i == item),
+        order.iter().position(|&i| i == target),
+    ) else {
+        return false;
+    };
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    true
 }
 
 pub const BRAND_W: f32 = 41.0;
@@ -32,6 +106,8 @@ pub const CLOCK_PAD: f32 = 8.0;
 pub const STATUS_PAD: f32 = 10.0;
 /// Padding kiri/kanan titik privasi (kecil, duduk di antara Control Center dan jam).
 pub const PRIVACY_PAD: f32 = 5.0;
+/// Padding kiri/kanan sel statistik (celah total 4 pt antarsel).
+pub const STAT_PAD: f32 = 2.0;
 /// Jarak minimum dari ruang pill.
 pub const CENTER_GAP: f32 = 8.0;
 /// Nama aplikasi yang lebih sempit dari ini tidak ditampilkan sama sekali.
@@ -57,6 +133,7 @@ impl Slot {
             Item::App | Item::Title(_) => APP_PAD,
             Item::Clock => CLOCK_PAD,
             Item::Privacy => PRIVACY_PAD,
+            Item::StatCpu | Item::StatMem | Item::StatDisk | Item::StatNet => STAT_PAD,
             _ => STATUS_PAD,
         };
         (self.left + pad, self.right - pad)
@@ -129,6 +206,7 @@ pub fn arrange(r: &Request) -> Vec<Slot> {
         let pad = match item {
             Item::Clock => CLOCK_PAD,
             Item::Privacy => PRIVACY_PAD,
+            Item::StatCpu | Item::StatMem | Item::StatDisk | Item::StatNet => STAT_PAD,
             _ => STATUS_PAD,
         };
         let left = x - inner - 2.0 * pad;
@@ -314,5 +392,40 @@ mod tests {
         let slots = arrange(&r);
         let app = slots.iter().find(|s| s.item == Item::App).unwrap();
         assert_eq!(app.right, 200.0);
+    }
+
+    #[test]
+    fn order_resolution_and_reorder() {
+        let empty = resolve_order(&[]);
+        assert_eq!(empty, DEFAULT_ORDER);
+        let custom = resolve_order(&[
+            "wifi".into(),
+            "volume".into(),
+            "wifi".into(),
+            "bogus".into(),
+        ]);
+        assert_eq!(
+            custom,
+            vec![
+                Item::Wifi,
+                Item::Volume,
+                Item::Input,
+                Item::Battery,
+                Item::Search
+            ]
+        );
+        let mut o = empty;
+        assert!(reorder_move(&mut o, Item::Search, Item::Volume));
+        assert_eq!(
+            o,
+            vec![
+                Item::Input,
+                Item::Search,
+                Item::Volume,
+                Item::Battery,
+                Item::Wifi
+            ]
+        );
+        assert!(!reorder_move(&mut o, Item::Volume, Item::Volume));
     }
 }

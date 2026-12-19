@@ -10,6 +10,10 @@ inset_left = 6.0      # jarak tepi kiri ke logo
 inset_right = 10.0    # jarak tepi kanan ke jam
 highlight_radius = 3.0 # sudut sorotan item saat menunya terbuka
 logo = "wictop"       # "wictop" | "windows" (empat kotak)
+auto_hide = false     # sembunyikan bar otomatis (muncul saat kursor di tepi atas 120 ms)
+hide_on_maximized = false # sembunyikan bar saat ada jendela yang dimaksimalkan
+all_monitors = false  # tampilkan bar di semua monitor
+exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 
 [appearance]
 theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
@@ -83,6 +87,12 @@ privacy = true        # titik hijau (kamera) / oranye (mikrofon) saat dipakai
 clock = true
 app_menus = true      # judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi
 input_label = "country" # badge bahasa input: "country" ("A" untuk US, lainnya kode negara) | "language" ("EN")
+order = []            # urutan item status (Ctrl+drag di bar): ["input", "volume", "battery", "wifi", "search"]
+                      # hasil drag (urutan + item yang diseret keluar) disimpan di order.txt; hapus file itu untuk reset
+stats_cpu = false     # sel CPU % di bar (1 Hz hanya saat aktif & bar terlihat; klik = Task Manager)
+stats_mem = false     # sel MEM % di bar
+stats_disk = false    # sel SSD % di bar
+stats_net = false     # sel kecepatan jaringan di bar
 
 [clock]
 # %a %A hari (singkat/panjang), %d %e tanggal (01 / 1), %b %B bulan, %m bulan angka, %Y tahun,

@@ -13,6 +13,8 @@ mod network;
 mod paint;
 mod panels;
 pub(crate) mod privacy;
+mod secondary;
+mod stats;
 mod volume;
 
 use std::cell::{Cell, RefCell};
@@ -23,10 +25,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, HKL, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU,
-    VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT, VK_SPACE,
+    GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, HKL, VIRTUAL_KEY,
+    VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RWIN, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -59,6 +62,18 @@ const WM_PRIVACY: u32 = WM_APP + 8;
 const TIMER_CLOCK: usize = 1;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
+const TIMER_STATS: usize = 4;
+const TIMER_REVEAL: usize = 5;
+const TIMER_HIDE_POLL: usize = 6;
+const TIMER_HIDE: usize = 7;
+/// Tunda cek "ada jendela maksimal" sampai jendela berhenti bergerak.
+const TIMER_MAXIMIZED: usize = 8;
+const MAXIMIZED_MS: u32 = 150;
+/// Jendela depan berpindah/berubah ukuran (hanya saat `hide_on_maximized`).
+const WM_MOVED: u32 = WM_APP + 9;
+/// Jeda tampil/sembunyi auto-hide (spesifikasi 1.7).
+const REVEAL_MS: u32 = 120;
+const HIDE_MS: u32 = 400;
 /// Kombinasi tombol menunggu aplikasi di depan dan tombol fisik dilepas: 40 x 25 ms.
 const DELIVER_MS: u32 = 25;
 const DELIVER_TRIES: u32 = 40;
@@ -111,6 +126,21 @@ struct Bar {
 
     view: RefCell<View>,
     slots: RefCell<Vec<Slot>>,
+    /// Urutan item status yang bisa dipindah (Ctrl+drag).
+    order: RefCell<Vec<Item>>,
+    /// Sedang menyeret item dengan Ctrl+drag: (item, di luar bar = hapus).
+    reorder: Cell<Option<(Item, bool)>>,
+    stats_sampler: RefCell<stats::Sampler>,
+    stats_running: Cell<bool>,
+    edge: Option<secondary::EdgeTrigger>,
+    secondaries: RefCell<Vec<secondary::SecondaryBar>>,
+    /// Bar utama sedang dalam mode sembunyi (auto_hide atau hide_on_maximized).
+    hidden_mode: Cell<bool>,
+    /// Bar utama sedang ditampilkan sementara karena kursor di tepi atas.
+    revealed: Cell<bool>,
+    hide_pending: Cell<bool>,
+    /// Jendela bar asal klik (utama atau sekunder) untuk menambatkan menu/panel.
+    anchor_hwnd: Cell<HWND>,
     apps: RefCell<Apps>,
     /// Judul menu aplikasi aktif dan sumbernya, plus jendela pemilik menu Win32 asli.
     app_menus: RefCell<AppMenus>,
@@ -137,6 +167,7 @@ struct Bar {
     /// Kecerahan terakhir yang diterima (pemberitahuan pertama saat daftar tidak memicu HUD).
     brightness: Cell<Option<u8>>,
     _hooks: app::Hooks,
+    move_hooks: RefCell<Option<app::Hooks>>,
     _power: battery::Watch,
 }
 
@@ -180,6 +211,10 @@ pub fn run(config: Config) -> Result<bool> {
         .map(Rc::new);
         let theme = theme::read(config.appearance.theme);
         let look = theme::bar_look(&theme, &config.appearance, &config.text, false, None);
+        let order = load_order(&config.items.order);
+        let mut config = config;
+        apply_hidden(&mut config);
+        let edge = secondary::EdgeTrigger::new(hwnd);
         let bar = Box::new(Bar {
             hwnd,
             appbar: AppBar::new(hwnd),
@@ -196,6 +231,16 @@ pub fn run(config: Config) -> Result<bool> {
             wallpaper: Cell::new(None),
             view: RefCell::new(View::default()),
             slots: RefCell::new(Vec::new()),
+            order: RefCell::new(order),
+            reorder: Cell::new(None),
+            stats_sampler: RefCell::new(stats::Sampler::default()),
+            stats_running: Cell::new(false),
+            edge,
+            secondaries: RefCell::new(Vec::new()),
+            hidden_mode: Cell::new(false),
+            revealed: Cell::new(false),
+            hide_pending: Cell::new(false),
+            anchor_hwnd: Cell::new(hwnd),
             apps: RefCell::new(Apps::default()),
             app_menus: RefCell::new(AppMenus::default()),
             menu_window: Cell::new(HWND::default()),
@@ -212,6 +257,7 @@ pub fn run(config: Config) -> Result<bool> {
             restart: Cell::new(false),
             brightness: Cell::new(None),
             _hooks: app::hook(hwnd, WM_FOREGROUND),
+            move_hooks: RefCell::new(None),
             _power: battery::Watch::new(hwnd),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*bar as *const Bar as isize);
@@ -222,7 +268,9 @@ pub fn run(config: Config) -> Result<bool> {
         bar.refresh_volume();
         bar.refresh_battery();
         bar.apply();
-        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        if !bar.hidden_mode.get() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
         match pill::create(hwnd, &bar.gpu, &bar.config.borrow(), bar.volume.clone()) {
             Ok(pill) => bar.pill.set(pill),
             Err(e) => error_box(&format!("pill gagal dibuat: {}", e.message())),
@@ -260,7 +308,15 @@ impl Bar {
         self.restyle();
         self.refresh_app();
         self.tick_clock();
-        self.place();
+        let watch = self.config.borrow().bar.hide_on_maximized;
+        let hooks = watch.then(|| app::watch_moves(self.hwnd, WM_MOVED));
+        *self.move_hooks.borrow_mut() = hooks;
+        self.sync_visibility();
+        if !self.hidden_mode.get() {
+            self.place();
+        }
+        self.sync_monitors();
+        self.sync_stats_timer();
     }
 
     /// Baca ulang tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) dan warnai bar.
@@ -278,6 +334,9 @@ impl Bar {
             wallpaper,
         );
         backdrop::apply(self.hwnd, &look, config.bar.rounded);
+        for sec in self.secondaries.borrow().iter() {
+            sec.restyle(&look, config.bar.rounded);
+        }
         drop(config);
         self.theme.set(theme);
         self.look.set(look);
@@ -308,7 +367,13 @@ impl Bar {
                 px(c.bar.margin_side.min(400)),
             )
         };
-        let r = appbar::inset(self.appbar.reserve(height + top), top, side);
+        let r = if self.hidden_mode.get() {
+            // Mode sembunyi / tampil sementara: jangan memesan ruang AppBar.
+            let mon = appbar::primary_monitor();
+            appbar::inset(appbar::strip(mon, height + top), top, side)
+        } else {
+            appbar::inset(self.appbar.reserve(height + top), top, side)
+        };
         // SAFETY: hwnd milik kita.
         unsafe {
             let _ = SetWindowPos(
@@ -324,6 +389,226 @@ impl Bar {
         self.placing.set(false);
         self.draw();
         pill::bar_moved(self.pill.get());
+    }
+
+    /// Selaraskan mode sembunyi (auto_hide / hide_on_maximized) dengan AppBar dan EdgeTrigger.
+    fn sync_visibility(&self) {
+        let (auto_hide, hide_max) = {
+            let c = self.config.borrow();
+            (c.bar.auto_hide, c.bar.hide_on_maximized)
+        };
+        let mon = appbar::primary_monitor();
+        let want_hide = auto_hide || (hide_max && app::has_maximized_on(mon));
+        if want_hide == self.hidden_mode.get() {
+            return;
+        }
+        if want_hide {
+            // Jangan menyembunyikan selagi menu/panel/drag terbuka.
+            if menu::is_open() || menu::panel::is_open() || self.reorder.get().is_some() {
+                return;
+            }
+            self.hidden_mode.set(true);
+            self.revealed.set(false);
+            self.hide_pending.set(false);
+            self.kill(TIMER_REVEAL);
+            self.kill(TIMER_HIDE_POLL);
+            self.kill(TIMER_HIDE);
+            self.appbar.remove();
+            // Tetap terdaftar tanpa memesan ruang, supaya pemberitahuan fullscreen masih datang.
+            self.appbar.register(WM_APPBAR);
+            // SAFETY: hwnd milik kita.
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+            if let Some(edge) = &self.edge {
+                edge.show(mon);
+            }
+        } else {
+            self.hidden_mode.set(false);
+            self.revealed.set(false);
+            self.hide_pending.set(false);
+            self.kill(TIMER_REVEAL);
+            self.kill(TIMER_HIDE_POLL);
+            self.kill(TIMER_HIDE);
+            if let Some(edge) = &self.edge {
+                edge.hide();
+            }
+            self.appbar.register(WM_APPBAR);
+            self.place();
+            // SAFETY: hwnd milik kita.
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+        self.sync_stats_timer();
+    }
+
+    /// Tampilkan bar sementara saat kursor diam 120 ms di tepi atas (tanpa reservasi AppBar).
+    fn reveal_now(&self) {
+        self.kill(TIMER_REVEAL);
+        if !self.hidden_mode.get() || self.revealed.get() {
+            return;
+        }
+        self.revealed.set(true);
+        self.hide_pending.set(false);
+        if let Some(edge) = &self.edge {
+            edge.hide();
+        }
+        self.place();
+        // SAFETY: hwnd milik kita.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            SetTimer(Some(self.hwnd), TIMER_HIDE_POLL, 100, None);
+        }
+        pill::follow(self.pill.get(), true);
+        self.sync_stats_timer();
+    }
+
+    /// Cek apakah kursor sudah pergi di bawah bar + 12 pt (hanya berjalan saat bar tampil sementara).
+    fn poll_hide(&self) {
+        if !self.hidden_mode.get() || !self.revealed.get() {
+            self.kill(TIMER_HIDE_POLL);
+            self.kill(TIMER_HIDE);
+            self.hide_pending.set(false);
+            return;
+        }
+        let busy = menu::is_open()
+            || menu::panel::is_open()
+            || self.reorder.get().is_some()
+            || unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 };
+        let mut cur = POINT::default();
+        let outside = !busy
+            && self.bar_rect().is_some_and(|r| {
+                // SAFETY: struct keluaran lokal.
+                unsafe { GetCursorPos(&mut cur) }.is_ok()
+                    && cur.y > r.bottom + (12.0 * self.scale()).round() as i32
+            });
+        if outside {
+            if !self.hide_pending.replace(true) {
+                // SAFETY: timer pada jendela sendiri.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_HIDE, HIDE_MS, None);
+                }
+            }
+        } else if self.hide_pending.replace(false) {
+            self.kill(TIMER_HIDE);
+        }
+    }
+
+    fn hide_now(&self) {
+        self.kill(TIMER_HIDE);
+        self.hide_pending.set(false);
+        if !self.hidden_mode.get() || !self.revealed.get() {
+            return;
+        }
+        if menu::is_open() || menu::panel::is_open() || self.reorder.get().is_some() {
+            return;
+        }
+        self.revealed.set(false);
+        self.kill(TIMER_HIDE_POLL);
+        // SAFETY: hwnd milik kita.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+        if let Some(edge) = &self.edge {
+            edge.show(appbar::primary_monitor());
+        }
+        self.sync_stats_timer();
+    }
+
+    /// Selaraskan bar sekunder dengan monitor yang terpasang saat ini.
+    fn sync_monitors(&self) {
+        let config = self.config.borrow();
+        if !config.bar.all_monitors {
+            self.secondaries.borrow_mut().clear();
+            return;
+        }
+        let wanted: Vec<appbar::Monitor> = appbar::monitors()
+            .into_iter()
+            .filter(|m| {
+                !m.primary
+                    && !config
+                        .bar
+                        .exclude_monitors
+                        .iter()
+                        .any(|ex| ex.eq_ignore_ascii_case(&m.device))
+            })
+            .collect();
+        let mut list = self.secondaries.borrow_mut();
+        list.retain(|s| {
+            wanted
+                .iter()
+                .any(|m| m.device == s.device && m.rect == s.monitor)
+        });
+        for m in &wanted {
+            if !list.iter().any(|s| s.device == m.device) {
+                if let Some(sec) =
+                    secondary::SecondaryBar::new(self.hwnd, &self.gpu, m.device.clone(), m.rect)
+                {
+                    list.push(sec);
+                }
+            }
+        }
+        let look = self.look.get();
+        let view = self.view.borrow();
+        let order = self.order.borrow();
+        let fonts = self.fonts.borrow();
+        for sec in list.iter_mut() {
+            let sec_hidden = config.bar.auto_hide
+                || (config.bar.hide_on_maximized && app::has_maximized_on(sec.monitor));
+            sec.restyle(&look, config.bar.rounded);
+            sec.place(&config, sec_hidden);
+            if !sec_hidden {
+                if let Some(f) = fonts.as_ref() {
+                    sec.draw(&self.gpu, f, &config, &look, &view, &order);
+                }
+            }
+        }
+    }
+
+    fn bar_visible(&self) -> bool {
+        !self.hidden_mode.get() || self.revealed.get()
+    }
+
+    fn wants_stats(&self) -> bool {
+        let i = &self.config.borrow().items;
+        i.stats_cpu || i.stats_mem || i.stats_disk || i.stats_net
+    }
+
+    fn sync_stats_timer(&self) {
+        let want = self.wants_stats() && self.bar_visible();
+        if want == self.stats_running.get() {
+            return;
+        }
+        self.stats_running.set(want);
+        if want {
+            self.stats_sampler.borrow_mut().reset();
+            self.tick_stats();
+            // SAFETY: timer 1 Hz pada jendela sendiri (hanya saat stats aktif & bar terlihat).
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_STATS, 1000, None);
+            }
+        } else {
+            self.kill(TIMER_STATS);
+        }
+    }
+
+    fn tick_stats(&self) {
+        let (cpu, mem, disk, net) = {
+            let i = &self.config.borrow().items;
+            (i.stats_cpu, i.stats_mem, i.stats_disk, i.stats_net)
+        };
+        if !(cpu || mem || disk || net) || !self.bar_visible() {
+            self.sync_stats_timer();
+            return;
+        }
+        // SAFETY: tanpa prasyarat.
+        let now_ms = unsafe { GetTickCount64() };
+        let snap = self
+            .stats_sampler
+            .borrow_mut()
+            .sample(cpu, mem, disk, net, now_ms);
+        self.change(|v| v.stats = snap);
     }
 
     fn draw(&self) {
@@ -349,7 +634,8 @@ impl Bar {
         } else {
             0.0
         };
-        let slots = paint::arrange(fonts, &config, &view, width, center);
+        let order = self.order.borrow();
+        let slots = paint::arrange(fonts, &config, &view, &order, width, center);
         let look = self.look.get();
         let frame = Frame {
             config: &config,
@@ -357,6 +643,7 @@ impl Bar {
             view: &view,
             slots: &slots,
             open: self.open.get(),
+            dragging: self.reorder.get(),
             width,
             height,
             scale,
@@ -376,6 +663,11 @@ impl Bar {
             *slot = None;
         }
         *self.slots.borrow_mut() = slots;
+        if let Ok(mut secs) = self.secondaries.try_borrow_mut() {
+            for sec in secs.iter_mut() {
+                sec.draw(&self.gpu, fonts, &config, &look, &view, &order);
+            }
+        }
     }
 
     /// Ubah yang ditampilkan; gambar ulang hanya kalau ada yang berbeda.
@@ -415,6 +707,10 @@ impl Bar {
             self.change(|v| v.app = name);
         }
         self.refresh_input();
+        self.sync_visibility();
+        if self.config.borrow().bar.all_monitors && self.config.borrow().bar.hide_on_maximized {
+            self.sync_monitors();
+        }
     }
 
     fn refresh_input(&self) {
@@ -466,7 +762,9 @@ impl Bar {
 
     fn reload(&self) {
         match Config::load() {
-            Ok(config) => {
+            Ok(mut config) => {
+                apply_hidden(&mut config);
+                *self.order.borrow_mut() = load_order(&config.items.order);
                 *self.config.borrow_mut() = config;
                 self.apply();
                 pill::reconfigure(self.pill.get(), &self.config.borrow());
@@ -485,12 +783,130 @@ impl Bar {
     }
 
     fn button_down(&self, x: f32) {
+        self.anchor_hwnd.set(self.hwnd);
         // Judul menu asli yang belum siap dibatalkan oleh klik berikutnya.
         if self.pending_real.take().is_some() && !menu::is_open() {
             self.open.set(None);
             self.draw();
         }
         let item = self.hit(x);
+        if menu::panel::is_open() {
+            let open_tag = menu::panel::open_tag();
+            menu::panel::close();
+            if item.and_then(tag_of) == open_tag {
+                return;
+            }
+        }
+        let Some(item) = item else { return };
+        // Ctrl+drag pada item status yang bisa dipindah: ubah urutan (atau seret keluar untuk sembunyikan).
+        // SAFETY: tanpa prasyarat.
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
+        if ctrl && layout::is_movable(item) {
+            menu::close();
+            menu::panel::close();
+            self.reorder.set(Some((item, false)));
+            // SAFETY: hwnd milik kita.
+            unsafe {
+                SetCapture(self.hwnd);
+            }
+            self.draw();
+            return;
+        }
+        if has_panel(item) {
+            if let Some(tag) = tag_of(item) {
+                if menu::panel::recently_closed(tag) {
+                    return;
+                }
+            }
+            self.open_panel(item);
+        } else if has_menu(item) {
+            self.open_menu(item, false);
+        } else {
+            self.pressed.set(Some(item));
+        }
+    }
+
+    fn mouse_move(&self, lparam: LPARAM) {
+        let Some((drag_item, prev_rem)) = self.reorder.get() else {
+            return;
+        };
+        let scale = self.scale();
+        let x = (lparam.0 & 0xFFFF) as i16 as f32 / scale;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 / scale;
+        let bar_h = self.config.borrow().bar.height as f32;
+        let removing = y > bar_h + 18.0;
+        let mut changed = removing != prev_rem;
+        if !removing {
+            if let Some(target) = self.hit(x) {
+                if layout::is_movable(target)
+                    && layout::reorder_move(&mut self.order.borrow_mut(), drag_item, target)
+                {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.reorder.set(Some((drag_item, removing)));
+            self.draw();
+        }
+    }
+
+    fn finish_reorder(&self, apply: bool) {
+        let Some((item, removing)) = self.reorder.take() else {
+            return;
+        };
+        // SAFETY: melepas capture milik kita.
+        unsafe {
+            if GetCapture() == self.hwnd {
+                let _ = ReleaseCapture();
+            }
+        }
+        if apply {
+            if removing {
+                hide_item(&mut self.config.borrow_mut(), item);
+            }
+            save_order(&self.order.borrow(), removing.then_some(item));
+        }
+        self.draw();
+    }
+
+    fn button_up(&self, x: f32) {
+        if self.reorder.get().is_some() {
+            self.finish_reorder(true);
+            return;
+        }
+        let Some(item) = self.pressed.take() else {
+            return;
+        };
+        if self.hit(x) != Some(item) {
+            return;
+        }
+        self.run_simple_item(item);
+    }
+
+    fn run_simple_item(&self, item: Item) {
+        match item {
+            Item::Wifi => system::open("ms-availablenetworks:", None),
+            Item::Search => system::press_windows(KEY_SEARCH),
+            Item::Control => system::press_windows(KEY_QUICK_SETTINGS),
+            Item::Clock => system::press_windows(KEY_NOTIFICATIONS),
+            Item::StatCpu | Item::StatMem | Item::StatDisk | Item::StatNet => {
+                system::open("taskmgr.exe", None);
+            }
+            _ => {}
+        }
+    }
+
+    /// Klik di bar sekunder: tambatkan menu/panel pada monitor bar sekunder tersebut.
+    fn sec_down(&self, sec_hwnd: HWND, x_px: i32) {
+        let item = {
+            let secs = self.secondaries.borrow();
+            let Some(sec) = secs.iter().find(|s| s.hwnd == sec_hwnd) else {
+                return;
+            };
+            layout::hit(&sec.slots, x_px as f32 / sec.scale())
+        };
+        self.anchor_hwnd.set(sec_hwnd);
         if menu::panel::is_open() {
             let open_tag = menu::panel::open_tag();
             menu::panel::close();
@@ -513,19 +929,47 @@ impl Bar {
         }
     }
 
-    fn button_up(&self, x: f32) {
+    fn sec_up(&self, sec_hwnd: HWND, x_px: i32) {
         let Some(item) = self.pressed.take() else {
             return;
         };
-        if self.hit(x) != Some(item) {
-            return;
+        let hit = {
+            let secs = self.secondaries.borrow();
+            secs.iter()
+                .find(|s| s.hwnd == sec_hwnd)
+                .and_then(|s| layout::hit(&s.slots, x_px as f32 / s.scale()))
+        };
+        if hit == Some(item) {
+            self.run_simple_item(item);
         }
+    }
+
+    fn sec_context(&self, sec_hwnd: HWND, lparam: LPARAM) {
+        self.anchor_hwnd.set(sec_hwnd);
+        let mut p = POINT {
+            x: (lparam.0 & 0xFFFF) as i16 as i32,
+            y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
+        };
+        // SAFETY: hwnd milik kita.
+        let item = if unsafe { ScreenToClient(sec_hwnd, &mut p) }.as_bool() {
+            let secs = self.secondaries.borrow();
+            secs.iter()
+                .find(|s| s.hwnd == sec_hwnd)
+                .and_then(|s| layout::hit(&s.slots, p.x as f32 / s.scale()))
+        } else {
+            None
+        };
         match item {
-            Item::Wifi => system::open("ms-availablenetworks:", None),
-            Item::Search => system::press_windows(KEY_SEARCH),
-            Item::Control => system::press_windows(KEY_QUICK_SETTINGS),
-            Item::Clock => system::press_windows(KEY_NOTIFICATIONS),
-            _ => {}
+            Some(Item::Battery) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:batterysaver", None);
+            }
+            Some(Item::Volume) => {
+                menu::panel::close();
+                self.open_menu(Item::Volume, false);
+            }
+            _ => self.open_menu(Item::Brand, false),
         }
     }
 
@@ -562,18 +1006,6 @@ impl Bar {
         unsafe { GetWindowRect(self.hwnd, &mut window) }
             .ok()
             .map(|_| window)
-    }
-
-    /// Area sorotan item (piksel layar, setinggi bar).
-    fn item_rect(&self, slot: &Slot, bar: &RECT) -> Rect {
-        let scale = self.scale();
-        let (left, right) = layout::highlight(slot);
-        Rect {
-            left: bar.left + (left * scale).round() as i32,
-            top: bar.top,
-            right: bar.left + (right * scale).round() as i32,
-            bottom: bar.bottom,
-        }
     }
 
     fn target_now(&self) -> Target {
@@ -684,17 +1116,43 @@ impl Bar {
         self.show(Item::Title(i), m, b, keyboard);
     }
 
+    /// Rect, skala DPI, dan daftar slot untuk jendela bar asal klik (utama atau sekunder).
+    fn anchor_geometry(&self) -> Option<(RECT, f32, Vec<Slot>)> {
+        let h = self.anchor_hwnd.get();
+        if h != self.hwnd {
+            let secs = self.secondaries.borrow();
+            if let Some(sec) = secs.iter().find(|s| s.hwnd == h) {
+                let mut r = RECT::default();
+                // SAFETY: hwnd milik kita.
+                if unsafe { GetWindowRect(sec.hwnd, &mut r) }.is_ok() {
+                    return Some((r, sec.scale(), sec.slots.clone()));
+                }
+            }
+        }
+        Some((self.bar_rect()?, self.scale(), self.slots.borrow().clone()))
+    }
+
     fn show(&self, item: Item, m: menu::Menu, b: Builder, keyboard: bool) {
-        let Some(bar) = self.bar_rect() else { return };
-        let slots = self.slots.borrow().clone();
+        let Some((bar, scale, slots)) = self.anchor_geometry() else {
+            return;
+        };
         let Some(slot) = slots.iter().find(|s| s.item == item) else {
             return;
         };
-        let anchor = self.item_rect(slot, &bar);
+        let rect_of = |s: &Slot| {
+            let (left, right) = layout::highlight(s);
+            Rect {
+                left: bar.left + (left * scale).round() as i32,
+                top: bar.top,
+                right: bar.left + (right * scale).round() as i32,
+                bottom: bar.bottom,
+            }
+        };
+        let anchor = rect_of(slot);
         let zones = slots
             .iter()
             .filter(|s| layout::switchable(s.item))
-            .filter_map(|s| tag_of(s.item).map(|t| (self.item_rect(s, &bar), t)))
+            .filter_map(|s| tag_of(s.item).map(|t| (rect_of(s), t)))
             .collect();
         let config = self.config.borrow();
         let look = theme::menu_look(
@@ -735,13 +1193,15 @@ impl Bar {
     /// Buka panel status (Baterai, Suara).
     fn open_panel(&self, item: Item) {
         menu::close();
-        let Some(bar) = self.bar_rect() else { return };
-        let slots = self.slots.borrow().clone();
+        let Some((bar, scale, slots)) = self.anchor_geometry() else {
+            return;
+        };
         let Some(slot) = slots.iter().find(|s| s.item == item) else {
             return;
         };
-        let anchor = self.item_rect(slot, &bar);
-        let y = bar.bottom + (1.0 * self.scale()).round() as i32;
+        let (left, _) = layout::highlight(slot);
+        let anchor_left = bar.left + (left * scale).round() as i32;
+        let y = bar.bottom + (1.0 * scale).round() as i32;
         let config = self.config.borrow();
         let look = theme::panel_look(
             &self.theme.get(),
@@ -784,7 +1244,7 @@ impl Bar {
         let req = menu::panel::Request {
             owner: self.hwnd,
             tag,
-            x: anchor.left,
+            x: anchor_left,
             y,
             look,
             font,
@@ -1174,12 +1634,23 @@ impl Bar {
 
     fn timer(&self, id: usize) {
         match id {
+            TIMER_MAXIMIZED => {
+                self.kill(TIMER_MAXIMIZED);
+                self.sync_visibility();
+                if self.config.borrow().bar.all_monitors {
+                    self.sync_monitors();
+                }
+            }
             TIMER_CLOCK => self.tick_clock(),
             TIMER_INPUT => {
                 self.kill(TIMER_INPUT);
                 self.refresh_input();
             }
             TIMER_DELIVER => self.deliver(),
+            TIMER_STATS => self.tick_stats(),
+            TIMER_REVEAL => self.reveal_now(),
+            TIMER_HIDE_POLL => self.poll_hide(),
+            TIMER_HIDE => self.hide_now(),
             _ => {}
         }
     }
@@ -1222,6 +1693,74 @@ fn metrics(m: &crate::config::Menu) -> Metrics {
         highlight_radius: d.highlight_radius.min(radius),
         ..d
     }
+}
+
+/// Path file urutan item status (di folder yang sama dengan config.toml, agar komentar config utuh).
+fn order_path() -> std::path::PathBuf {
+    Config::path()
+        .parent()
+        .map(|d| d.join("order.txt"))
+        .unwrap_or_else(|| std::path::PathBuf::from("order.txt"))
+}
+
+fn load_order(from_config: &[String]) -> Vec<Item> {
+    if !from_config.is_empty() {
+        return layout::resolve_order(from_config);
+    }
+    if let Ok(text) = std::fs::read_to_string(order_path()) {
+        let names: Vec<String> = text
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        if !names.is_empty() {
+            return layout::resolve_order(&names);
+        }
+    }
+    layout::resolve_order(&[])
+}
+
+/// Item yang pernah diseret keluar bar: entri "-nama" di order.txt.
+fn hidden_keys(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c == ',' || c.is_whitespace())
+        .filter_map(|s| s.strip_prefix('-'))
+}
+
+fn apply_hidden(config: &mut Config) {
+    let Ok(text) = std::fs::read_to_string(order_path()) else {
+        return;
+    };
+    for item in hidden_keys(&text).filter_map(layout::item_from_key) {
+        hide_item(config, item);
+    }
+}
+
+fn hide_item(config: &mut Config, item: Item) {
+    match item {
+        Item::Input => config.items.input = false,
+        Item::Volume => config.items.volume = false,
+        Item::Battery => config.items.battery = false,
+        Item::Wifi => config.items.wifi = false,
+        Item::Search => config.items.search = false,
+        _ => {}
+    }
+}
+
+fn save_order(order: &[Item], removed: Option<Item>) {
+    let previous = std::fs::read_to_string(order_path()).unwrap_or_default();
+    let mut names: Vec<String> = order
+        .iter()
+        .filter_map(|&i| layout::item_key(i))
+        .map(str::to_string)
+        .collect();
+    let removed = removed.and_then(layout::item_key);
+    for key in hidden_keys(&previous).chain(removed) {
+        let entry = format!("-{key}");
+        if !names.contains(&entry) {
+            names.push(entry);
+        }
+    }
+    let _ = std::fs::write(order_path(), names.join(","));
 }
 
 fn syscommand(h: HWND, command: u32) {
@@ -1275,6 +1814,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 // Aplikasi fullscreen (game, video): bar mundur, lalu naik lagi.
                 ABN_FULLSCREENAPP => {
                     pill::fullscreen(bar.pill.get(), lparam.0 != 0);
+                    // Saat tersembunyi: pemicu di tepi atas tidak boleh menimpa aplikasi fullscreen.
+                    if bar.hidden_mode.get() {
+                        if lparam.0 != 0 {
+                            bar.hide_now();
+                        }
+                        if let Some(edge) = &bar.edge {
+                            if lparam.0 != 0 {
+                                edge.hide();
+                            } else {
+                                edge.show(appbar::primary_monitor());
+                            }
+                        }
+                    }
                     let z = if lparam.0 != 0 {
                         HWND_BOTTOM
                     } else {
@@ -1292,6 +1844,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_MOVED => {
+            SetTimer(Some(hwnd), TIMER_MAXIMIZED, MAXIMIZED_MS, None);
             LRESULT(0)
         }
         WM_FOREGROUND => {
@@ -1384,8 +1940,44 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.button_down(bar.client_x(lparam));
             LRESULT(0)
         }
+        WM_MOUSEMOVE => {
+            bar.mouse_move(lparam);
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             bar.button_up(bar.client_x(lparam));
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED => {
+            if bar.reorder.get().is_some() {
+                bar.finish_reorder(false);
+            }
+            LRESULT(0)
+        }
+        secondary::WM_EDGE_ENTER => {
+            if bar.hidden_mode.get() && !bar.revealed.get() {
+                SetTimer(Some(hwnd), TIMER_REVEAL, REVEAL_MS, None);
+            }
+            LRESULT(0)
+        }
+        secondary::WM_EDGE_LEAVE => {
+            bar.kill(TIMER_REVEAL);
+            LRESULT(0)
+        }
+        secondary::WM_SEC_DOWN => {
+            bar.sec_down(HWND(wparam.0 as *mut _), lparam.0 as i32);
+            LRESULT(0)
+        }
+        secondary::WM_SEC_UP => {
+            bar.sec_up(HWND(wparam.0 as *mut _), lparam.0 as i32);
+            LRESULT(0)
+        }
+        secondary::WM_SEC_CONTEXT => {
+            bar.sec_context(HWND(wparam.0 as *mut _), lparam);
+            LRESULT(0)
+        }
+        secondary::WM_SEC_APPBAR => {
+            bar.sync_monitors();
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
@@ -1438,7 +2030,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             menu::close();
             menu::panel::close();
-            bar.place();
+            bar.sync_visibility();
+            if !bar.hidden_mode.get() {
+                bar.place();
+            } else if !bar.revealed.get() {
+                if let Some(edge) = &bar.edge {
+                    edge.show(appbar::primary_monitor());
+                }
+            }
+            bar.sync_monitors();
             LRESULT(0)
         }
         WM_PAINT => {
@@ -1448,15 +2048,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         // Logoff/shutdown: proses bisa dimatikan tanpa WM_DESTROY.
         WM_ENDSESSION if wparam.0 != 0 => {
+            bar.secondaries.borrow_mut().clear();
             bar.appbar.remove();
+            appbar::release();
             LRESULT(0)
         }
         WM_DESTROY => {
             menu::close();
             menu::panel::close();
             bar.kill(TIMER_DELIVER);
+            bar.kill(TIMER_STATS);
+            bar.kill(TIMER_REVEAL);
+            bar.kill(TIMER_HIDE_POLL);
+            bar.kill(TIMER_HIDE);
+            bar.kill(TIMER_MAXIMIZED);
+            bar.move_hooks.borrow_mut().take();
+            bar.secondaries.borrow_mut().clear();
             pill::destroy(bar.pill.get());
             bar.appbar.remove();
+            appbar::release();
             let _ = DeregisterShellHookWindow(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
@@ -1469,10 +2079,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         _ if msg == bar.taskbar_created => {
             bar.appbar.forget();
-            bar.appbar.register(WM_APPBAR);
+            for sec in bar.secondaries.borrow().iter() {
+                sec.appbar.forget();
+            }
+            if !bar.hidden_mode.get() {
+                bar.appbar.register(WM_APPBAR);
+                bar.place();
+            }
+            bar.sync_monitors();
             let _ = DeregisterShellHookWindow(hwnd);
             let _ = RegisterShellHookWindow(hwnd);
-            bar.place();
             bar.refresh_app();
             LRESULT(0)
         }

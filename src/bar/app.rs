@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::core::{Owned, HSTRING, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -29,9 +32,10 @@ use windows::Win32::UI::Shell::{
     SIGDN_NORMALDISPLAY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, GA_ROOTOWNER, WINEVENT_OUTOFCONTEXT,
+    EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MOVESIZEEND, GA_ROOTOWNER, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS,
 };
 
@@ -58,6 +62,7 @@ const MENU_CLASS: &str = "#32768";
 
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static MESSAGE: AtomicU32 = AtomicU32::new(0);
+static MOVED: AtomicU32 = AtomicU32::new(0);
 
 /// Langganan WinEvent; dilepas saat di-drop.
 pub struct Hooks(Vec<HWINEVENTHOOK>);
@@ -69,6 +74,7 @@ pub fn hook(hwnd: HWND, message: u32) -> Hooks {
     let events = [
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_MINIMIZEEND,
+        EVENT_SYSTEM_MOVESIZEEND,
         EVENT_OBJECT_UNCLOAKED,
     ];
     Hooks(
@@ -101,6 +107,52 @@ impl Drop for Hooks {
                 let _ = UnhookWinEvent(h);
             }
         }
+    }
+}
+
+/// Maksimalkan lewat tombol tidak memicu peristiwa di `hook`; pantau perubahan posisi jendela
+/// depan. Sering sekali, jadi hanya dipasang saat `hide_on_maximized` aktif.
+pub fn watch_moves(hwnd: HWND, message: u32) -> Hooks {
+    TARGET.store(hwnd.0 as isize, Ordering::Relaxed);
+    MOVED.store(message, Ordering::Relaxed);
+    // SAFETY: callback statis, dipanggil di thread ini lewat message loop.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            None,
+            Some(on_moved),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    Hooks(vec![hook])
+}
+
+unsafe extern "system" fn on_moved(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    // Kursor dan kontrol di dalam jendela juga memicu peristiwa ini: hanya jendela depannya.
+    // SAFETY: tanpa prasyarat.
+    if object != 0 || child != 0 || hwnd != unsafe { GetForegroundWindow() } {
+        return;
+    }
+    let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
+    // SAFETY: pesan tanpa pointer.
+    unsafe {
+        let _ = PostMessageW(
+            Some(target),
+            MOVED.load(Ordering::Relaxed),
+            WPARAM(0),
+            LPARAM(0),
+        );
     }
 }
 
@@ -258,6 +310,44 @@ fn process_id(hwnd: HWND) -> u32 {
     // SAFETY: keluaran ke variabel lokal.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
+}
+
+/// True bila ada jendela aplikasi (bukan shell/wictop) yang dimaksimalkan dan terlihat di `monitor`.
+pub(crate) fn has_maximized_on(monitor: RECT) -> bool {
+    struct Probe {
+        monitor: RECT,
+        found: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        // SAFETY: lparam menunjuk Probe selama enumerasi sinkron.
+        let p = unsafe { &mut *(lparam.0 as *mut Probe) };
+        if !shown(hwnd) || !unsafe { IsZoomed(hwnd) }.as_bool() {
+            return true.into();
+        }
+        let cls = class_name(hwnd);
+        if SHELL_CLASSES.contains(&cls.as_str()) || cls.starts_with("Wictop") {
+            return true.into();
+        }
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let mon = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+        if unsafe { GetMonitorInfoW(mon, &mut info) }.as_bool() && info.rcMonitor == p.monitor {
+            p.found = true;
+            return false.into();
+        }
+        true.into()
+    }
+    let mut probe = Probe {
+        monitor,
+        found: false,
+    };
+    // SAFETY: probe hidup selama EnumWindows sinkron.
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM(&mut probe as *mut Probe as isize));
+    }
+    probe.found
 }
 
 /// Terlihat, tidak diminimalkan, berukuran, dan tidak disembunyikan DWM.

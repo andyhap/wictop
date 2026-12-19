@@ -33,6 +33,14 @@ pub struct Bar {
     pub highlight_radius: f32,
     /// Gambar logo di kiri bar.
     pub logo: Logo,
+    /// Sembunyikan bar otomatis; muncul saat kursor di tepi atas 120 ms.
+    pub auto_hide: bool,
+    /// Sembunyikan bar saat ada jendela yang dimaksimalkan di monitor itu.
+    pub hide_on_maximized: bool,
+    /// Tampilkan bar di semua monitor (bawaan: monitor utama saja).
+    pub all_monitors: bool,
+    /// Nama monitor yang dilewati saat `all_monitors = true` (mis. "\\\\.\\DISPLAY2").
+    pub exclude_monitors: Vec<String>,
 }
 
 impl Default for Bar {
@@ -46,6 +54,10 @@ impl Default for Bar {
             inset_right: 10.0,
             highlight_radius: 3.0,
             logo: Logo::Wictop,
+            auto_hide: false,
+            hide_on_maximized: false,
+            all_monitors: false,
+            exclude_monitors: Vec::new(),
         }
     }
 }
@@ -292,7 +304,7 @@ impl Default for Text {
 }
 
 /// Item bar yang ditampilkan.
-#[derive(Deserialize, Clone, Copy)]
+#[derive(Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Items {
     pub brand: bool,
@@ -311,6 +323,13 @@ pub struct Items {
     pub app_menus: bool,
     /// Isi badge bahasa input: kode negara ("A" untuk US) atau kode bahasa.
     pub input_label: InputLabel,
+    /// Urutan item status yang bisa dipindah (Ctrl+drag): input, volume, battery, wifi, search.
+    pub order: Vec<String>,
+    /// Sel statistik sistem di bar (bawaan mati; hanya diukur 1 Hz saat aktif & bar terlihat).
+    pub stats_cpu: bool,
+    pub stats_mem: bool,
+    pub stats_disk: bool,
+    pub stats_net: bool,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -337,6 +356,11 @@ impl Default for Items {
             clock: true,
             app_menus: true,
             input_label: InputLabel::Country,
+            order: Vec::new(),
+            stats_cpu: false,
+            stats_mem: false,
+            stats_disk: false,
+            stats_net: false,
         }
     }
 }

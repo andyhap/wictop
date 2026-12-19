@@ -1,19 +1,64 @@
-//! Reservasi ruang di tepi atas monitor utama lewat SHAppBarMessage. Taskbar/dock bawah tidak disentuh.
+//! Reservasi ruang di tepi atas monitor lewat SHAppBarMessage. Taskbar/dock bawah tidak disentuh.
+//! Mendukung banyak monitor; semua AppBar terdaftar dicatat dalam tabel atomik tetap agar
+//! panic hook dan setiap jalur keluar selalu melepas semua reservasi.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
+    MONITORINFOEXW, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_TOP, ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
     ABM_WINDOWPOSCHANGED, APPBARDATA,
 };
 
-/// HWND yang sedang terdaftar, untuk dilepas dari panic hook.
-static REGISTERED: AtomicIsize = AtomicIsize::new(0);
+use crate::system::from_wide;
+
+/// Hingga 16 HWND AppBar terdaftar (tanpa mutex: aman dari panic hook).
+const MAX_BARS: usize = 16;
+static REGISTERED: [AtomicIsize; MAX_BARS] = [const { AtomicIsize::new(0) }; MAX_BARS];
+
+/// Informasi satu monitor yang terpasang.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Monitor {
+    pub rect: RECT,
+    pub primary: bool,
+    pub device: String,
+}
+
+fn track(hwnd: HWND) {
+    let raw = hwnd.0 as isize;
+    if raw == 0 {
+        return;
+    }
+    for slot in &REGISTERED {
+        if slot.load(Ordering::Relaxed) == raw {
+            return;
+        }
+    }
+    for slot in &REGISTERED {
+        if slot
+            .compare_exchange(0, raw, Ordering::SeqCst, Ordering::Relaxed)
+            .is_ok()
+        {
+            return;
+        }
+    }
+}
+
+fn untrack(hwnd: HWND) {
+    let raw = hwnd.0 as isize;
+    if raw == 0 {
+        return;
+    }
+    for slot in &REGISTERED {
+        let _ = slot.compare_exchange(raw, 0, Ordering::SeqCst, Ordering::Relaxed);
+    }
+}
 
 fn data(hwnd: HWND) -> APPBARDATA {
     APPBARDATA {
@@ -48,7 +93,7 @@ impl AppBar {
             let ok = send(ABM_NEW, &mut d) != 0;
             self.registered.set(ok);
             if ok {
-                REGISTERED.store(self.hwnd.0 as isize, Ordering::SeqCst);
+                track(self.hwnd);
             }
         }
         self.registered.get()
@@ -57,11 +102,16 @@ impl AppBar {
     /// Explorer yang restart sudah lupa semua AppBar: buang status lokal lalu daftar ulang.
     pub fn forget(&self) {
         self.registered.set(false);
+        untrack(self.hwnd);
     }
 
-    /// Memesan strip setinggi `height` piksel fisik dan mengembalikan area yang diberikan shell.
+    /// Memesan strip setinggi `height` piksel fisik di monitor utama.
     pub fn reserve(&self, height: i32) -> RECT {
-        let monitor = primary_monitor();
+        self.reserve_on(primary_monitor(), height)
+    }
+
+    /// Memesan strip setinggi `height` piksel fisik di monitor `monitor`.
+    pub fn reserve_on(&self, monitor: RECT, height: i32) -> RECT {
         let mut d = data(self.hwnd);
         d.uEdge = ABE_TOP;
         d.rc = strip(monitor, height);
@@ -93,7 +143,8 @@ impl AppBar {
 
     pub fn remove(&self) {
         if self.registered.replace(false) {
-            release();
+            untrack(self.hwnd);
+            send(ABM_REMOVE, &mut data(self.hwnd));
         }
     }
 }
@@ -104,15 +155,47 @@ impl Drop for AppBar {
     }
 }
 
-/// Aman dipanggil berkali-kali.
+/// Lepas semua AppBar terdaftar (dipanggil dari panic hook). Aman dipanggil berkali-kali.
 pub fn release() {
-    let hwnd = REGISTERED.swap(0, Ordering::SeqCst);
-    if hwnd != 0 {
-        send(ABM_REMOVE, &mut data(HWND(hwnd as *mut _)));
+    for slot in &REGISTERED {
+        let hwnd = slot.swap(0, Ordering::SeqCst);
+        if hwnd != 0 {
+            send(ABM_REMOVE, &mut data(HWND(hwnd as *mut _)));
+        }
     }
 }
 
-fn primary_monitor() -> RECT {
+/// Daftar semua monitor yang terpasang saat ini.
+pub fn monitors() -> Vec<Monitor> {
+    unsafe extern "system" fn visit(hmon: HMONITOR, _: HDC, _: *mut RECT, lparam: LPARAM) -> BOOL {
+        // SAFETY: lparam menunjuk Vec<Monitor> milik pemanggil selama enumerasi sinkron.
+        let out = unsafe { &mut *(lparam.0 as *mut Vec<Monitor>) };
+        let mut info = MONITORINFOEXW::default();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(hmon, &mut info.monitorInfo as *mut MONITORINFO) }.as_bool() {
+            const MONITORINFOF_PRIMARY: u32 = 1;
+            out.push(Monitor {
+                rect: info.monitorInfo.rcMonitor,
+                primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
+                device: from_wide(&info.szDevice),
+            });
+        }
+        true.into()
+    }
+    let mut out = Vec::new();
+    // SAFETY: `out` hidup selama enumerasi sinkron.
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(visit),
+            LPARAM(&mut out as *mut Vec<Monitor> as isize),
+        );
+    }
+    out
+}
+
+pub fn primary_monitor() -> RECT {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
@@ -126,7 +209,7 @@ fn primary_monitor() -> RECT {
 }
 
 /// Strip selebar `area` mulai dari tepi atasnya.
-fn strip(area: RECT, height: i32) -> RECT {
+pub fn strip(area: RECT, height: i32) -> RECT {
     RECT {
         bottom: area.top + height,
         ..area

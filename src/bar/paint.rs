@@ -31,6 +31,7 @@ use super::battery::{self, Badge, Status, Tint};
 use super::layout::{self, Item, Request, Slot};
 use super::network::Net;
 use super::privacy::Privacy;
+use super::stats;
 use super::volume::{self, Speaker};
 use crate::config::{Config, Logo, Rgb};
 use crate::render::{color, font_family};
@@ -42,6 +43,8 @@ const SEARCH_SIZE: f32 = 14.0;
 const WIFI_W: f32 = 16.0;
 const CONTROL_W: f32 = 16.0;
 const BATTERY_W: f32 = 24.5;
+const STAT_W: f32 = 30.0;
+const STAT_NET_W: f32 = 46.0;
 const BADGE_H: f32 = 15.0;
 const BADGE_PAD: f32 = 3.5;
 const ICON_SEARCH: &str = "\u{E721}";
@@ -61,6 +64,7 @@ pub struct View {
     pub battery: Option<Status>,
     pub net: Net,
     pub privacy: Privacy,
+    pub stats: stats::Snapshot,
     pub clock: String,
 }
 
@@ -73,6 +77,9 @@ pub struct Fonts {
     badge: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     search: IDWriteTextFormat,
+    stat_label: IDWriteTextFormat,
+    stat_value: IDWriteTextFormat,
+    stat_net: IDWriteTextFormat,
 }
 
 impl Fonts {
@@ -117,6 +124,9 @@ impl Fonts {
                 badge: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, center)?,
                 icon: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, ICON_SIZE, lead)?,
                 search: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, SEARCH_SIZE, lead)?,
+                stat_label: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 7.5, center)?,
+                stat_value: format(&text, DWRITE_FONT_WEIGHT_MEDIUM, 10.5, center)?,
+                stat_net: format(&text, DWRITE_FONT_WEIGHT_NORMAL, 9.0, lead)?,
                 factory,
             })
         }
@@ -142,29 +152,52 @@ fn percent_text(s: &Status) -> String {
 }
 
 /// Susun item yang aktif di bar selebar `width` dengan ruang pill `center` di tengah.
-pub fn arrange(fonts: &Fonts, config: &Config, view: &View, width: f32, center: f32) -> Vec<Slot> {
-    let on = config.items;
+pub fn arrange(
+    fonts: &Fonts,
+    config: &Config,
+    view: &View,
+    order: &[Item],
+    width: f32,
+    center: f32,
+) -> Vec<Slot> {
+    let on = &config.items;
     let mut right = Vec::new();
-    if on.input && !view.input.is_empty() {
-        let text = fonts.measure(&view.input, &fonts.badge);
-        right.push((Item::Input, (text + 2.0 * BADGE_PAD).max(BADGE_H)));
+    // Sel statistik sistem di kiri item status yang bisa dipindah (spesifikasi 1.3).
+    if on.stats_cpu {
+        right.push((Item::StatCpu, STAT_W));
     }
-    if on.volume && view.speaker.is_some() {
-        right.push((Item::Volume, ICON_SIZE));
+    if on.stats_mem {
+        right.push((Item::StatMem, STAT_W));
     }
-    if let Some(b) = view.battery.as_ref().filter(|_| on.battery) {
-        let text = if on.battery_percent {
-            fonts.measure(&percent_text(b), &fonts.small) + 4.0
-        } else {
-            0.0
-        };
-        right.push((Item::Battery, BATTERY_W + text));
+    if on.stats_disk {
+        right.push((Item::StatDisk, STAT_W));
     }
-    if on.wifi {
-        right.push((Item::Wifi, WIFI_W));
+    if on.stats_net {
+        right.push((Item::StatNet, STAT_NET_W));
     }
-    if on.search {
-        right.push((Item::Search, SEARCH_SIZE));
+    for &item in order {
+        match item {
+            Item::Input if on.input && !view.input.is_empty() => {
+                let text = fonts.measure(&view.input, &fonts.badge);
+                right.push((Item::Input, (text + 2.0 * BADGE_PAD).max(BADGE_H)));
+            }
+            Item::Volume if on.volume && view.speaker.is_some() => {
+                right.push((Item::Volume, ICON_SIZE));
+            }
+            Item::Battery => {
+                if let Some(b) = view.battery.as_ref().filter(|_| on.battery) {
+                    let text = if on.battery_percent {
+                        fonts.measure(&percent_text(b), &fonts.small) + 4.0
+                    } else {
+                        0.0
+                    };
+                    right.push((Item::Battery, BATTERY_W + text));
+                }
+            }
+            Item::Wifi if on.wifi => right.push((Item::Wifi, WIFI_W)),
+            Item::Search if on.search => right.push((Item::Search, SEARCH_SIZE)),
+            _ => {}
+        }
     }
     if on.control_center {
         right.push((Item::Control, CONTROL_W));
@@ -202,6 +235,8 @@ pub struct Frame<'a> {
     pub view: &'a View,
     pub slots: &'a [Slot],
     pub open: Option<Item>,
+    /// Item yang sedang diseret Ctrl+drag; (item, di luar bar = akan dihapus).
+    pub dragging: Option<(Item, bool)>,
     pub width: f32,
     pub height: f32,
     pub scale: f32,
@@ -244,6 +279,17 @@ pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
             );
         }
         for slot in f.slots {
+            if let Some((drag, removing)) = f.dragging {
+                if slot.item == drag {
+                    let (dl, dr) = layout::highlight(slot);
+                    let col = if removing { RED } else { look.text.0 };
+                    p.paint(col, if removing { 0.30 } else { look.highlight });
+                    p.fill(
+                        rect(dl, 0.0, dr - dl, f.height),
+                        f.config.bar.highlight_radius.max(0.0),
+                    );
+                }
+            }
             p.item(slot, f)?;
         }
     }
@@ -361,6 +407,10 @@ impl Painter<'_> {
                     self.text(title, &self.fonts.title, left, right + 1.0);
                 }
             }
+            Item::StatCpu => self.stat_cell("CPU", view.stats.cpu, left, right),
+            Item::StatMem => self.stat_cell("MEM", view.stats.mem, left, right),
+            Item::StatDisk => self.stat_cell("SSD", view.stats.disk, left, right),
+            Item::StatNet => self.stat_net(&view.stats.net_down, &view.stats.net_up, left, right),
             Item::Input => self.badge(&view.input, left, right, middle),
             Item::Volume => {
                 self.fg(1.0);
@@ -451,6 +501,75 @@ impl Painter<'_> {
             let x = cx + dx * (side + gap / 2.0) + (1.0 + dx) * gap / 2.0;
             let y = cy + dy * (side + gap / 2.0) + (1.0 + dy) * gap / 2.0;
             self.fill(rect(x, y, side, side), 0.0);
+        }
+    }
+
+    /// Sel statistik 2 baris: label 7.5 semibold di atas nilai 10.5 (spesifikasi 1.3).
+    fn stat_cell(&self, label: &str, value: Option<u8>, left: f32, right: f32) {
+        let mid = self.height / 2.0;
+        self.fg(0.60);
+        let top = rect(left, (mid - 10.5).max(0.0), right - left, 10.0);
+        let wide_l: Vec<u16> = label.encode_utf16().collect();
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawText(
+                &wide_l,
+                &self.fonts.stat_label,
+                &top,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        self.fg(1.0);
+        let val = value.map_or_else(|| "—".into(), |v| format!("{v}%"));
+        let bot = rect(left, mid - 1.5, right - left, 12.0);
+        let wide_v: Vec<u16> = val.encode_utf16().collect();
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawText(
+                &wide_v,
+                &self.fonts.stat_value,
+                &bot,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+
+    /// Sel jaringan 2 baris 9 pt ("↓ x" / "↑ y").
+    fn stat_net(&self, down: &str, up: &str, left: f32, right: f32) {
+        let mid = self.height / 2.0;
+        let d = format!("↓ {down}");
+        let u = format!("↑ {up}");
+        let wide_d: Vec<u16> = d.encode_utf16().collect();
+        let wide_u: Vec<u16> = u.encode_utf16().collect();
+        let r_top = rect(left, (mid - 10.5).max(0.0), right - left, 11.0);
+        let r_bot = rect(left, mid - 0.5, right - left, 11.0);
+        self.fg(0.95);
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawText(
+                &wide_d,
+                &self.fonts.stat_net,
+                &r_top,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+        self.fg(0.70);
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawText(
+                &wide_u,
+                &self.fonts.stat_net,
+                &r_bot,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
         }
     }
 
