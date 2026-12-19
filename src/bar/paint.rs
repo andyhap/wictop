@@ -41,6 +41,7 @@ use crate::theme::BarLook;
 const ICON_SIZE: f32 = 15.0;
 const SEARCH_SIZE: f32 = 14.0;
 const WIFI_W: f32 = 16.0;
+const BT_W: f32 = 14.0;
 const CONTROL_W: f32 = 16.0;
 const BATTERY_W: f32 = 24.5;
 const STAT_W: f32 = 30.0;
@@ -49,6 +50,12 @@ const BADGE_H: f32 = 15.0;
 const BADGE_PAD: f32 = 3.5;
 const ICON_SEARCH: &str = "\u{E721}";
 const ICON_ETHERNET: &str = "\u{E839}";
+const ICON_BLUETOOTH: &str = "\u{E702}";
+const ICON_FOCUS: &str = "\u{E708}";
+const ICON_TRAY: &str = "\u{E76C}";
+const FOCUS_W: f32 = 14.0;
+const TRAY_W: f32 = 14.0;
+const INDIGO: Rgb = Rgb(0x5E, 0x5C, 0xE6);
 const RED: Rgb = Rgb(0xFF, 0x45, 0x3A);
 const YELLOW: Rgb = Rgb(0xFF, 0xD6, 0x0A);
 
@@ -65,6 +72,11 @@ pub struct View {
     pub net: Net,
     pub privacy: Privacy,
     pub stats: stats::Snapshot,
+    pub focus_active: bool,
+    /// `(ikon, suhu mis. "29°", warna)` saat `[items] weather = true`.
+    pub weather: Option<(&'static str, String, Rgb)>,
+    /// Baris lirik aktif di bar saat `[items] lyrics = true`.
+    pub lyric: String,
     pub clock: String,
 }
 
@@ -162,6 +174,11 @@ pub fn arrange(
 ) -> Vec<Slot> {
     let on = &config.items;
     let mut right = Vec::new();
+    // Baris lirik di kiri item kanan (maks 260 pt, spesifikasi 1.2).
+    if on.lyrics && !view.lyric.is_empty() {
+        let lw = fonts.measure(&view.lyric, &fonts.small).min(260.0);
+        right.push((Item::Lyrics, lw));
+    }
     // Sel statistik sistem di kiri item status yang bisa dipindah (spesifikasi 1.3).
     if on.stats_cpu {
         right.push((Item::StatCpu, STAT_W));
@@ -175,11 +192,27 @@ pub fn arrange(
     if on.stats_net {
         right.push((Item::StatNet, STAT_NET_W));
     }
+    if on.tray_icons == crate::config::TrayMode::Grouped {
+        right.push((Item::TrayOverflow, TRAY_W));
+    }
     for &item in order {
         match item {
+            Item::Focus => {
+                let show = match on.focus {
+                    crate::config::FocusVisibility::Always => true,
+                    crate::config::FocusVisibility::WhenActive => view.focus_active,
+                    crate::config::FocusVisibility::Off => false,
+                };
+                if show {
+                    right.push((Item::Focus, FOCUS_W));
+                }
+            }
             Item::Input if on.input && !view.input.is_empty() => {
                 let text = fonts.measure(&view.input, &fonts.badge);
                 right.push((Item::Input, (text + 2.0 * BADGE_PAD).max(BADGE_H)));
+            }
+            Item::Bluetooth if on.bluetooth => {
+                right.push((Item::Bluetooth, BT_W));
             }
             Item::Volume if on.volume && view.speaker.is_some() => {
                 right.push((Item::Volume, ICON_SIZE));
@@ -204,6 +237,15 @@ pub fn arrange(
     }
     if on.privacy && view.privacy != Privacy::None {
         right.push((Item::Privacy, 6.0));
+    }
+    if on.weather {
+        let temp_txt = view
+            .weather
+            .as_ref()
+            .map(|(_, t, _)| t.as_str())
+            .unwrap_or("—");
+        let w = 17.0 + 3.0 + fonts.measure(temp_txt, &fonts.small);
+        right.push((Item::Weather, w));
     }
     if on.clock {
         right.push((Item::Clock, fonts.measure(&view.clock, &fonts.clock)));
@@ -407,11 +449,31 @@ impl Painter<'_> {
                     self.text(title, &self.fonts.title, left, right + 1.0);
                 }
             }
+            Item::Lyrics => {
+                self.fg(0.92);
+                self.text(&view.lyric, &self.fonts.small, left, right + 1.0);
+            }
             Item::StatCpu => self.stat_cell("CPU", view.stats.cpu, left, right),
             Item::StatMem => self.stat_cell("MEM", view.stats.mem, left, right),
             Item::StatDisk => self.stat_cell("SSD", view.stats.disk, left, right),
             Item::StatNet => self.stat_net(&view.stats.net_down, &view.stats.net_up, left, right),
+            Item::TrayOverflow => {
+                self.fg(1.0);
+                self.glyph(ICON_TRAY, &self.fonts.icon, left, right + 2.0);
+            }
+            Item::Focus => {
+                if view.focus_active {
+                    self.paint(INDIGO, 1.0);
+                } else {
+                    self.fg(1.0);
+                }
+                self.glyph(ICON_FOCUS, &self.fonts.icon, left, right + 2.0);
+            }
             Item::Input => self.badge(&view.input, left, right, middle),
+            Item::Bluetooth => {
+                self.fg(1.0);
+                self.glyph(ICON_BLUETOOTH, &self.fonts.icon, left, right + 2.0);
+            }
             Item::Volume => {
                 self.fg(1.0);
                 let glyph = volume::glyph(view.speaker.unwrap_or_default());
@@ -452,6 +514,24 @@ impl Painter<'_> {
                         self.dc.FillEllipse(&dot, &self.brush);
                     }
                 }
+            }
+            Item::Weather => {
+                let (icon, txt, col) = match &view.weather {
+                    Some((ic, t, c)) => (*ic, t.as_str(), Some(*c)),
+                    None => ("\u{E753}", "—", None),
+                };
+                if f.config.weather.colored_icons {
+                    if let Some(c) = col {
+                        self.paint(c, 1.0);
+                    } else {
+                        self.fg(1.0);
+                    }
+                } else {
+                    self.fg(1.0);
+                }
+                self.glyph(icon, &self.fonts.icon, left, left + 17.0);
+                self.fg(1.0);
+                self.text(txt, &self.fonts.small, left + 19.0, right + 1.0);
             }
             Item::Clock => {
                 self.fg(1.0);

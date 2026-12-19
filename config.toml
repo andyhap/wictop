@@ -16,6 +16,7 @@ all_monitors = false  # tampilkan bar di semua monitor
 exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 
 [appearance]
+look = "sequoia"      # "sequoia" (bawaan) | "tahoe" (radius lebih besar & tepi kaca terang)
 theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
 backdrop = "acrylic"  # "acrylic" | "mica" | "none" (tanpa latar; warna teks ikut wallpaper)
 color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)
@@ -40,6 +41,7 @@ timer = true          # tab Timer di panel pill
 clipboard = true      # tab Clipboard (di RAM saja; false = tidak pernah membaca clipboard)
 shelf = true          # tab Shelf (rak referensi file)
 system = true         # tab System (CPU/RAM/jaringan, hanya diukur saat tab terbuka)
+lyrics = false        # lirik tersinkron di pemutar pill (bawaan mati)
 style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
 open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
 color = "#000000"
@@ -81,6 +83,11 @@ volume = true
 battery = true        # otomatis hilang kalau tidak ada baterai
 battery_percent = false
 wifi = true
+bluetooth = false     # ikon & panel Bluetooth di bar (bawaan mati)
+focus = "when_active" # ikon Focus di bar: "always" | "when_active" (bawaan) | "off"
+weather = false       # ikon & panel Cuaca (memakai internet Open-Meteo; bawaan mati)
+lyrics = false        # baris lirik di bar saat lagu diputar (bawaan mati)
+tray_icons = "hidden" # ikon tray aplikasi: "hidden" (klik kanan Control Center) | "grouped" (tombol » di bar)
 search = true
 control_center = true
 privacy = true        # titik hijau (kamera) / oranye (mikrofon) saat dipakai
@@ -106,3 +113,13 @@ shadow = true
 radius = 6.0
 row_height = 22.0
 font_size = 13.0
+
+[weather]             # aktif hanya bila [items] weather = true (tanpa izin lokasi)
+city = "Jakarta"
+lat = -6.2088
+lon = 106.8456
+unit = "c"            # "c" | "f"
+colored_icons = true
+
+[lyrics]              # .lrc lokal di %APPDATA%\wictop\lyrics selalu jalan offline
+online = false        # true = cari lirik daring di LRCLIB bila .lrc lokal tidak ada

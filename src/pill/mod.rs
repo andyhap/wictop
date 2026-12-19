@@ -4,8 +4,9 @@
 
 mod clipboard;
 mod draw;
+mod lyrics;
 mod media;
-mod notices;
+pub(crate) mod notices;
 mod shape;
 mod shelf;
 pub(crate) mod spring;
@@ -63,6 +64,10 @@ use crate::system::audio::Volume;
 
 /// Pesan dari pill ke bar: buka panel Suara (dari tombol output di pemutar musik).
 pub const WM_OPEN_SOUND: u32 = WM_APP + 46;
+/// Pesan dari pill ke bar: baris lirik aktif berubah.
+pub const WM_LYRICS_CHANGED: u32 = WM_APP + 47;
+/// Pesan dari pill ke bar: buka jendela Settings (dari tombol gear di header pill).
+pub const WM_OPEN_SETTINGS: u32 = WM_APP + 48;
 
 const WM_MEDIA: u32 = WM_APP + 10;
 const WM_VOLUME: u32 = WM_APP + 11;
@@ -73,6 +78,8 @@ const WM_FULLSCREEN: u32 = WM_APP + 15;
 const WM_BATTERY: u32 = WM_APP + 16;
 const WM_BRIGHTNESS: u32 = WM_APP + 17;
 const WM_PRIVACY: u32 = WM_APP + 18;
+const WM_LYRICS_READY: u32 = WM_APP + 19;
+const WM_FOCUS: u32 = WM_APP + 20;
 
 const TIMER_FRAME: usize = 1;
 const TIMER_EQUALIZER: usize = 2;
@@ -168,6 +175,13 @@ struct Pill {
     shelf: Shelf,
     sysmon: SysMon,
     sysmon_running: bool,
+    focus_active: bool,
+    lyrics_on: bool,
+    lyrics_online: bool,
+    bar_lyrics: bool,
+    lyric_key: String,
+    lyric_lines: Vec<lyrics::LyricLine>,
+    last_bar_lyric: String,
 
     hits: Vec<(Hit, D2D_RECT_F)>,
     hover_hit: Option<Hit>,
@@ -286,6 +300,13 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             shelf: Shelf::default(),
             sysmon: SysMon::default(),
             sysmon_running: false,
+            focus_active: false,
+            lyrics_on: config.pill.lyrics,
+            lyrics_online: config.lyrics.online,
+            bar_lyrics: config.items.lyrics,
+            lyric_key: String::new(),
+            lyric_lines: Vec::new(),
+            last_bar_lyric: String::new(),
             hits: Vec::new(),
             hover_hit: None,
             drag: None,
@@ -370,6 +391,83 @@ pub fn privacy_changed(pill: HWND, privacy: Privacy) {
     post(pill, WM_PRIVACY, privacy.encode());
 }
 
+/// Status Focus / Do Not Disturb berubah (dari bar). Saat aktif, notifikasi pill diredam.
+pub fn set_focus_active(pill: HWND, active: bool) {
+    post(pill, WM_FOCUS, active as usize);
+}
+
+/// Baris lirik aktif saat ini untuk ditampilkan di bar.
+pub fn current_lyric() -> String {
+    PILL.with(|slot| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|s| s.as_ref().map(|p| p.last_bar_lyric.clone()))
+            .unwrap_or_default()
+    })
+}
+
+/// Nyalakan/matikan tampilan lirik (dari klik baris lirik di bar).
+pub fn toggle_lyrics() {
+    PILL.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            if let Some(p) = slot.as_mut() {
+                p.lyrics_on = !p.lyrics_on;
+                p.sync_lyrics(now());
+                p.paint();
+            }
+        }
+    });
+}
+
+/// Ringkasan lagu yang sedang diputar untuk ubin Now Playing di Pusat Kontrol.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MediaSummary {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub tint: Option<Rgb>,
+}
+
+/// Baca ringkasan media saat ini dari pill (thread UI sama).
+pub fn media_snapshot() -> Option<MediaSummary> {
+    PILL.with(|slot| {
+        let slot = slot.try_borrow().ok()?;
+        let p = slot.as_ref()?;
+        let t = p.track.as_ref()?;
+        if t.title.is_empty() && t.artist.is_empty() {
+            return None;
+        }
+        Some(MediaSummary {
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            playing: t.playing,
+            tint: t.art.as_ref().map(|_| p.tint.1),
+        })
+    })
+}
+
+/// Kirim perintah putar/jeda ke sesi media aktif.
+pub fn media_play_pause() {
+    PILL.with(|slot| {
+        if let Ok(slot) = slot.try_borrow() {
+            if let Some(m) = slot.as_ref().and_then(|p| p.media.as_ref()) {
+                m.command(Command::PlayPause);
+            }
+        }
+    });
+}
+
+/// Kirim perintah lagu berikutnya ke sesi media aktif.
+pub fn media_next() {
+    PILL.with(|slot| {
+        if let Ok(slot) = slot.try_borrow() {
+            if let Some(m) = slot.as_ref().and_then(|p| p.media.as_ref()) {
+                m.command(Command::Next);
+            }
+        }
+    });
+}
+
 /// Ruang tengah bar yang tidak boleh terisi item lain: pill/notch tertutup terlebar, termasuk sorotan.
 pub fn center_width(settings: &config::Pill) -> f32 {
     Sizes::new(settings).closed_width()
@@ -385,6 +483,11 @@ pub fn reconfigure(pill: HWND, config: &Config) {
             }
             p.settings = config.pill;
             p.privacy_enabled = config.items.privacy;
+            p.lyrics_online = config.lyrics.online;
+            p.bar_lyrics = config.items.lyrics;
+            if !config.pill.lyrics && !config.items.lyrics {
+                p.lyrics_on = false;
+            }
             if !config.pill.clipboard {
                 p.clipboard.clear();
             }
@@ -755,12 +858,65 @@ impl Pill {
         self.send(Event::Media(shown));
     }
 
+    fn sync_lyrics(&mut self, t: u64) {
+        let want = self.lyrics_on || self.bar_lyrics;
+        if !want {
+            if !self.last_bar_lyric.is_empty() {
+                self.last_bar_lyric.clear();
+                post(self.owner, WM_LYRICS_CHANGED, 0);
+            }
+            return;
+        }
+        let track = self
+            .track
+            .as_ref()
+            .filter(|_| self.live || self.media_shown);
+        let Some(tr) = track else {
+            if !self.last_bar_lyric.is_empty() {
+                self.last_bar_lyric.clear();
+                post(self.owner, WM_LYRICS_CHANGED, 0);
+            }
+            return;
+        };
+        let key = lyrics::track_key(&tr.artist, &tr.title);
+        if key != self.lyric_key {
+            self.lyric_key = key.clone();
+            if let Some(lines) = lyrics::cached(&key) {
+                self.lyric_lines = lines;
+            } else {
+                self.lyric_lines.clear();
+                lyrics::fetch_async(
+                    tr.artist.clone(),
+                    tr.title.clone(),
+                    self.lyrics_online,
+                    self.hwnd,
+                    WM_LYRICS_READY,
+                );
+            }
+        }
+        let next_bar = if self.bar_lyrics && tr.playing {
+            let pos = tr.position_at(t);
+            lyrics::line_at(&self.lyric_lines, pos)
+                .unwrap_or("")
+                .to_string()
+        } else {
+            String::new()
+        };
+        if next_bar != self.last_bar_lyric {
+            self.last_bar_lyric = next_bar;
+            post(self.owner, WM_LYRICS_CHANGED, 0);
+        }
+    }
+
     fn equalize(&mut self) {
         let t = now();
         let dt = t.saturating_sub(self.last_equalize) as f32;
         self.last_equalize = t;
         let peak = self.volume.as_ref().map_or(0.0, |v| v.peak());
         state::equalize(&mut self.bars, &mut self.level, peak, t as f32 / 1000.0, dt);
+        if self.bar_lyrics {
+            self.sync_lyrics(t);
+        }
         if !self.animating {
             self.paint();
         }
@@ -837,6 +993,13 @@ impl Pill {
                 h: bar.strip(),
             }
         });
+        let current_lyric = if self.lyrics_on || self.bar_lyrics {
+            track
+                .filter(|_| !self.lyric_lines.is_empty())
+                .and_then(|_| lyrics::line_at(&self.lyric_lines, position_ms))
+        } else {
+            None
+        };
         let scene = Scene {
             shape,
             cx,
@@ -869,6 +1032,8 @@ impl Pill {
             clipboard: &self.clipboard,
             shelf: &self.shelf,
             sysmon: &self.sysmon,
+            lyrics_on: self.lyrics_on,
+            lyric: current_lyric,
         };
         let (w, h) = (
             (self.window.0 * scale).round() as u32,
@@ -1016,8 +1181,7 @@ impl Pill {
             }
             Some(Hit::Gear) => {
                 self.send(Event::OutsideClick);
-                let path = Config::path();
-                system::open("notepad.exe", Some(&format!("\"{}\"", path.display())));
+                post(self.owner, WM_OPEN_SETTINGS, 0);
                 return;
             }
             Some(Hit::Clear) => {
@@ -1077,6 +1241,12 @@ impl Pill {
                 }
                 self.drag = Some(Drag::Shelf(idx, x, y));
                 self.send(Event::DragStart);
+                return;
+            }
+            Some(Hit::Lyrics) => {
+                self.lyrics_on = !self.lyrics_on;
+                self.sync_lyrics(now());
+                self.paint();
                 return;
             }
             Some(Hit::Shuffle) => Command::ToggleShuffle,
@@ -1251,6 +1421,7 @@ impl Pill {
             WM_TIMER => self.timer(wparam.0),
             WM_MEDIA => {
                 self.media_changed();
+                self.sync_lyrics(now());
                 self.paint();
             }
             WM_VOLUME => {
@@ -1331,15 +1502,27 @@ impl Pill {
                 }
             }
             WM_NOTICE => {
-                if let Some(n) = self
-                    .notices
-                    .as_ref()
-                    .and_then(|n| Some(n.latest.lock().ok()?.clone()))
-                {
-                    self.notice = n;
-                    self.send(Event::Notice);
-                    self.paint();
+                if !self.focus_active {
+                    if let Some(n) = self
+                        .notices
+                        .as_ref()
+                        .and_then(|n| Some(n.latest.lock().ok()?.clone()))
+                    {
+                        self.notice = n;
+                        self.send(Event::Notice);
+                        self.paint();
+                    }
                 }
+            }
+            WM_FOCUS => {
+                self.focus_active = wparam.0 != 0;
+            }
+            WM_LYRICS_READY => {
+                if let Some(lines) = lyrics::cached(&self.lyric_key) {
+                    self.lyric_lines = lines;
+                }
+                self.sync_lyrics(now());
+                self.paint();
             }
             WM_FULLSCREEN => self.send(Event::Fullscreen(wparam.0 != 0)),
             WM_MOUSEMOVE => self.mouse_move(lparam),

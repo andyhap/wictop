@@ -76,6 +76,14 @@ compositor) kartu tetap tampil dengan lapisan warna saja.
   Keyboard, Open Keyboard Settings…. Badge: kode negara ("A" untuk US) atau bahasa (`input_label`).
 - **Volume**: panel Suara (slider volume dengan ikon speaker kiri untuk bisu, daftar perangkat output untuk ganti bawaan, volume per aplikasi sampai 8 aplikasi, Sound Settings…). Roda mouse di ikon volume bar tetap mengubah volume (Shift = halus); klik kanan ikon volume membuka menu cepat (Mute, Sound Settings…, Volume Mixer…).
 - **Baterai**: panel Baterai (persentase, sumber daya Power Adapter / Battery, Battery Settings…, diperbarui tiap 1 dtk selama terbuka; Enter = buka Battery Settings). Klik kanan ikon baterai langsung membuka pengaturan daya.
+- **Wi-Fi**: panel Wi-Fi (sakelar radio Wi-Fi, status Ethernet, jaringan tersambung dari profil koneksi tanpa izin lokasi, daftar jaringan / profil tersimpan bila diizinkan atau tombol `"Windows Wi-Fi List…"` saat izin lokasi dimatikan, Wi-Fi Settings…). Klik kanan langsung membuka Wi-Fi Settings.
+- **Bluetooth** (`[items] bluetooth = false` bawaan): panel Bluetooth (sakelar radio Bluetooth, daftar perangkat yang dipasangkan, Bluetooth Settings…). Klik kanan langsung membuka Bluetooth Settings.
+- **Control Center**: panel Pusat Kontrol Sequoia (lebar 320, ubin konektivitas Wi-Fi/Bluetooth/AirDrop, Focus, Stage/Mirror, slider kecerahan Display WMI+DDC/CI asinkron, slider Sound + tombol output, Now Playing, tombol Edit & Screenshot, serta halaman detail Wi-Fi, Bluetooth, Focus, Display dengan sakelar Dark Mode, dan Sound). Klik kanan membuka Quick Settings Windows.
+- **Focus** (`[items] focus = "when_active"` bawaan): ikon bulan muncul saat Focus aktif (atau selalu bila `"always"`), membuka panel Focus (Do Not Disturb, durasi 1 jam / sampai 19:00 / sampai 07:00 besok dengan mati otomatis, Focus Settings…). Saat aktif, notifikasi pill diredam.
+- **Cuaca** (`[items] weather = false` bawaan): ikon + suhu di bar dan panel Cuaca (suhu 34 pt, H/L, 5 kolom per jam, Open Weather), mengambil data Open-Meteo tiap 15 menit dari koordinat `[weather]` tanpa izin lokasi.
+- **Lirik** (`[pill] lyrics = false`, `[items] lyrics = false`, `[lyrics] online = false` bawaan): membaca `.lrc` lokal dari `%APPDATA%\wictop\lyrics` (dan opsional LRCLIB bila `online = true`), tampil lewat tombol lirik di pemutar pill dan/atau baris lirik di bar.
+- **Notification Center** (klik kiri jam): panel blur di kanan atas (`364 pt`), menampilkan tumpukan notifikasi per aplikasi (bisa diperluas, hapus per kartu, `Clear All`, atau tombol izin jika dimatikan) serta widget **Calendar** dan **Clock**. Klik kanan jam membuka menu tanggal + Date & Time Settings + Windows Notification Center.
+- **Ikon Tray** (`[items] tray_icons = "hidden"` bawaan): daftar aplikasi tray latar belakang dibaca secara aman (read-only dari `HKCU\Control Panel\NotifyIconSettings` + proses berjalan, tanpa menyentuh taskbar bawah). Saat `"hidden"`, dapat diakses lewat klik kanan Control Center (submenu `Tray Apps` dengan `Open`/`Quit`); saat `"grouped"`, tampil sebagai tombol `»` di bar.
 
 ## Pill
 
@@ -134,15 +142,16 @@ Semuanya mati secara bawaan.
 | `src/wallpaper.rs` | terang wallpaper di bawah bar (WIC, thread sekali pakai) |
 | `src/menu/` | mesin dropdown & panel: `model.rs` tata letak/keyboard menu (murni), `draw.rs` gambar menu, `host.rs` blur (Windows.UI.Composition) + animasi buka, `widgets.rs` widget panel bersama (slider, sakelar, header, baris lingkaran), `panel.rs` jendela panel status |
 | `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
-| `src/config.rs` | `config.toml` |
+| `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
+| `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe`) |
 | `src/autostart.rs` | registry `HKCU\...\Run` |
 | `src/single_instance.rs` | named mutex |
-| `src/system/` | volume Core Audio (dipakai bar dan pill), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
+| `src/system/` | volume Core Audio (dipakai bar dan pill), kecerahan WMI+DDC/CI & Dark Mode (`brightness.rs`), radio & perangkat Wi-Fi/Bluetooth (`radios.rs`), WinHTTP & Cuaca Open-Meteo (`http.rs`, `weather.rs`), daftar aplikasi tray (`tray.rs`), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
 | `src/bar/mod.rs` | jendela bar, pesan, klik, menu terbuka |
 | `src/bar/layout.rs` | tata letak dan hit test (murni) |
 | `src/bar/paint.rs` | gambar bar dan ikon |
 | `src/bar/menus.rs` | isi menu bar dan aksinya |
-| `src/bar/panels.rs` | panel status Baterai dan Suara |
+| `src/bar/panels.rs` | panel status Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol, Focus, Cuaca, Notification Center, dan Tray |
 | `src/bar/appmenu.rs` | judul menu aplikasi: menu Win32 asli, tabel per aplikasi, daftar jendela |
 | `src/bar/app.rs` | nama aplikasi aktif (WinEvent) |
 | `src/bar/keyboard.rs` | bahasa input |
@@ -158,7 +167,7 @@ Semuanya mati secara bawaan.
 | `src/pill/shape.rs` | geometri pulau/notch, penjepitan config, ukuran jendela, pegas bentuk (murni) |
 | `src/pill/draw.rs` | gambar bentuk dan isi tiap keadaan |
 | `src/pill/spring.rs` | pegas analitik |
-| `src/pill/media.rs`, `notices.rs` | musik (+ warna sampul, seek, acak/ulang), notifikasi |
+| `src/pill/media.rs`, `notices.rs`, `lyrics.rs` | musik (+ warna sampul, seek, acak/ulang), notifikasi, lirik `.lrc`/LRCLIB |
 | `src/pill/timer.rs`, `sysmon.rs` | tab Timer (hitungan mundur) dan System (CPU/RAM/jaringan 1 Hz saat terlihat) |
 | `src/pill/clipboard.rs`, `shelf.rs` | tab Clipboard (RAM saja, hormati pengecualian) dan Shelf (referensi file) |
 

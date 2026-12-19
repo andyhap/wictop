@@ -34,6 +34,45 @@ pub const HOVER_RADIUS: f32 = 6.0;
 pub const TOGGLE_W: f32 = 38.0;
 pub const TOGGLE_H: f32 = 22.0;
 pub const LABELED_TRACK_X: f32 = 128.0;
+pub const CC_GAP: f32 = 10.0;
+pub const CC_TILE_RADIUS: f32 = 12.0;
+pub const CC_TOP_H: f32 = 140.0;
+pub const CC_SLIDER_TILE_H: f32 = 64.0;
+pub const CC_MEDIA_TILE_H: f32 = 64.0;
+pub const CC_BOTTOM_H: f32 = 40.0;
+pub const CC_CARD_PAIR_H: f32 = 64.0;
+pub const BACK_HEADER_H: f32 = 28.0;
+pub const WEATHER_HEADER_H: f32 = 78.0;
+pub const WEATHER_HOURLY_H: f32 = 86.0;
+pub const NOTIF_CARD_H: f32 = 64.0;
+pub const NC_WIDGETS_H: f32 = 116.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeatherHourCell {
+    pub label: String,
+    pub icon: &'static str,
+    pub icon_color: Option<Rgb>,
+    pub rain: String,
+    pub temp: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CcConnRow {
+    pub circle_id: u32,
+    pub detail_id: u32,
+    pub icon: &'static str,
+    pub title: String,
+    pub subtitle: String,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CcSmallTile {
+    pub id: u32,
+    pub icon: &'static str,
+    pub label: String,
+    pub active: bool,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Widget {
@@ -41,6 +80,12 @@ pub enum Widget {
     Title {
         label: String,
         right: String,
+        toggle: Option<(u32, bool)>,
+    },
+    /// Header halaman detail Pusat Kontrol dengan tombol kembali `‹` di kiri.
+    BackHeader {
+        back_id: u32,
+        label: String,
         toggle: Option<(u32, bool)>,
     },
     /// Baris keterangan sekunder (mis. "Power Source: Power Adapter").
@@ -77,6 +122,75 @@ pub enum Widget {
     },
     /// Baris aksi yang bisa diklik (mis. "Battery Settings…", "Sound Settings…").
     ActionRow { id: u32, label: String, height: f32 },
+    /// Baris atas Pusat Kontrol Sequoia: ubin konektivitas kiri (150x140) + Focus (65) + 2 ubin kecil.
+    CcTopRow {
+        conn: Box<[CcConnRow; 3]>,
+        focus_id: u32,
+        focus_label: String,
+        focus_sub: String,
+        focus_active: bool,
+        left_small: CcSmallTile,
+        right_small: CcSmallTile,
+    },
+    /// Ubin slider Pusat Kontrol (Display / Sound, tinggi 64 + gap 10).
+    CcSliderTile {
+        title: String,
+        status: String,
+        header_id: u32,
+        slider_id: u32,
+        mute_id: u32,
+        action_id: u32,
+        action_icon: &'static str,
+        value: f32,
+        muted: bool,
+        enabled: bool,
+        left_icon: &'static str,
+        right_icon: &'static str,
+    },
+    /// Ubin Now Playing Pusat Kontrol (art 44x44, judul/artis, play/pause, next).
+    CcMediaTile {
+        title: String,
+        artist: String,
+        playing: bool,
+        play_id: u32,
+        next_id: u32,
+        tint: Option<Rgb>,
+    },
+    /// Baris bawah Pusat Kontrol: tombol edit 40x40 + tombol Screenshot.
+    CcBottomRow { edit_id: u32, shot_id: u32 },
+    /// Sepasang kartu aksi berdampingan (mis. Dark Mode & Night Shift di halaman Display).
+    CcCardPair {
+        left: CcSmallTile,
+        right: CcSmallTile,
+    },
+    /// Header panel Cuaca (spesifikasi 3.12, tinggi 78): kota, ikon kondisi, suhu besar 34 pt, H/L.
+    WeatherHeader {
+        city: String,
+        temp: String,
+        condition: String,
+        range: String,
+        icon: &'static str,
+        icon_color: Option<Rgb>,
+    },
+    /// 5 kolom prakiraan per jam panel Cuaca (spesifikasi 3.12, tinggi 86).
+    WeatherHourly { hours: Vec<WeatherHourCell> },
+    /// Kartu notifikasi di Notification Center (tinggi 64 + gap 8; tumpukan > 1 menampilkan bayangan bawah).
+    NotifCard {
+        id: u32,
+        close_id: u32,
+        app: String,
+        title: String,
+        body: String,
+        stack_count: usize,
+    },
+    /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
+    NcWidgets {
+        cal_weekday: String,
+        cal_day: String,
+        cal_month: String,
+        clock_time: String,
+        clock_date: String,
+    },
 }
 
 impl Widget {
@@ -86,6 +200,7 @@ impl Widget {
                 toggle: Some(_), ..
             } => 24.0,
             Widget::Title { .. } => TITLE_H,
+            Widget::BackHeader { .. } => BACK_HEADER_H,
             Widget::Subtitle { .. } => SUBTITLE_H,
             Widget::Separator => SEPARATOR_H,
             Widget::SectionHeader { .. } => HEADER_H,
@@ -93,6 +208,17 @@ impl Widget {
             Widget::LabeledSlider { .. } => LABELED_SLIDER_H,
             Widget::CircleRow { .. } => CIRCLE_ROW_H,
             Widget::ActionRow { height, .. } => *height,
+            Widget::CcTopRow { .. } => CC_TOP_H + CC_GAP,
+            Widget::CcSliderTile { .. } => CC_SLIDER_TILE_H + CC_GAP,
+            Widget::CcMediaTile { .. } => CC_MEDIA_TILE_H + CC_GAP,
+            Widget::CcBottomRow { .. } => CC_BOTTOM_H,
+            Widget::CcCardPair { .. } => CC_CARD_PAIR_H + 8.0,
+            Widget::WeatherHeader { .. } => WEATHER_HEADER_H,
+            Widget::WeatherHourly { .. } => WEATHER_HOURLY_H,
+            Widget::NotifCard { stack_count, .. } => {
+                NOTIF_CARD_H + if *stack_count > 1 { 14.0 } else { 8.0 }
+            }
+            Widget::NcWidgets { .. } => NC_WIDGETS_H,
         }
     }
 
@@ -159,6 +285,17 @@ pub fn labeled_slider_track(width: f32) -> (f32, f32) {
     (LABELED_TRACK_X, (width - 16.0).max(LABELED_TRACK_X + 20.0))
 }
 
+/// Rentang X track slider di dalam ubin Pusat Kontrol.
+pub fn cc_slider_track(width: f32, margin: f32, has_action: bool) -> (f32, f32) {
+    let left = margin + 32.0;
+    let right = if has_action {
+        width - margin - 42.0
+    } else {
+        width - margin - 30.0
+    };
+    (left, right.max(left + 40.0))
+}
+
 /// Nilai slider 0..1 dari posisi X di dalam kartu.
 pub fn slider_value(x: f32, track_left: f32, track_right: f32) -> f32 {
     ((x - track_left) / (track_right - track_left).max(1.0)).clamp(0.0, 1.0)
@@ -185,6 +322,8 @@ pub fn hit(
         return None;
     }
     let i = row_at(layout, y, offset)?;
+    let (row_top, _) = layout.rows[i];
+    let ly = y + offset - row_top;
     match &spec.widgets[i] {
         Widget::Title {
             toggle: Some((id, _)),
@@ -194,6 +333,29 @@ pub fn hit(
             let left = right - TOGGLE_W;
             if x >= left - 4.0 && x <= right + 4.0 {
                 return Some((i, Hit::Toggle(*id)));
+            }
+            None
+        }
+        Widget::BackHeader {
+            back_id, toggle, ..
+        } => {
+            if let Some((tid, _)) = toggle {
+                let right = spec.width - spec.margin;
+                let left = right - TOGGLE_W;
+                if x >= left - 4.0 && x <= right + 4.0 {
+                    return Some((i, Hit::Toggle(*tid)));
+                }
+            }
+            if *back_id != 0
+                && x <= spec.width
+                    - spec.margin
+                    - if toggle.is_some() {
+                        TOGGLE_W + 10.0
+                    } else {
+                        0.0
+                    }
+            {
+                return Some((i, Hit::Click(*back_id)));
             }
             None
         }
@@ -238,6 +400,145 @@ pub fn hit(
                 None
             }
         }
+        Widget::CcTopRow {
+            conn,
+            focus_id,
+            left_small,
+            right_small,
+            ..
+        } => {
+            if ly > CC_TOP_H {
+                return None;
+            }
+            let m = spec.margin;
+            let left_w = 150.0;
+            let right_x = m + left_w + CC_GAP;
+            let right_w = (spec.width - m - right_x).max(60.0);
+            if x >= m && x <= m + left_w {
+                let row_h = (CC_TOP_H - 16.0) / 3.0;
+                let idx = ((ly - 8.0) / row_h).floor() as isize;
+                if (0..3).contains(&idx) {
+                    let item = &conn[idx as usize];
+                    if x <= m + 42.0 && item.circle_id != 0 {
+                        return Some((i, Hit::Click(item.circle_id)));
+                    }
+                    if item.detail_id != 0 {
+                        return Some((i, Hit::Click(item.detail_id)));
+                    }
+                    if item.circle_id != 0 {
+                        return Some((i, Hit::Click(item.circle_id)));
+                    }
+                }
+            } else if x >= right_x && x <= right_x + right_w {
+                let focus_h = 65.0;
+                if ly <= focus_h {
+                    if *focus_id != 0 {
+                        return Some((i, Hit::Click(*focus_id)));
+                    }
+                } else if ly >= focus_h + CC_GAP {
+                    let half = (right_w - CC_GAP) / 2.0;
+                    if x <= right_x + half {
+                        if left_small.id != 0 {
+                            return Some((i, Hit::Click(left_small.id)));
+                        }
+                    } else if x >= right_x + half + CC_GAP && right_small.id != 0 {
+                        return Some((i, Hit::Click(right_small.id)));
+                    }
+                }
+            }
+            None
+        }
+        Widget::CcSliderTile {
+            header_id,
+            slider_id,
+            mute_id,
+            action_id,
+            enabled,
+            ..
+        } => {
+            if ly > CC_SLIDER_TILE_H || x < spec.margin || x > spec.width - spec.margin {
+                return None;
+            }
+            if ly < 28.0 {
+                return (*header_id != 0).then_some((i, Hit::Click(*header_id)));
+            }
+            let has_action = *action_id != 0;
+            let (left, right) = cc_slider_track(spec.width, spec.margin, has_action);
+            if has_action && x >= spec.width - spec.margin - 36.0 {
+                return Some((i, Hit::Click(*action_id)));
+            }
+            if *mute_id != 0 && x < left - 4.0 {
+                return Some((i, Hit::Click(*mute_id)));
+            }
+            if *enabled && *slider_id != 0 && x >= left - 4.0 && x <= right + 8.0 {
+                return Some((
+                    i,
+                    Hit::Slider {
+                        id: *slider_id,
+                        track_left: left,
+                        track_right: right,
+                    },
+                ));
+            }
+            None
+        }
+        Widget::CcMediaTile {
+            play_id, next_id, ..
+        } => {
+            if ly > CC_MEDIA_TILE_H || x < spec.margin || x > spec.width - spec.margin {
+                return None;
+            }
+            let right_edge = spec.width - spec.margin - 10.0;
+            if *next_id != 0 && x >= right_edge - 28.0 && x <= right_edge + 4.0 {
+                return Some((i, Hit::Click(*next_id)));
+            }
+            if *play_id != 0 && x >= right_edge - 62.0 && x < right_edge - 28.0 {
+                return Some((i, Hit::Click(*play_id)));
+            }
+            None
+        }
+        Widget::CcBottomRow { edit_id, shot_id } => {
+            if ly > CC_BOTTOM_H {
+                return None;
+            }
+            let m = spec.margin;
+            if *edit_id != 0 && x >= m && x <= m + CC_BOTTOM_H {
+                return Some((i, Hit::Click(*edit_id)));
+            }
+            let shot_x = m + CC_BOTTOM_H + CC_GAP;
+            if *shot_id != 0 && x >= shot_x && x <= spec.width - m {
+                return Some((i, Hit::Click(*shot_id)));
+            }
+            None
+        }
+        Widget::CcCardPair { left, right } => {
+            if ly > CC_CARD_PAIR_H {
+                return None;
+            }
+            let m = spec.margin;
+            let total = spec.width - 2.0 * m;
+            let half = (total - CC_GAP) / 2.0;
+            if x >= m && x <= m + half && left.id != 0 {
+                return Some((i, Hit::Click(left.id)));
+            }
+            if x >= m + half + CC_GAP && x <= m + total && right.id != 0 {
+                return Some((i, Hit::Click(right.id)));
+            }
+            None
+        }
+        Widget::NotifCard { id, close_id, .. } => {
+            if ly > NOTIF_CARD_H || x < spec.margin || x > spec.width - spec.margin {
+                return None;
+            }
+            let close_x = spec.width - spec.margin - 26.0;
+            if *close_id != 0 && x >= close_x && ly <= 28.0 {
+                return Some((i, Hit::Click(*close_id)));
+            }
+            if *id != 0 {
+                return Some((i, Hit::Click(*id)));
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -248,8 +549,14 @@ pub struct PanelFonts {
     row: IDWriteTextFormat,
     subtitle: IDWriteTextFormat,
     header: IDWriteTextFormat,
+    tile_title: IDWriteTextFormat,
+    tile_sub: IDWriteTextFormat,
+    tile_center: IDWriteTextFormat,
+    temp_big: IDWriteTextFormat,
     icon_sm: IDWriteTextFormat,
     icon_md: IDWriteTextFormat,
+    icon_lg: IDWriteTextFormat,
+    icon_xl: IDWriteTextFormat,
 }
 
 impl PanelFonts {
@@ -315,6 +622,30 @@ impl PanelFonts {
                     (base - 2.0).max(9.0),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
+                tile_title: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (base - 1.0).max(10.0),
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                tile_sub: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (base - 2.5).max(9.0),
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                tile_center: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (base - 2.5).max(9.0),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                temp_big: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    34.0,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
                 icon_sm: format(
                     &icons,
                     DWRITE_FONT_WEIGHT_NORMAL,
@@ -325,6 +656,18 @@ impl PanelFonts {
                     &icons,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     13.5,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                icon_lg: format(
+                    &icons,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    16.0,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                icon_xl: format(
+                    &icons,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    21.0,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
             })
@@ -411,6 +754,7 @@ pub struct PanelCard<'a> {
     pub spec: &'a PanelSpec,
     pub layout: &'a PanelLayout,
     pub hover: Option<usize>,
+    pub hover_id: Option<u32>,
     pub offset: f32,
     pub view: f32,
     pub margin: f32,
@@ -625,6 +969,587 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         rect(x0 + spec.margin, y - 0.5, w - 2.0 * spec.margin, h),
                     );
                 }
+                Widget::BackHeader {
+                    back_id,
+                    label,
+                    toggle,
+                } => {
+                    let left = x0 + spec.margin;
+                    let right_edge = x0 + w - spec.margin;
+                    if *back_id != 0 && c.hover_id == Some(*back_id) {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(
+                            &rounded(rect(left - 6.0, y + 1.0, 24.0, h - 2.0), 6.0),
+                            &pen.brush,
+                        );
+                    }
+                    pen.set(look.text);
+                    pen.text("\u{E76B}", &fonts.icon_sm, rect(left - 4.0, y, 18.0, h));
+                    let label_right = if toggle.is_some() {
+                        right_edge - TOGGLE_W - 8.0
+                    } else {
+                        right_edge
+                    };
+                    pen.text(
+                        label,
+                        &fonts.title,
+                        rect(
+                            left + 16.0,
+                            y - 0.5,
+                            (label_right - left - 16.0).max(20.0),
+                            h,
+                        ),
+                    );
+                    if let Some((_, on)) = toggle {
+                        draw_toggle(
+                            dc,
+                            &pen,
+                            right_edge - TOGGLE_W,
+                            y + (h - TOGGLE_H) / 2.0,
+                            *on,
+                            look,
+                        );
+                    }
+                }
+                Widget::CcTopRow {
+                    conn,
+                    focus_id,
+                    focus_label,
+                    focus_sub,
+                    focus_active,
+                    left_small,
+                    right_small,
+                } => {
+                    let m = spec.margin;
+                    let left_w = 150.0;
+                    let right_x = x0 + m + left_w + CC_GAP;
+                    let right_w = (w - 2.0 * m - left_w - CC_GAP).max(60.0);
+
+                    // Ubin konektivitas kiri (150 x 140, radius 12).
+                    draw_tile(dc, &pen, rect(x0 + m, y, left_w, CC_TOP_H), look, false);
+                    let row_h = (CC_TOP_H - 16.0) / 3.0;
+                    for (idx, item) in conn.iter().enumerate() {
+                        let ry = y + 8.0 + idx as f32 * row_h;
+                        let hovered = (item.detail_id != 0 && c.hover_id == Some(item.detail_id))
+                            || (item.circle_id != 0 && c.hover_id == Some(item.circle_id));
+                        if hovered {
+                            pen.set(look.hover);
+                            dc.FillRoundedRectangle(
+                                &rounded(
+                                    rect(x0 + m + 4.0, ry + 1.0, left_w - 8.0, row_h - 2.0),
+                                    8.0,
+                                ),
+                                &pen.brush,
+                            );
+                        }
+                        let cx = x0 + m + 25.0;
+                        let cy = ry + row_h / 2.0;
+                        pen.set(if item.active {
+                            (look.accent, 1.0)
+                        } else {
+                            inactive_circle
+                        });
+                        pen.circle(cx, cy, 15.0);
+                        pen.set(if item.active {
+                            (Rgb(255, 255, 255), 1.0)
+                        } else {
+                            look.text
+                        });
+                        pen.text(
+                            item.icon,
+                            &fonts.icon_md,
+                            rect(cx - 11.0, cy - 11.0, 22.0, 22.0),
+                        );
+                        let tx = x0 + m + 46.0;
+                        let tw = left_w - 54.0;
+                        pen.set(look.text);
+                        pen.text(&item.title, &fonts.tile_title, rect(tx, ry + 4.0, tw, 16.0));
+                        pen.set(look.secondary);
+                        pen.text(
+                            &item.subtitle,
+                            &fonts.tile_sub,
+                            rect(tx, ry + 20.0, tw, 15.0),
+                        );
+                    }
+
+                    // Kolom kanan atas: ubin Focus (tinggi 65).
+                    let focus_h = 65.0;
+                    let focus_hover = *focus_id != 0 && c.hover_id == Some(*focus_id);
+                    draw_tile(
+                        dc,
+                        &pen,
+                        rect(right_x, y, right_w, focus_h),
+                        look,
+                        focus_hover,
+                    );
+                    let fcx = right_x + 25.0;
+                    let fcy = y + focus_h / 2.0;
+                    pen.set(if *focus_active {
+                        (Rgb(125, 92, 245), 1.0)
+                    } else {
+                        inactive_circle
+                    });
+                    pen.circle(fcx, fcy, 15.0);
+                    pen.set(if *focus_active {
+                        (Rgb(255, 255, 255), 1.0)
+                    } else {
+                        look.text
+                    });
+                    pen.text(
+                        "\u{E708}",
+                        &fonts.icon_md,
+                        rect(fcx - 11.0, fcy - 11.0, 22.0, 22.0),
+                    );
+                    let ftx = right_x + 46.0;
+                    let ftw = right_w - 52.0;
+                    if focus_sub.is_empty() {
+                        pen.set(look.text);
+                        pen.text(focus_label, &fonts.tile_title, rect(ftx, y, ftw, focus_h));
+                    } else {
+                        pen.set(look.text);
+                        pen.text(
+                            focus_label,
+                            &fonts.tile_title,
+                            rect(ftx, y + 14.0, ftw, 18.0),
+                        );
+                        pen.set(look.secondary);
+                        pen.text(focus_sub, &fonts.tile_sub, rect(ftx, y + 32.0, ftw, 16.0));
+                    }
+
+                    // Kolom kanan bawah: dua ubin kecil (65 x 65).
+                    let sy = y + focus_h + CC_GAP;
+                    let half = (right_w - CC_GAP) / 2.0;
+                    draw_small_tile(
+                        dc,
+                        &pen,
+                        fonts,
+                        rect(right_x, sy, half, 65.0),
+                        left_small,
+                        inactive_circle,
+                        c.hover_id,
+                        look,
+                    );
+                    draw_small_tile(
+                        dc,
+                        &pen,
+                        fonts,
+                        rect(right_x + half + CC_GAP, sy, half, 65.0),
+                        right_small,
+                        inactive_circle,
+                        c.hover_id,
+                        look,
+                    );
+                }
+                Widget::CcSliderTile {
+                    title,
+                    status,
+                    header_id,
+                    action_id,
+                    action_icon,
+                    value,
+                    muted,
+                    enabled,
+                    left_icon,
+                    right_icon,
+                    ..
+                } => {
+                    let m = spec.margin;
+                    let tw = w - 2.0 * m;
+                    draw_tile(dc, &pen, rect(x0 + m, y, tw, CC_SLIDER_TILE_H), look, false);
+                    let hdr_hover = *header_id != 0 && c.hover_id == Some(*header_id);
+                    if hdr_hover {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(
+                            &rounded(rect(x0 + m + 4.0, y + 4.0, tw - 8.0, 22.0), 6.0),
+                            &pen.brush,
+                        );
+                    }
+                    pen.set(look.text);
+                    pen.text(
+                        title,
+                        &fonts.tile_title,
+                        rect(x0 + m + 12.0, y + 6.0, tw - 60.0, 18.0),
+                    );
+                    if !status.is_empty() {
+                        pen.set(look.secondary);
+                        pen.text(
+                            status,
+                            &fonts.right,
+                            rect(x0 + m + 80.0, y + 6.0, tw - 104.0, 18.0),
+                        );
+                    }
+                    if *header_id != 0 {
+                        pen.set(look.secondary);
+                        pen.text(
+                            "\u{E76C}",
+                            &fonts.icon_sm,
+                            rect(x0 + m + tw - 24.0, y + 6.0, 16.0, 18.0),
+                        );
+                    }
+
+                    let has_action = *action_id != 0;
+                    let (tl, tr) = cc_slider_track(w, m, has_action);
+                    let mid_y = y + 44.0;
+                    pen.set(if *muted || !*enabled {
+                        look.secondary
+                    } else {
+                        look.text
+                    });
+                    pen.text(
+                        left_icon,
+                        &fonts.icon_sm,
+                        rect(x0 + m + 8.0, mid_y - 10.0, 20.0, 20.0),
+                    );
+                    let shown = if *muted || !*enabled { 0.0 } else { *value };
+                    draw_slider_track(
+                        dc,
+                        &pen,
+                        x0 + tl,
+                        x0 + tr,
+                        mid_y,
+                        6.0,
+                        8.5,
+                        shown,
+                        track_bg,
+                        look,
+                    );
+                    if has_action {
+                        let ax = x0 + w - m - 22.0;
+                        let a_hover = c.hover_id == Some(*action_id);
+                        pen.set(if a_hover { look.hover } else { inactive_circle });
+                        pen.circle(ax, mid_y, 12.0);
+                        pen.set(look.text);
+                        pen.text(
+                            action_icon,
+                            &fonts.icon_sm,
+                            rect(ax - 9.0, mid_y - 9.0, 18.0, 18.0),
+                        );
+                    } else if !right_icon.is_empty() {
+                        pen.set(if *enabled { look.text } else { look.secondary });
+                        pen.text(
+                            right_icon,
+                            &fonts.icon_sm,
+                            rect(x0 + tr + 6.0, mid_y - 10.0, 20.0, 20.0),
+                        );
+                    }
+                }
+                Widget::CcMediaTile {
+                    title,
+                    artist,
+                    playing,
+                    play_id,
+                    next_id,
+                    tint,
+                } => {
+                    let m = spec.margin;
+                    let tw = w - 2.0 * m;
+                    draw_tile(dc, &pen, rect(x0 + m, y, tw, CC_MEDIA_TILE_H), look, false);
+                    let art_x = x0 + m + 10.0;
+                    let art_y = y + 10.0;
+                    let art_bg = if let Some(rgb) = tint {
+                        (*rgb, 0.85)
+                    } else {
+                        inactive_circle
+                    };
+                    pen.set(art_bg);
+                    dc.FillRoundedRectangle(
+                        &rounded(rect(art_x, art_y, 44.0, 44.0), 8.0),
+                        &pen.brush,
+                    );
+                    pen.set(if tint.is_some() {
+                        (Rgb(255, 255, 255), 0.95)
+                    } else {
+                        look.secondary
+                    });
+                    pen.text("\u{EC4F}", &fonts.icon_lg, rect(art_x, art_y, 44.0, 44.0));
+
+                    let tx = art_x + 54.0;
+                    let right_controls = 72.0;
+                    let text_w = (x0 + m + tw - right_controls - tx).max(40.0);
+                    if title.is_empty() {
+                        pen.set(look.secondary);
+                        pen.text(
+                            "Not Playing",
+                            &fonts.tile_title,
+                            rect(tx, y, text_w, CC_MEDIA_TILE_H),
+                        );
+                    } else {
+                        pen.set(look.text);
+                        pen.text(title, &fonts.tile_title, rect(tx, y + 14.0, text_w, 18.0));
+                        pen.set(look.secondary);
+                        pen.text(artist, &fonts.tile_sub, rect(tx, y + 32.0, text_w, 16.0));
+                    }
+
+                    let btn_y = y + CC_MEDIA_TILE_H / 2.0;
+                    let next_cx = x0 + m + tw - 22.0;
+                    let play_cx = next_cx - 32.0;
+                    if *play_id != 0 {
+                        if c.hover_id == Some(*play_id) {
+                            pen.set(look.hover);
+                            pen.circle(play_cx, btn_y, 14.0);
+                        }
+                        pen.set(if title.is_empty() {
+                            look.secondary
+                        } else {
+                            look.text
+                        });
+                        let glyph = if *playing { "\u{E769}" } else { "\u{E768}" };
+                        pen.text(
+                            glyph,
+                            &fonts.icon_md,
+                            rect(play_cx - 11.0, btn_y - 11.0, 22.0, 22.0),
+                        );
+                    }
+                    if *next_id != 0 {
+                        if c.hover_id == Some(*next_id) {
+                            pen.set(look.hover);
+                            pen.circle(next_cx, btn_y, 14.0);
+                        }
+                        pen.set(if title.is_empty() {
+                            look.secondary
+                        } else {
+                            look.text
+                        });
+                        pen.text(
+                            "\u{E893}",
+                            &fonts.icon_md,
+                            rect(next_cx - 11.0, btn_y - 11.0, 22.0, 22.0),
+                        );
+                    }
+                }
+                Widget::CcBottomRow { edit_id, shot_id } => {
+                    let m = spec.margin;
+                    let edit_hover = *edit_id != 0 && c.hover_id == Some(*edit_id);
+                    draw_tile(
+                        dc,
+                        &pen,
+                        rect(x0 + m, y, CC_BOTTOM_H, CC_BOTTOM_H),
+                        look,
+                        edit_hover,
+                    );
+                    pen.set(look.text);
+                    pen.text(
+                        "\u{E713}",
+                        &fonts.icon_md,
+                        rect(x0 + m, y, CC_BOTTOM_H, CC_BOTTOM_H),
+                    );
+
+                    let shot_x = x0 + m + CC_BOTTOM_H + CC_GAP;
+                    let shot_w = (w - 2.0 * m - CC_BOTTOM_H - CC_GAP).max(60.0);
+                    let shot_hover = *shot_id != 0 && c.hover_id == Some(*shot_id);
+                    draw_tile(
+                        dc,
+                        &pen,
+                        rect(shot_x, y, shot_w, CC_BOTTOM_H),
+                        look,
+                        shot_hover,
+                    );
+                    pen.set(look.text);
+                    pen.text(
+                        "\u{E722}",
+                        &fonts.icon_md,
+                        rect(shot_x + 12.0, y, 22.0, CC_BOTTOM_H),
+                    );
+                    pen.text(
+                        "Screenshot",
+                        &fonts.tile_title,
+                        rect(shot_x + 38.0, y, shot_w - 48.0, CC_BOTTOM_H),
+                    );
+                }
+                Widget::CcCardPair { left, right } => {
+                    let m = spec.margin;
+                    let total = w - 2.0 * m;
+                    let half = (total - CC_GAP) / 2.0;
+                    draw_small_tile(
+                        dc,
+                        &pen,
+                        fonts,
+                        rect(x0 + m, y, half, CC_CARD_PAIR_H),
+                        left,
+                        inactive_circle,
+                        c.hover_id,
+                        look,
+                    );
+                    draw_small_tile(
+                        dc,
+                        &pen,
+                        fonts,
+                        rect(x0 + m + half + CC_GAP, y, half, CC_CARD_PAIR_H),
+                        right,
+                        inactive_circle,
+                        c.hover_id,
+                        look,
+                    );
+                }
+                Widget::WeatherHeader {
+                    city,
+                    temp,
+                    condition,
+                    range,
+                    icon,
+                    icon_color,
+                } => {
+                    let left = x0 + spec.margin;
+                    let tw = w - 2.0 * spec.margin;
+                    pen.set(look.text);
+                    pen.text(city, &fonts.title, rect(left, y + 2.0, tw - 32.0, 22.0));
+                    pen.set(icon_color.map(|rgb| (rgb, 1.0)).unwrap_or(look.text));
+                    pen.text(icon, &fonts.icon_xl, rect(left + tw - 28.0, y, 28.0, 26.0));
+
+                    pen.set(look.text);
+                    pen.text(temp, &fonts.temp_big, rect(left, y + 28.0, 120.0, 44.0));
+                    pen.set(look.text);
+                    pen.text(
+                        condition,
+                        &fonts.right,
+                        rect(left + 110.0, y + 32.0, tw - 110.0, 18.0),
+                    );
+                    pen.set(look.secondary);
+                    pen.text(
+                        range,
+                        &fonts.right,
+                        rect(left + 110.0, y + 52.0, tw - 110.0, 18.0),
+                    );
+                }
+                Widget::WeatherHourly { hours } => {
+                    if !hours.is_empty() {
+                        let left = x0 + spec.margin;
+                        let tw = w - 2.0 * spec.margin;
+                        let col_w = tw / hours.len() as f32;
+                        for (idx, cell) in hours.iter().enumerate() {
+                            let cx = left + idx as f32 * col_w;
+                            pen.set(look.secondary);
+                            pen.text(
+                                &cell.label,
+                                &fonts.tile_center,
+                                rect(cx, y + 4.0, col_w, 16.0),
+                            );
+                            pen.set(cell.icon_color.map(|rgb| (rgb, 1.0)).unwrap_or(look.text));
+                            pen.text(cell.icon, &fonts.icon_xl, rect(cx, y + 22.0, col_w, 26.0));
+                            pen.set((Rgb(90, 175, 255), 0.95));
+                            pen.text(
+                                &cell.rain,
+                                &fonts.tile_center,
+                                rect(cx, y + 48.0, col_w, 14.0),
+                            );
+                            pen.set(look.text);
+                            pen.text(
+                                &cell.temp,
+                                &fonts.tile_center,
+                                rect(cx, y + 64.0, col_w, 18.0),
+                            );
+                        }
+                    }
+                }
+                Widget::NotifCard {
+                    id,
+                    close_id,
+                    app,
+                    title,
+                    body,
+                    stack_count,
+                } => {
+                    let m = spec.margin;
+                    let tw = w - 2.0 * m;
+                    if *stack_count > 1 {
+                        let peek = rect(x0 + m + 10.0, y + NOTIF_CARD_H - 6.0, tw - 20.0, 12.0);
+                        draw_tile(dc, &pen, peek, look, false);
+                    }
+                    let hovered = *id != 0 && c.hover_id == Some(*id);
+                    draw_tile(dc, &pen, rect(x0 + m, y, tw, NOTIF_CARD_H), look, hovered);
+                    let icx = x0 + m + 28.0;
+                    let icy = y + NOTIF_CARD_H / 2.0;
+                    pen.set((look.accent, 0.22));
+                    pen.circle(icx, icy, 16.0);
+                    pen.set((look.accent, 1.0));
+                    pen.text(
+                        "\u{EA8F}",
+                        &fonts.icon_md,
+                        rect(icx - 11.0, icy - 11.0, 22.0, 22.0),
+                    );
+
+                    let tx = x0 + m + 54.0;
+                    let text_w = (tw - 84.0).max(40.0);
+                    pen.set(look.secondary);
+                    let app_label = if *stack_count > 1 {
+                        format!("{app}  +{more}", more = stack_count - 1)
+                    } else {
+                        app.clone()
+                    };
+                    pen.text(&app_label, &fonts.tile_sub, rect(tx, y + 7.0, text_w, 14.0));
+                    pen.set(look.text);
+                    pen.text(title, &fonts.tile_title, rect(tx, y + 22.0, text_w, 17.0));
+                    pen.set(look.secondary);
+                    pen.text(body, &fonts.tile_sub, rect(tx, y + 40.0, text_w, 16.0));
+
+                    if *close_id != 0 {
+                        let bx = x0 + m + tw - 16.0;
+                        let by = y + 14.0;
+                        if c.hover_id == Some(*close_id) {
+                            pen.set(look.hover);
+                            pen.circle(bx, by, 10.0);
+                        }
+                        pen.set(look.secondary);
+                        pen.text(
+                            "\u{E711}",
+                            &fonts.icon_sm,
+                            rect(bx - 8.0, by - 8.0, 16.0, 16.0),
+                        );
+                    }
+                }
+                Widget::NcWidgets {
+                    cal_weekday,
+                    cal_day,
+                    cal_month,
+                    clock_time,
+                    clock_date,
+                } => {
+                    let m = spec.margin;
+                    let total = w - 2.0 * m;
+                    let gap = 12.0;
+                    let half = (total - gap) / 2.0;
+                    let cal_r = rect(x0 + m, y, half, NC_WIDGETS_H);
+                    draw_tile(dc, &pen, cal_r, look, false);
+                    pen.set((Rgb(255, 69, 58), 1.0));
+                    pen.text(
+                        cal_weekday,
+                        &fonts.header,
+                        rect(cal_r.left + 12.0, cal_r.top + 10.0, half - 24.0, 16.0),
+                    );
+                    pen.set(look.text);
+                    pen.text(
+                        cal_day,
+                        &fonts.temp_big,
+                        rect(cal_r.left + 12.0, cal_r.top + 30.0, half - 24.0, 44.0),
+                    );
+                    pen.set(look.secondary);
+                    pen.text(
+                        cal_month,
+                        &fonts.tile_sub,
+                        rect(cal_r.left + 12.0, cal_r.top + 84.0, half - 24.0, 18.0),
+                    );
+
+                    let clk_r = rect(x0 + m + half + gap, y, half, NC_WIDGETS_H);
+                    draw_tile(dc, &pen, clk_r, look, false);
+                    pen.set(look.secondary);
+                    pen.text(
+                        "CLOCK",
+                        &fonts.header,
+                        rect(clk_r.left + 12.0, clk_r.top + 10.0, half - 24.0, 16.0),
+                    );
+                    pen.set(look.text);
+                    pen.text(
+                        clock_time,
+                        &fonts.temp_big,
+                        rect(clk_r.left + 12.0, clk_r.top + 30.0, half - 24.0, 44.0),
+                    );
+                    pen.set(look.secondary);
+                    pen.text(
+                        clock_date,
+                        &fonts.tile_sub,
+                        rect(clk_r.left + 12.0, clk_r.top + 84.0, half - 24.0, 18.0),
+                    );
+                }
             }
         }
 
@@ -730,6 +1655,76 @@ unsafe fn draw_toggle(
     let ky = y + r;
     pen.set((Rgb(255, 255, 255), 1.0));
     pen.circle(kx, ky, knob_r);
+}
+
+unsafe fn draw_tile(
+    dc: &ID2D1DeviceContext,
+    pen: &Pen<'_>,
+    r: D2D_RECT_F,
+    look: &PanelLook,
+    hovered: bool,
+) {
+    let fill = if hovered {
+        look.hover
+    } else if look.dark {
+        (Rgb(255, 255, 255), 0.08)
+    } else {
+        (Rgb(255, 255, 255), 0.56)
+    };
+    let border = if look.dark {
+        (Rgb(255, 255, 255), 0.12)
+    } else {
+        (Rgb(0, 0, 0), 0.08)
+    };
+    let rr = rounded(r, CC_TILE_RADIUS);
+    pen.set(fill);
+    dc.FillRoundedRectangle(&rr, &pen.brush);
+    pen.set(border);
+    dc.DrawRoundedRectangle(&rr, &pen.brush, 0.75, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_small_tile(
+    dc: &ID2D1DeviceContext,
+    pen: &Pen<'_>,
+    fonts: &PanelFonts,
+    r: D2D_RECT_F,
+    tile: &CcSmallTile,
+    inactive_circle: (Rgb, f32),
+    hover_id: Option<u32>,
+    look: &PanelLook,
+) {
+    let hovered = tile.id != 0 && hover_id == Some(tile.id);
+    draw_tile(dc, pen, r, look, hovered);
+    let cx = (r.left + r.right) / 2.0;
+    let cy = r.top + 23.0;
+    pen.set(if tile.active {
+        (look.accent, 1.0)
+    } else {
+        inactive_circle
+    });
+    pen.circle(cx, cy, 13.0);
+    pen.set(if tile.active {
+        (Rgb(255, 255, 255), 1.0)
+    } else {
+        look.text
+    });
+    pen.text(
+        tile.icon,
+        &fonts.icon_sm,
+        rect(cx - 10.0, cy - 10.0, 20.0, 20.0),
+    );
+    pen.set(look.text);
+    pen.text(
+        &tile.label,
+        &fonts.tile_center,
+        rect(
+            r.left + 4.0,
+            r.top + 38.0,
+            (r.right - r.left - 8.0).max(16.0),
+            22.0,
+        ),
+    );
 }
 
 #[cfg(test)]
@@ -840,5 +1835,129 @@ mod tests {
                 }
             ))
         );
+    }
+
+    #[test]
+    fn control_center_tiles_layout_and_hit_testing() {
+        let spec = PanelSpec {
+            width: 320.0,
+            radius: 18.0,
+            margin: 10.0,
+            top_pad: 10.0,
+            bottom_pad: 10.0,
+            widgets: vec![
+                Widget::CcTopRow {
+                    conn: Box::new([
+                        CcConnRow {
+                            circle_id: 1,
+                            detail_id: 2,
+                            icon: "",
+                            title: "Wi-Fi".into(),
+                            subtitle: "Ethernet".into(),
+                            active: true,
+                        },
+                        CcConnRow {
+                            circle_id: 3,
+                            detail_id: 4,
+                            icon: "",
+                            title: "Bluetooth".into(),
+                            subtitle: "On".into(),
+                            active: true,
+                        },
+                        CcConnRow {
+                            circle_id: 5,
+                            detail_id: 6,
+                            icon: "",
+                            title: "AirDrop".into(),
+                            subtitle: "Nearby".into(),
+                            active: false,
+                        },
+                    ]),
+                    focus_id: 7,
+                    focus_label: "Focus".into(),
+                    focus_sub: String::new(),
+                    focus_active: false,
+                    left_small: CcSmallTile {
+                        id: 8,
+                        icon: "",
+                        label: "Stage".into(),
+                        active: false,
+                    },
+                    right_small: CcSmallTile {
+                        id: 9,
+                        icon: "",
+                        label: "Mirror".into(),
+                        active: false,
+                    },
+                },
+                Widget::CcSliderTile {
+                    title: "Display".into(),
+                    status: "80%".into(),
+                    header_id: 10,
+                    slider_id: 11,
+                    mute_id: 0,
+                    action_id: 0,
+                    action_icon: "",
+                    value: 0.8,
+                    muted: false,
+                    enabled: true,
+                    left_icon: "",
+                    right_icon: "",
+                },
+                Widget::CcSliderTile {
+                    title: "Sound".into(),
+                    status: String::new(),
+                    header_id: 12,
+                    slider_id: 13,
+                    mute_id: 14,
+                    action_id: 15,
+                    action_icon: "",
+                    value: 0.5,
+                    muted: false,
+                    enabled: true,
+                    left_icon: "",
+                    right_icon: "",
+                },
+                Widget::CcMediaTile {
+                    title: "Song".into(),
+                    artist: "Artist".into(),
+                    playing: true,
+                    play_id: 16,
+                    next_id: 17,
+                    tint: None,
+                },
+                Widget::CcBottomRow {
+                    edit_id: 18,
+                    shot_id: 19,
+                },
+            ],
+            enter_id: None,
+        };
+        let l = layout(&spec);
+        assert_eq!(l.width, 320.0);
+        // 10 + 150 + 74 + 74 + 74 + 40 + 10 = 432
+        assert_eq!(l.height, 432.0);
+        // Wi-Fi circle vs Wi-Fi label
+        assert_eq!(hit(&spec, &l, 30.0, 35.0, 0.0), Some((0, Hit::Click(1))));
+        assert_eq!(hit(&spec, &l, 100.0, 35.0, 0.0), Some((0, Hit::Click(2))));
+        // Focus tile
+        assert_eq!(hit(&spec, &l, 220.0, 40.0, 0.0), Some((0, Hit::Click(7))));
+        // Two small tiles
+        assert_eq!(hit(&spec, &l, 200.0, 110.0, 0.0), Some((0, Hit::Click(8))));
+        assert_eq!(hit(&spec, &l, 280.0, 110.0, 0.0), Some((0, Hit::Click(9))));
+        // Display header & slider
+        assert_eq!(hit(&spec, &l, 60.0, 170.0, 0.0), Some((1, Hit::Click(10))));
+        assert!(matches!(
+            hit(&spec, &l, 160.0, 204.0, 0.0),
+            Some((1, Hit::Slider { id: 11, .. }))
+        ));
+        // Sound output button
+        assert_eq!(hit(&spec, &l, 290.0, 278.0, 0.0), Some((2, Hit::Click(15))));
+        // Media play & next
+        assert_eq!(hit(&spec, &l, 255.0, 340.0, 0.0), Some((3, Hit::Click(16))));
+        assert_eq!(hit(&spec, &l, 290.0, 340.0, 0.0), Some((3, Hit::Click(17))));
+        // Bottom row edit & screenshot
+        assert_eq!(hit(&spec, &l, 30.0, 400.0, 0.0), Some((4, Hit::Click(18))));
+        assert_eq!(hit(&spec, &l, 180.0, 400.0, 0.0), Some((4, Hit::Click(19))));
     }
 }

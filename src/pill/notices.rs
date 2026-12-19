@@ -17,6 +17,77 @@ use windows::UI::Notifications::Management::{
 };
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
 
+/// Status izin Windows Notification Listener.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NoticeAccess {
+    #[default]
+    Unknown,
+    Allowed,
+    Denied,
+}
+
+/// Satu entri notifikasi lengkap untuk Notification Center.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeItem {
+    pub id: u32,
+    pub app: String,
+    pub title: String,
+    pub body: String,
+    pub time: i64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NoticeSnapshot {
+    pub access: NoticeAccess,
+    pub items: Vec<NoticeItem>,
+}
+
+static SNAPSHOT: Mutex<NoticeSnapshot> = Mutex::new(NoticeSnapshot {
+    access: NoticeAccess::Unknown,
+    items: Vec::new(),
+});
+
+/// Ambil salinan daftar notifikasi terbaru untuk Notification Center (tanpa memblokir UI).
+pub fn snapshot() -> NoticeSnapshot {
+    SNAPSHOT.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Hapus satu notifikasi dari Windows Action Center secara asinkron.
+pub fn dismiss(id: u32) {
+    if let Ok(mut g) = SNAPSHOT.lock() {
+        g.items.retain(|n| n.id != id);
+    }
+    let _ = std::thread::Builder::new()
+        .name("wictop-notif-dismiss".into())
+        .spawn(move || {
+            // SAFETY: COM multithreaded untuk WinRT di thread pekerja.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            if let Ok(listener) = Listener::Current() {
+                let _ = listener.RemoveNotification(id);
+            }
+        });
+}
+
+/// Hapus semua notifikasi dari Windows Action Center secara asinkron.
+pub fn clear_all() {
+    if let Ok(mut g) = SNAPSHOT.lock() {
+        g.items.clear();
+    }
+    let _ = std::thread::Builder::new()
+        .name("wictop-notif-clear".into())
+        .spawn(move || {
+            // SAFETY: COM multithreaded untuk WinRT di thread pekerja.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            if let Ok(listener) = Listener::Current() {
+                let _ = listener.ClearNotifications();
+            }
+        });
+}
+
 const TICK: Duration = Duration::from_secs(1);
 /// Tetap ambil daftar sesekali, kalau-kalau penghitungnya tidak berubah atau tidak terbaca.
 const FALLBACK_TICKS: u32 = 30;
@@ -44,7 +115,20 @@ impl Notices {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
-            let Ok(listener) = access() else { return };
+            let listener = match access() {
+                Ok(l) => {
+                    if let Ok(mut g) = SNAPSHOT.lock() {
+                        g.access = NoticeAccess::Allowed;
+                    }
+                    l
+                }
+                Err(_) => {
+                    if let Ok(mut g) = SNAPSHOT.lock() {
+                        g.access = NoticeAccess::Denied;
+                    }
+                    return;
+                }
+            };
             let mut seen: Option<HashSet<u32>> = None;
             let index = index_path();
             let mut last: Option<[u8; 48]> = None;
@@ -69,6 +153,12 @@ impl Notices {
                     .and_then(|op| op.get())
                 {
                     let all: Vec<UserNotification> = list.into_iter().collect();
+                    let mut items: Vec<NoticeItem> = all.iter().filter_map(read_item).collect();
+                    items.sort_by_key(|a| std::cmp::Reverse(a.time));
+                    if let Ok(mut g) = SNAPSHOT.lock() {
+                        g.access = NoticeAccess::Allowed;
+                        g.items = items;
+                    }
                     let ids: HashSet<u32> = all.iter().filter_map(|n| n.Id().ok()).collect();
                     let newest = all
                         .iter()
@@ -119,28 +209,47 @@ fn access() -> Result<Listener> {
 
 /// Teks pertama jadi judul, sisanya isi. Tanpa teks: nama aplikasinya.
 fn read(n: &UserNotification) -> Result<Notice> {
+    let item = read_item(n).ok_or_else(windows::core::Error::empty)?;
+    Ok(Notice {
+        title: item.title,
+        body: if item.body.is_empty() {
+            item.app
+        } else {
+            item.body
+        },
+    })
+}
+
+fn read_item(n: &UserNotification) -> Option<NoticeItem> {
+    let id = n.Id().ok()?;
+    let time = n.CreationTime().map(|t| t.UniversalTime).unwrap_or(0);
     let app = n
         .AppInfo()
         .and_then(|a| a.DisplayInfo()?.DisplayName())
         .map(|s| s.to_string())
-        .unwrap_or_default();
+        .unwrap_or_else(|_| "Notification".into());
     let texts: Vec<String> = n
-        .Notification()?
-        .Visual()?
-        .GetBinding(&KnownNotificationBindings::ToastGeneric()?)?
-        .GetTextElements()?
+        .Notification()
+        .ok()?
+        .Visual()
+        .ok()?
+        .GetBinding(&KnownNotificationBindings::ToastGeneric().ok()?)
+        .ok()?
+        .GetTextElements()
+        .ok()?
         .into_iter()
         .filter_map(|t| t.Text().ok())
         .map(|t| t.to_string())
         .collect();
-    Ok(match texts.split_first() {
-        Some((title, rest)) => Notice {
-            title: title.clone(),
-            body: if rest.is_empty() { app } else { rest.join(" ") },
-        },
-        None => Notice {
-            title: app,
-            body: String::new(),
-        },
+    let (title, body) = match texts.split_first() {
+        Some((title, rest)) => (title.clone(), rest.join(" ")),
+        None => (app.clone(), String::new()),
+    };
+    Some(NoticeItem {
+        id,
+        app,
+        title,
+        body,
+        time,
     })
 }

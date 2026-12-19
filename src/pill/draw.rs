@@ -47,6 +47,7 @@ const ICON_BRIGHTNESS: &str = "\u{E706}";
 const ICON_CAPS: &str = "\u{E752}";
 const ICON_CHECK: &str = "\u{E73E}";
 const ICON_SHUFFLE: &str = "\u{E8B1}";
+const ICON_LYRICS: &str = "\u{E90A}";
 const ICON_REPEAT: &str = "\u{E8EE}";
 const ICON_REPEAT_ONE: &str = "\u{E8ED}";
 const ICON_PREVIOUS: &str = "\u{E892}";
@@ -77,6 +78,7 @@ pub enum Hit {
     Tab(Tab),
     Gear,
     Clear,
+    Lyrics,
     Shuffle,
     Previous,
     PlayPause,
@@ -215,6 +217,8 @@ pub struct Scene<'a> {
     pub clipboard: &'a History,
     pub shelf: &'a Shelf,
     pub sysmon: &'a SysMon,
+    pub lyrics_on: bool,
+    pub lyric: Option<&'a str>,
 }
 
 /// Sampul album sebagai brush, dibuat sekali per lagu.
@@ -920,12 +924,23 @@ fn draw_home(
                 rect(x + 64.0, y + 6.0, text_w, 18.0),
                 1.0,
             );
-            p.text(
-                &track.artist,
-                &fonts.body,
-                rect(x + 64.0, y + 24.0, text_w, 16.0),
-                0.65,
-            );
+            if s.lyrics_on {
+                let line = s.lyric.unwrap_or(&track.artist);
+                p.text_color(
+                    line,
+                    &fonts.body,
+                    rect(x + 64.0, y + 24.0, text_w, 16.0),
+                    if s.lyric.is_some() { s.tint } else { WHITE },
+                    if s.lyric.is_some() { 0.95 } else { 0.65 },
+                );
+            } else {
+                p.text(
+                    &track.artist,
+                    &fonts.body,
+                    rect(x + 64.0, y + 24.0, text_w, 16.0),
+                    0.65,
+                );
+            }
             if track.playing {
                 p.equalizer(x + w - 29.5, y + 24.0, 14.0, s.bars, s.tint);
             }
@@ -1003,6 +1018,15 @@ fn draw_home(
             if show_sr {
                 draw_btn(
                     hits,
+                    Hit::Lyrics,
+                    ICON_LYRICS,
+                    -122.0,
+                    false,
+                    true,
+                    s.lyrics_on,
+                );
+                draw_btn(
+                    hits,
                     Hit::Shuffle,
                     ICON_SHUFFLE,
                     -84.0,
@@ -1032,6 +1056,15 @@ fn draw_home(
                 );
                 draw_btn(hits, Hit::Output, ICON_VOLUME, 122.0, false, true, false);
             } else {
+                draw_btn(
+                    hits,
+                    Hit::Lyrics,
+                    ICON_LYRICS,
+                    -100.0,
+                    false,
+                    true,
+                    s.lyrics_on,
+                );
                 draw_btn(
                     hits,
                     Hit::Previous,

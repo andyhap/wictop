@@ -173,7 +173,7 @@ fn wifi_bars() -> Option<u8> {
 }
 
 /// Ada kartu Ethernet fisik yang tersambung? (Adaptor virtual seperti vEthernet WSL diabaikan.)
-fn wired() -> bool {
+pub(crate) fn wired() -> bool {
     // SAFETY: tabel dibebaskan dengan FreeMibTable; indeks dibatasi NumEntries.
     unsafe {
         let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();

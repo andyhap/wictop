@@ -308,11 +308,14 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
     let dark = theme.dark;
     let ink = if dark { WHITE } else { BLACK };
     let glass = theme.transparency && !saver;
-    let tint = match (glass, dark) {
-        (true, true) => (Rgb(43, 43, 46), 0.80),
-        (true, false) => (Rgb(246, 246, 246), 0.80),
-        (false, true) => (Rgb(36, 36, 38), 1.0),
-        (false, false) => (Rgb(235, 235, 237), 1.0),
+    let tahoe = look.look == crate::config::LookStyle::Tahoe;
+    let tint = match (glass, dark, tahoe) {
+        (true, true, true) => (Rgb(42, 42, 44), 0.85),
+        (true, false, true) => (Rgb(245, 245, 246), 0.77),
+        (true, true, false) => (Rgb(43, 43, 46), 0.80),
+        (true, false, false) => (Rgb(246, 246, 246), 0.80),
+        (false, true, _) => (Rgb(36, 36, 38), 1.0),
+        (false, false, _) => (Rgb(235, 235, 237), 1.0),
     };
     let tint = (
         tint.0,
@@ -385,11 +388,14 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
     let dark = theme.dark;
     let ink = if dark { WHITE } else { BLACK };
     let glass = theme.transparency && !saver;
-    let tint = match (glass, dark) {
-        (true, true) => (Rgb(43, 43, 46), 0.80),
-        (true, false) => (Rgb(246, 246, 246), 0.80),
-        (false, true) => (Rgb(36, 36, 38), 1.0),
-        (false, false) => (Rgb(235, 235, 237), 1.0),
+    let tahoe = look.look == crate::config::LookStyle::Tahoe;
+    let tint = match (glass, dark, tahoe) {
+        (true, true, true) => (Rgb(33, 33, 36), 0.62),
+        (true, false, true) => (Rgb(255, 255, 255), 0.62),
+        (true, true, false) => (Rgb(43, 43, 46), 0.80),
+        (true, false, false) => (Rgb(246, 246, 246), 0.80),
+        (false, true, _) => (Rgb(36, 36, 38), 1.0),
+        (false, false, _) => (Rgb(235, 235, 237), 1.0),
     };
     let tint = (
         tint.0,
@@ -411,7 +417,15 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         accent,
         accent_text: WHITE,
         border_outer: (BLACK, if dark { 0.45 } else { 0.12 }),
-        border_inner: (WHITE, if dark { 0.14 } else { 0.50 }),
+        border_inner: (
+            WHITE,
+            match (dark, tahoe) {
+                (true, true) => 0.24,
+                (false, true) => 0.72,
+                (true, false) => 0.14,
+                (false, false) => 0.50,
+            },
+        ),
         shadow,
     }
 }

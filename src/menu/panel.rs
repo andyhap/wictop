@@ -93,6 +93,7 @@ struct Session {
     view: f32,
     offset: f32,
     hover: Option<usize>,
+    hover_id: Option<u32>,
     pressed: Option<Hit>,
     drag: Option<(u32, f32, f32)>,
     tracking: bool,
@@ -288,6 +289,7 @@ impl Session {
             view,
             offset: 0.0,
             hover: None,
+            hover_id: None,
             pressed: None,
             drag: None,
             tracking: false,
@@ -355,6 +357,7 @@ impl Session {
             spec: &self.spec,
             layout: &self.layout,
             hover: self.hover,
+            hover_id: self.hover_id,
             offset: self.offset,
             view: self.view,
             margin: self.margin,
@@ -398,6 +401,7 @@ impl Session {
                 self.hover = None;
             }
         }
+        self.hover_id = None;
         if resized {
             let (wx, wy, ww, wh) = self.window_rect();
             // SAFETY: jendela milik kita.
@@ -453,14 +457,23 @@ impl Session {
             }
             self.tracking = true;
         }
-        let next = if cx >= 0.0 && cx <= self.layout.width && cy >= 0.0 && cy <= self.view {
-            widgets::row_at(&self.layout, cy, self.offset)
-                .filter(|&i| self.spec.widgets[i].hoverable())
-        } else {
-            None
-        };
-        if next != self.hover {
+        let (next, next_id) =
+            if cx >= 0.0 && cx <= self.layout.width && cy >= 0.0 && cy <= self.view {
+                let row = widgets::row_at(&self.layout, cy, self.offset)
+                    .filter(|&i| self.spec.widgets[i].hoverable());
+                let hid = widgets::hit(&self.spec, &self.layout, cx, cy, self.offset).and_then(
+                    |(_, h)| match h {
+                        Hit::Click(id) | Hit::Toggle(id) => Some(id),
+                        Hit::Slider { .. } => None,
+                    },
+                );
+                (row, hid)
+            } else {
+                (None, None)
+            };
+        if next != self.hover || next_id != self.hover_id {
             self.hover = next;
+            self.hover_id = next_id;
             self.paint();
         }
         false
@@ -611,7 +624,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_MOUSEMOVE => s.mouse_move(lparam),
             WM_MOUSELEAVE => {
                 s.tracking = false;
-                if s.hover.take().is_some() {
+                let changed = s.hover.take().is_some() || s.hover_id.take().is_some();
+                if changed {
                     s.paint();
                 }
                 false

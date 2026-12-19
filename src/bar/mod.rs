@@ -9,7 +9,7 @@ pub(crate) mod clock;
 mod keyboard;
 mod layout;
 mod menus;
-mod network;
+pub(crate) mod network;
 mod paint;
 mod panels;
 pub(crate) mod privacy;
@@ -59,6 +59,14 @@ const WM_WALLPAPER: u32 = WM_APP + 6;
 const WM_MENU_READY: u32 = WM_APP + 7;
 /// Status privasi kamera/mikrofon berubah (dari `privacy::start`).
 const WM_PRIVACY: u32 = WM_APP + 8;
+/// Perubahan radio/Wi-Fi asinkron selesai; wparam = tag panel.
+const WM_RADIO_DONE: u32 = WM_APP + 10;
+/// Hasil probe kecerahan WMI/DDC selesai.
+const WM_BRIGHTNESS_READY: u32 = WM_APP + 11;
+/// Data cuaca Open-Meteo terbaru siap.
+const WM_WEATHER: u32 = WM_APP + 12;
+/// Muat ulang `config.toml` langsung (dikirim oleh jendela Settings).
+const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
 const TIMER_CLOCK: usize = 1;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
@@ -69,6 +77,9 @@ const TIMER_HIDE: usize = 7;
 /// Tunda cek "ada jendela maksimal" sampai jendela berhenti bergerak.
 const TIMER_MAXIMIZED: usize = 8;
 const MAXIMIZED_MS: u32 = 150;
+/// Segarkan cuaca Open-Meteo tiap 15 menit (hanya saat `[items] weather = true`).
+const TIMER_WEATHER: usize = 9;
+const WEATHER_MS: u32 = 15 * 60 * 1000;
 /// Jendela depan berpindah/berubah ukuran (hanya saat `hide_on_maximized`).
 const WM_MOVED: u32 = WM_APP + 9;
 /// Jeda tampil/sembunyi auto-hide (spesifikasi 1.7).
@@ -87,6 +98,13 @@ const TAG_APP: usize = 2;
 const TAG_INPUT: usize = 3;
 const TAG_VOLUME: usize = 4;
 const TAG_BATTERY: usize = 5;
+const TAG_WIFI: usize = 6;
+const TAG_BLUETOOTH: usize = 7;
+const TAG_CONTROL_CENTER: usize = 8;
+const TAG_FOCUS: usize = 9;
+const TAG_WEATHER: usize = 10;
+const TAG_NOTIFICATIONS: usize = 11;
+const TAG_TRAY: usize = 12;
 const TAG_TITLE: usize = 10;
 /// Jendela desktop/taskbar yang tidak boleh ditutup "Quit".
 const SHELL_CLASSES: [&str; 4] = [
@@ -149,6 +167,12 @@ struct Bar {
     wheel: RefCell<volume::Wheel>,
     /// Keadaan panel Suara selama terbuka (untuk pembaruan langsung dari WM_VOLUME/WM_AUDIO_DEVICE).
     sound_panel: RefCell<Option<Rc<RefCell<panels::SoundState>>>>,
+    wifi_panel: RefCell<Option<Rc<RefCell<panels::WifiPanel>>>>,
+    bt_panel: RefCell<Option<Rc<RefCell<panels::BtPanel>>>>,
+    cc_panel: RefCell<Option<Rc<RefCell<panels::ControlCenterPanel>>>>,
+    focus_panel: RefCell<Option<Rc<RefCell<panels::FocusPanel>>>>,
+    focus_state: Cell<panels::FocusState>,
+    weather_running: Cell<bool>,
     /// Item yang menunya sedang terbuka (disorot).
     open: Cell<Option<Item>>,
     /// Aksi baris menu yang terbuka (id baris = posisi + 1).
@@ -247,6 +271,12 @@ pub fn run(config: Config) -> Result<bool> {
             volume,
             wheel: RefCell::new(volume::Wheel::default()),
             sound_panel: RefCell::new(None),
+            wifi_panel: RefCell::new(None),
+            bt_panel: RefCell::new(None),
+            cc_panel: RefCell::new(None),
+            focus_panel: RefCell::new(None),
+            focus_state: Cell::new(panels::FocusState::default()),
+            weather_running: Cell::new(false),
             open: Cell::new(None),
             actions: RefCell::new(Builder::default()),
             target: RefCell::new(Target::default()),
@@ -317,6 +347,7 @@ impl Bar {
         }
         self.sync_monitors();
         self.sync_stats_timer();
+        self.sync_weather_timer();
     }
 
     /// Baca ulang tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) dan warnai bar.
@@ -441,6 +472,7 @@ impl Bar {
             }
         }
         self.sync_stats_timer();
+        self.sync_weather_timer();
     }
 
     /// Tampilkan bar sementara saat kursor diam 120 ms di tepi atas (tanpa reservasi AppBar).
@@ -462,6 +494,7 @@ impl Bar {
         }
         pill::follow(self.pill.get(), true);
         self.sync_stats_timer();
+        self.sync_weather_timer();
     }
 
     /// Cek apakah kursor sudah pergi di bawah bar + 12 pt (hanya berjalan saat bar tampil sementara).
@@ -514,6 +547,7 @@ impl Bar {
             edge.show(appbar::primary_monitor());
         }
         self.sync_stats_timer();
+        self.sync_weather_timer();
     }
 
     /// Selaraskan bar sekunder dengan monitor yang terpasang saat ini.
@@ -593,6 +627,50 @@ impl Bar {
         }
     }
 
+    fn sync_focus(&self, state: panels::FocusState) {
+        self.focus_state.set(state);
+        let active = state.active();
+        self.change(|v| v.focus_active = active);
+        pill::set_focus_active(self.pill.get(), active);
+    }
+
+    fn sync_weather_timer(&self) {
+        let want = self.config.borrow().items.weather;
+        if want == self.weather_running.get() {
+            return;
+        }
+        self.weather_running.set(want);
+        if want {
+            self.fetch_weather();
+            // SAFETY: timer 15 menit pada jendela sendiri (hanya saat weather=true).
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_WEATHER, WEATHER_MS, None);
+            }
+        } else {
+            self.kill(TIMER_WEATHER);
+            self.change(|v| v.weather = None);
+        }
+    }
+
+    fn fetch_weather(&self) {
+        let cfg = self.config.borrow().weather.clone();
+        system::weather::fetch_async(cfg, self.hwnd, WM_WEATHER);
+    }
+
+    fn refresh_weather_view(&self) {
+        let cfg = self.config.borrow().weather.clone();
+        let data = system::weather::cached();
+        let bar_weather = data.as_ref().map(|d| {
+            let (_, icon, color) = system::weather::wmo_info(d.code);
+            let txt = format!("{}°", d.display_temp(cfg.unit));
+            (icon, txt, color)
+        });
+        self.change(|v| v.weather = bar_weather);
+        if menu::panel::open_tag() == Some(TAG_WEATHER) {
+            menu::panel::update(panels::weather_spec(data.as_ref(), &cfg));
+        }
+    }
+
     fn tick_stats(&self) {
         let (cpu, mem, disk, net) = {
             let i = &self.config.borrow().items;
@@ -600,6 +678,7 @@ impl Bar {
         };
         if !(cpu || mem || disk || net) || !self.bar_visible() {
             self.sync_stats_timer();
+            self.sync_weather_timer();
             return;
         }
         // SAFETY: tanpa prasyarat.
@@ -740,6 +819,12 @@ impl Bar {
 
     /// Perbarui jam lalu jadwalkan tepat di pergantian menit/detik berikutnya.
     fn tick_clock(&self) {
+        // Matikan otomatis Focus berbatas waktu tanpa timer tambahan.
+        // SAFETY: tanpa prasyarat.
+        let now_tick = unsafe { GetTickCount64() };
+        if self.focus_state.get().expired(now_tick) {
+            self.sync_focus(panels::FocusState::default());
+        }
         let pattern = self.config.borrow().clock.format.clone();
         let text = clock::text(&pattern);
         self.change(|v| v.clock = text);
@@ -886,10 +971,8 @@ impl Bar {
 
     fn run_simple_item(&self, item: Item) {
         match item {
-            Item::Wifi => system::open("ms-availablenetworks:", None),
+            Item::Lyrics => pill::toggle_lyrics(),
             Item::Search => system::press_windows(KEY_SEARCH),
-            Item::Control => system::press_windows(KEY_QUICK_SETTINGS),
-            Item::Clock => system::press_windows(KEY_NOTIFICATIONS),
             Item::StatCpu | Item::StatMem | Item::StatDisk | Item::StatNet => {
                 system::open("taskmgr.exe", None);
             }
@@ -965,6 +1048,34 @@ impl Bar {
                 menu::close();
                 system::open("ms-settings:batterysaver", None);
             }
+            Some(Item::Wifi) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:network-wifi", None);
+            }
+            Some(Item::Bluetooth) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:bluetooth", None);
+            }
+            Some(Item::Control) => {
+                menu::panel::close();
+                self.open_menu(Item::Control, false);
+            }
+            Some(Item::Clock) => {
+                menu::panel::close();
+                self.open_menu(Item::Clock, false);
+            }
+            Some(Item::Focus) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:quiethours", None);
+            }
+            Some(Item::Weather) => {
+                menu::panel::close();
+                menu::close();
+                system::open("bingweather:", None);
+            }
             Some(Item::Volume) => {
                 menu::panel::close();
                 self.open_menu(Item::Volume, false);
@@ -991,6 +1102,34 @@ impl Bar {
                 menu::panel::close();
                 menu::close();
                 system::open("ms-settings:batterysaver", None);
+            }
+            Some(Item::Wifi) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:network-wifi", None);
+            }
+            Some(Item::Bluetooth) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:bluetooth", None);
+            }
+            Some(Item::Control) => {
+                menu::panel::close();
+                self.open_menu(Item::Control, false);
+            }
+            Some(Item::Clock) => {
+                menu::panel::close();
+                self.open_menu(Item::Clock, false);
+            }
+            Some(Item::Focus) => {
+                menu::panel::close();
+                menu::close();
+                system::open("ms-settings:quiethours", None);
+            }
+            Some(Item::Weather) => {
+                menu::panel::close();
+                menu::close();
+                system::open("bingweather:", None);
             }
             Some(Item::Volume) => {
                 menu::panel::close();
@@ -1051,6 +1190,14 @@ impl Bar {
                 let muted = v.read().is_some_and(|(_, m)| m);
                 menus::volume(&mut b, muted)
             }),
+            Item::Clock => {
+                let long_date = clock::text("%A, %e %B %Y");
+                Some(menus::clock_context(&mut b, &long_date))
+            }
+            Item::Control => {
+                let apps = system::tray::running_tray_apps();
+                Some(menus::control_context(&mut b, &apps))
+            }
             Item::Title(i) => self.title_menu(&mut b, &target, i, keyboard),
             _ => None,
         };
@@ -1175,7 +1322,7 @@ impl Bar {
                 bottom: bar.bottom,
             },
             look,
-            metrics: metrics(&config.menu),
+            metrics: metrics(&config.menu, config.appearance.look),
             font: config.text.font.clone(),
             keyboard,
             restore: self.target.borrow().focus,
@@ -1199,9 +1346,23 @@ impl Bar {
         let Some(slot) = slots.iter().find(|s| s.item == item) else {
             return;
         };
-        let (left, _) = layout::highlight(slot);
-        let anchor_left = bar.left + (left * scale).round() as i32;
-        let y = bar.bottom + (1.0 * scale).round() as i32;
+        let (anchor_left, y) = if item == Item::Control {
+            (
+                bar.right - ((320.0 + 8.0) * scale).round() as i32,
+                bar.bottom + (6.0 * scale).round() as i32,
+            )
+        } else if item == Item::Clock {
+            (
+                bar.right - ((364.0 + 8.0) * scale).round() as i32,
+                bar.bottom + (6.0 * scale).round() as i32,
+            )
+        } else {
+            let (left, _) = layout::highlight(slot);
+            (
+                bar.left + (left * scale).round() as i32,
+                bar.bottom + (1.0 * scale).round() as i32,
+            )
+        };
         let config = self.config.borrow();
         let look = theme::panel_look(
             &self.theme.get(),
@@ -1211,9 +1372,10 @@ impl Bar {
         );
         let font = config.text.font.clone();
         let font_size = config.menu.font_size;
+        let tahoe = config.appearance.look == crate::config::LookStyle::Tahoe;
         drop(config);
         let tag = tag_of(item).unwrap_or(0);
-        let (spec, refresh_ms, on_event): (
+        let (mut spec, refresh_ms, on_event): (
             menu::widgets::PanelSpec,
             Option<u32>,
             menu::panel::Handler,
@@ -1239,8 +1401,97 @@ impl Bar {
                     Box::new(move |ev| state.borrow_mut().handle(ev)),
                 )
             }
+            Item::Wifi => {
+                let notify = Notify::new(self.hwnd, WM_RADIO_DONE);
+                let state = Rc::new(RefCell::new(panels::WifiPanel::new(notify, tag)));
+                let spec = state.borrow().spec();
+                *self.wifi_panel.borrow_mut() = Some(state.clone());
+                (
+                    spec,
+                    None,
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
+            }
+            Item::Bluetooth => {
+                let notify = Notify::new(self.hwnd, WM_RADIO_DONE);
+                let state = Rc::new(RefCell::new(panels::BtPanel::new(notify, tag)));
+                let spec = state.borrow().spec();
+                *self.bt_panel.borrow_mut() = Some(state.clone());
+                (
+                    spec,
+                    None,
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
+            }
+            Item::Control => {
+                let notify = Notify::new(self.hwnd, WM_RADIO_DONE);
+                let open_settings = Notify::new(self.hwnd, pill::WM_OPEN_SETTINGS);
+                let state = Rc::new(RefCell::new(panels::ControlCenterPanel::new(
+                    self.volume.clone(),
+                    self.brightness.get(),
+                    self.focus_state.get().mode,
+                    notify,
+                    open_settings,
+                    tag,
+                )));
+                let spec = state.borrow().spec();
+                *self.cc_panel.borrow_mut() = Some(state.clone());
+                system::brightness::probe_async(self.hwnd, WM_BRIGHTNESS_READY);
+                (
+                    spec,
+                    None,
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
+            }
+            Item::Focus => {
+                let state = Rc::new(RefCell::new(panels::FocusPanel::new(
+                    self.focus_state.get(),
+                )));
+                let spec = state.borrow().spec();
+                *self.focus_panel.borrow_mut() = Some(state.clone());
+                (
+                    spec,
+                    None,
+                    Box::new(move |ev| {
+                        let (st, _) = clock::now();
+                        // SAFETY: tanpa prasyarat.
+                        let tick = unsafe { GetTickCount64() };
+                        state.borrow_mut().handle(ev, st.hour, st.minute, tick)
+                    }),
+                )
+            }
+            Item::Weather => {
+                let cfg = self.config.borrow().weather.clone();
+                let data = system::weather::cached();
+                if data.is_none() {
+                    self.fetch_weather();
+                }
+                let spec = panels::weather_spec(data.as_ref(), &cfg);
+                (spec, None, Box::new(panels::handle_weather))
+            }
+            Item::Clock => {
+                let state = Rc::new(RefCell::new(panels::NotificationCenterPanel::new()));
+                let spec = state.borrow_mut().spec();
+                (
+                    spec,
+                    Some(2000),
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
+            }
+            Item::TrayOverflow => {
+                let state = Rc::new(RefCell::new(panels::TrayPanel::new()));
+                let spec = state.borrow().spec();
+                (
+                    spec,
+                    None,
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
+            }
             _ => return,
         };
+        if tahoe && spec.radius < 14.0 {
+            spec.radius = 14.0;
+        }
         let req = menu::panel::Request {
             owner: self.hwnd,
             tag,
@@ -1257,6 +1508,10 @@ impl Bar {
             self.open.set(Some(item));
         } else {
             *self.sound_panel.borrow_mut() = None;
+            *self.wifi_panel.borrow_mut() = None;
+            *self.bt_panel.borrow_mut() = None;
+            *self.cc_panel.borrow_mut() = None;
+            *self.focus_panel.borrow_mut() = None;
             self.open.set(None);
         }
         self.draw();
@@ -1266,7 +1521,29 @@ impl Bar {
         if menu::panel::is_open() {
             return;
         }
+        if let Some(cc) = self.cc_panel.borrow().as_ref() {
+            if let Ok(c) = cc.try_borrow() {
+                let prev = self.focus_state.get();
+                let next_mode = c.focus();
+                if next_mode != prev.mode {
+                    self.sync_focus(panels::FocusState {
+                        mode: next_mode,
+                        until_hm: None,
+                        until_tick: None,
+                    });
+                }
+            }
+        }
+        if let Some(fp) = self.focus_panel.borrow().as_ref() {
+            if let Ok(f) = fp.try_borrow() {
+                self.sync_focus(f.state());
+            }
+        }
         *self.sound_panel.borrow_mut() = None;
+        *self.wifi_panel.borrow_mut() = None;
+        *self.bt_panel.borrow_mut() = None;
+        *self.cc_panel.borrow_mut() = None;
+        *self.focus_panel.borrow_mut() = None;
         if !menu::is_open() {
             self.open.set(None);
             self.draw();
@@ -1371,6 +1648,10 @@ impl Bar {
                 env!("CARGO_PKG_VERSION"),
                 "\n\nMenu bar + pill ringan untuk Windows 11.\nPemakaian pribadi."
             )),
+            Action::OpenSettings => {
+                let cfg = self.config.borrow();
+                crate::settings::open(self.hwnd, WM_RELOAD_CONFIG, &self.gpu, &cfg);
+            }
             Action::OpenConfig => {
                 let path = Config::path();
                 system::open("notepad.exe", Some(&format!("\"{}\"", path.display())));
@@ -1505,6 +1786,10 @@ impl Bar {
                     );
                 }
             }
+            Action::QuickSettings => system::press_windows(KEY_QUICK_SETTINGS),
+            Action::WinNotifications => system::press_windows(KEY_NOTIFICATIONS),
+            Action::TrayOpen(app) => system::tray::activate(&app),
+            Action::TrayQuit(pid) => system::tray::quit(pid),
         }
     }
 
@@ -1591,6 +1876,14 @@ impl Bar {
                             pill::brightness_changed(self.pill.get(), pct);
                         }
                     }
+                    if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
+                        if let Some(cc) = self.cc_panel.borrow().as_ref() {
+                            if let Ok(mut c) = cc.try_borrow_mut() {
+                                c.set_system_brightness(pct);
+                                menu::panel::update(c.spec());
+                            }
+                        }
+                    }
                     return;
                 }
                 self.refresh_battery();
@@ -1648,6 +1941,7 @@ impl Bar {
             }
             TIMER_DELIVER => self.deliver(),
             TIMER_STATS => self.tick_stats(),
+            TIMER_WEATHER => self.fetch_weather(),
             TIMER_REVEAL => self.reveal_now(),
             TIMER_HIDE_POLL => self.poll_hide(),
             TIMER_HIDE => self.hide_now(),
@@ -1663,7 +1957,18 @@ fn has_menu(item: Item) -> bool {
 
 /// Item yang membuka panel status saat diklik.
 fn has_panel(item: Item) -> bool {
-    matches!(item, Item::Battery | Item::Volume)
+    matches!(
+        item,
+        Item::Battery
+            | Item::Volume
+            | Item::Wifi
+            | Item::Bluetooth
+            | Item::Control
+            | Item::Focus
+            | Item::Weather
+            | Item::Clock
+            | Item::TrayOverflow
+    )
 }
 
 fn tag_of(item: Item) -> Option<usize> {
@@ -1673,24 +1978,41 @@ fn tag_of(item: Item) -> Option<usize> {
         Item::Input => Some(TAG_INPUT),
         Item::Volume => Some(TAG_VOLUME),
         Item::Battery => Some(TAG_BATTERY),
+        Item::Wifi => Some(TAG_WIFI),
+        Item::Bluetooth => Some(TAG_BLUETOOTH),
+        Item::Control => Some(TAG_CONTROL_CENTER),
+        Item::Focus => Some(TAG_FOCUS),
+        Item::Weather => Some(TAG_WEATHER),
+        Item::Clock => Some(TAG_NOTIFICATIONS),
+        Item::TrayOverflow => Some(TAG_TRAY),
         Item::Title(i) => Some(TAG_TITLE + i as usize),
         _ => None,
     }
 }
 
-/// Ukuran menu dari config (nilai Sequoia sebagai bawaan).
-fn metrics(m: &crate::config::Menu) -> Metrics {
+/// Ukuran menu dari config (nilai Sequoia sebagai bawaan; Tahoe memperbesar radius & baris).
+fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
     let d = Metrics::default();
-    let row = m.row_height.clamp(16.0, 40.0);
+    let tahoe = look == crate::config::LookStyle::Tahoe;
+    let row = if tahoe && (m.row_height - 22.0).abs() < 0.01 {
+        24.0
+    } else {
+        m.row_height.clamp(16.0, 40.0)
+    };
     let font = m.font_size.clamp(9.0, 20.0);
-    let radius = m.radius.clamp(0.0, 16.0);
+    let radius = if tahoe && (m.radius - 6.0).abs() < 0.01 {
+        12.0
+    } else {
+        m.radius.clamp(0.0, 16.0)
+    };
+    let highlight_radius = if tahoe { 8.0 } else { d.highlight_radius }.min(radius);
     Metrics {
         row,
         header: (d.header * row / d.row).round(),
         font,
         header_font: (d.header_font * font / d.font).round(),
         radius,
-        highlight_radius: d.highlight_radius.min(radius),
+        highlight_radius,
         ..d
     }
 }
@@ -1737,7 +2059,9 @@ fn apply_hidden(config: &mut Config) {
 
 fn hide_item(config: &mut Config, item: Item) {
     match item {
+        Item::Focus => config.items.focus = crate::config::FocusVisibility::Off,
         Item::Input => config.items.input = false,
+        Item::Bluetooth => config.items.bluetooth = false,
         Item::Volume => config.items.volume = false,
         Item::Battery => config.items.battery = false,
         Item::Wifi => config.items.wifi = false,
@@ -1866,6 +2190,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         menu::panel::update(state.spec());
                     }
                 }
+                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                    if let Ok(state) = cc.try_borrow() {
+                        menu::panel::update(state.spec());
+                    }
+                }
             }
             LRESULT(0)
         }
@@ -1886,16 +2215,38 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         menu::panel::update(state.spec());
                     }
                 }
+                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                    if let Ok(mut state) = cc.try_borrow_mut() {
+                        state.refresh_audio();
+                        menu::panel::update(state.spec());
+                    }
+                }
             }
             LRESULT(0)
         }
         WM_NETWORK => {
             bar.change(|v| v.net = network::decode(wparam.0));
+            if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
+                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                    if let Ok(mut c) = cc.try_borrow_mut() {
+                        c.refresh_radios();
+                        menu::panel::update(c.spec());
+                    }
+                }
+            }
             LRESULT(0)
         }
         WM_WALLPAPER => {
             bar.wallpaper.set(Some(wparam.0 as f32 / 1000.0));
             bar.restyle();
+            if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
+                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                    if let Ok(mut c) = cc.try_borrow_mut() {
+                        c.refresh_theme();
+                        menu::panel::update(c.spec());
+                    }
+                }
+            }
             LRESULT(0)
         }
         WM_MENU_READY => {
@@ -1906,6 +2257,63 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             let p = privacy::Privacy::decode(wparam.0);
             bar.change(|v| v.privacy = p);
             pill::privacy_changed(bar.pill.get(), p);
+            LRESULT(0)
+        }
+        WM_RADIO_DONE => {
+            if menu::panel::open_tag() == Some(wparam.0) {
+                if wparam.0 == TAG_WIFI {
+                    if let Some(wp) = bar.wifi_panel.borrow().as_ref() {
+                        if let Ok(mut w) = wp.try_borrow_mut() {
+                            w.refresh();
+                            menu::panel::update(w.spec());
+                        }
+                    }
+                } else if wparam.0 == TAG_BLUETOOTH {
+                    if let Some(bp) = bar.bt_panel.borrow().as_ref() {
+                        if let Ok(mut b) = bp.try_borrow_mut() {
+                            b.refresh();
+                            menu::panel::update(b.spec());
+                        }
+                    }
+                } else if wparam.0 == TAG_CONTROL_CENTER {
+                    if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                        if let Ok(mut c) = cc.try_borrow_mut() {
+                            c.refresh_radios();
+                            menu::panel::update(c.spec());
+                        }
+                    }
+                }
+            }
+            network::refresh();
+            LRESULT(0)
+        }
+        WM_BRIGHTNESS_READY => {
+            if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
+                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                    if let Ok(mut c) = cc.try_borrow_mut() {
+                        c.refresh_brightness();
+                        menu::panel::update(c.spec());
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_WEATHER => {
+            bar.refresh_weather_view();
+            LRESULT(0)
+        }
+        pill::WM_LYRICS_CHANGED => {
+            let line = pill::current_lyric();
+            bar.change(|v| v.lyric = line);
+            LRESULT(0)
+        }
+        pill::WM_OPEN_SETTINGS => {
+            let cfg = bar.config.borrow();
+            crate::settings::open(bar.hwnd, WM_RELOAD_CONFIG, &bar.gpu, &cfg);
+            LRESULT(0)
+        }
+        WM_RELOAD_CONFIG => {
+            bar.reload();
             LRESULT(0)
         }
         pill::WM_OPEN_SOUND => {
@@ -2002,6 +2410,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DWMCOLORIZATIONCOLORCHANGED | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             bar.restyle();
+            if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
+                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
+                    if let Ok(mut c) = cc.try_borrow_mut() {
+                        c.refresh_theme();
+                        menu::panel::update(c.spec());
+                    }
+                }
+            }
             default(wparam)
         }
         WM_INPUTLANGCHANGE => {
@@ -2058,6 +2474,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             menu::panel::close();
             bar.kill(TIMER_DELIVER);
             bar.kill(TIMER_STATS);
+            bar.kill(TIMER_WEATHER);
+            crate::settings::close();
             bar.kill(TIMER_REVEAL);
             bar.kill(TIMER_HIDE_POLL);
             bar.kill(TIMER_HIDE);

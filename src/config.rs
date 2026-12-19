@@ -16,6 +16,8 @@ pub struct Config {
     pub items: Items,
     pub clock: Clock,
     pub menu: Menu,
+    pub weather: Weather,
+    pub lyrics: Lyrics,
 }
 
 #[derive(Deserialize)]
@@ -90,9 +92,19 @@ pub enum Theme {
     Light,
 }
 
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LookStyle {
+    #[default]
+    Sequoia,
+    Tahoe,
+}
+
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
+    /// Gaya visual: "sequoia" (bawaan) | "tahoe" (radius lebih besar, kaca lebih bening & tepi terang).
+    pub look: LookStyle,
     pub theme: Theme,
     pub backdrop: Backdrop,
     /// "auto" = warna bawaan sesuai terang/gelap; "#RRGGBB" = warna tetap (dengan `opacity`).
@@ -113,6 +125,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            look: LookStyle::Sequoia,
             theme: Theme::Auto,
             backdrop: Backdrop::Acrylic,
             color: Paint::Auto,
@@ -162,6 +175,8 @@ pub struct Pill {
     pub shelf: bool,
     /// Tab System (CPU, memori, jaringan — hanya diukur saat tab terlihat).
     pub system: bool,
+    /// Lirik tersinkron di pemutar pill (bawaan mati; bisa dinyalakan dari tombol pemutar).
+    pub lyrics: bool,
     pub style: PillStyle,
     /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
     pub open_on_hover: bool,
@@ -187,6 +202,7 @@ impl Default for Pill {
             clipboard: true,
             shelf: true,
             system: true,
+            lyrics: false,
             style: PillStyle::Notch,
             open_on_hover: true,
             color: Rgb(0, 0, 0),
@@ -314,6 +330,16 @@ pub struct Items {
     pub battery: bool,
     pub battery_percent: bool,
     pub wifi: bool,
+    /// Ikon & panel Bluetooth di bar (bawaan mati).
+    pub bluetooth: bool,
+    /// Visibilitas ikon Focus di bar: "always" | "when_active" (bawaan) | "off".
+    pub focus: FocusVisibility,
+    /// Ikon & panel Cuaca di bar (memakai internet Open-Meteo; bawaan mati).
+    pub weather: bool,
+    /// Baris lirik di bar saat lagu diputar (bawaan mati).
+    pub lyrics: bool,
+    /// Ikon tray aplikasi latar belakang: "hidden" (bawaan, lewat klik kanan Control Center) | "grouped" (tombol » di bar).
+    pub tray_icons: TrayMode,
     pub search: bool,
     pub control_center: bool,
     /// Titik privasi saat kamera (hijau) atau mikrofon (oranye) dipakai.
@@ -330,6 +356,23 @@ pub struct Items {
     pub stats_mem: bool,
     pub stats_disk: bool,
     pub stats_net: bool,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TrayMode {
+    #[default]
+    Hidden,
+    Grouped,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusVisibility {
+    Always,
+    #[default]
+    WhenActive,
+    Off,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -350,6 +393,11 @@ impl Default for Items {
             battery: true,
             battery_percent: false,
             wifi: true,
+            bluetooth: false,
+            focus: FocusVisibility::WhenActive,
+            weather: false,
+            lyrics: false,
+            tray_icons: TrayMode::Hidden,
             search: true,
             control_center: true,
             privacy: true,
@@ -377,6 +425,46 @@ impl Default for Clock {
             format: "%a %d %b  %H:%M".into(),
         }
     }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TempUnit {
+    #[default]
+    C,
+    F,
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct Weather {
+    /// Nama kota yang ditampilkan di panel Cuaca (tanpa izin lokasi Windows).
+    pub city: String,
+    pub lat: f64,
+    pub lon: f64,
+    /// Satuan suhu: "c" | "f".
+    pub unit: TempUnit,
+    /// Ikon berwarna di panel Cuaca (bawaan true).
+    pub colored_icons: bool,
+}
+
+impl Default for Weather {
+    fn default() -> Self {
+        Self {
+            city: "Jakarta".into(),
+            lat: -6.2088,
+            lon: 106.8456,
+            unit: TempUnit::C,
+            colored_icons: true,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lyrics {
+    /// Ambil lirik daring dari LRCLIB saat file .lrc lokal tidak ada (bawaan mati).
+    pub online: bool,
 }
 
 /// Warna "#RRGGBB".

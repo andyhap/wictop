@@ -11,23 +11,30 @@ pub enum Item {
     App,
     /// Judul menu aplikasi ke-n.
     Title(u8),
+    Lyrics,
     StatCpu,
     StatMem,
     StatDisk,
     StatNet,
+    TrayOverflow,
+    Focus,
     Input,
+    Bluetooth,
     Volume,
     Battery,
     Wifi,
     Search,
     Control,
     Privacy,
+    Weather,
     Clock,
 }
 
 /// Urutan bawaan item status yang bisa dipindah dengan Ctrl+drag.
-pub const DEFAULT_ORDER: [Item; 5] = [
+pub const DEFAULT_ORDER: [Item; 7] = [
+    Item::Focus,
     Item::Input,
+    Item::Bluetooth,
     Item::Volume,
     Item::Battery,
     Item::Wifi,
@@ -40,7 +47,9 @@ pub fn is_movable(item: Item) -> bool {
 
 pub fn item_key(item: Item) -> Option<&'static str> {
     match item {
+        Item::Focus => Some("focus"),
         Item::Input => Some("input"),
+        Item::Bluetooth => Some("bluetooth"),
         Item::Volume => Some("volume"),
         Item::Battery => Some("battery"),
         Item::Wifi => Some("wifi"),
@@ -51,7 +60,9 @@ pub fn item_key(item: Item) -> Option<&'static str> {
 
 pub fn item_from_key(key: &str) -> Option<Item> {
     match key.trim().to_ascii_lowercase().as_str() {
+        "focus" => Some(Item::Focus),
         "input" => Some(Item::Input),
+        "bluetooth" => Some(Item::Bluetooth),
         "volume" | "sound" => Some(Item::Volume),
         "battery" => Some(Item::Battery),
         "wifi" => Some(Item::Wifi),
@@ -409,7 +420,9 @@ mod tests {
             vec![
                 Item::Wifi,
                 Item::Volume,
+                Item::Focus,
                 Item::Input,
+                Item::Bluetooth,
                 Item::Battery,
                 Item::Search
             ]
@@ -419,7 +432,9 @@ mod tests {
         assert_eq!(
             o,
             vec![
+                Item::Focus,
                 Item::Input,
+                Item::Bluetooth,
                 Item::Search,
                 Item::Volume,
                 Item::Battery,

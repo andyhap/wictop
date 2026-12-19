@@ -1,0 +1,1425 @@
+//! Jendela Pengaturan bawaan wictop (Direct2D murni, tanpa WebView/Electron; spesifikasi 5.1–5.4).
+//! Dibangun saat dibuka dan dihancurkan penuh saat ditutup (0% CPU & 0 RAM tambahan saat tertutup).
+//! Setiap perubahan langsung disimpan ke `config.toml` (menjaga komentar pengguna) dan diterapkan
+//! secara langsung ke bar & pill lewat pesan `WM_RELOAD_CONFIG`.
+
+use std::cell::{OnceCell, RefCell};
+use std::fs;
+use std::rc::Rc;
+
+use windows::core::{w, BOOL, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Gdi::ValidateRect;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_numerics::Vector2;
+
+use crate::autostart;
+use crate::config::{
+    Backdrop, Config, FocusVisibility, LookStyle, PillStyle, Rgb, TempUnit, Theme as CfgTheme,
+    TrayMode,
+};
+use crate::render::{color, font_family, Canvas, Gpu};
+use crate::system;
+use crate::theme;
+
+pub const CLASS: PCWSTR = w!("WictopSettings");
+const DEFAULT_W: i32 = 715;
+const DEFAULT_H: i32 = 640;
+const SIDEBAR_W: f32 = 200.0;
+const PAD: f32 = 20.0;
+const GROUP_RADIUS: f32 = 8.0;
+const GROUP_GAP: f32 = 11.0;
+const ROW_H: f32 = 42.0;
+const TOGGLE_W: f32 = 38.0;
+const TOGGLE_H: f32 = 22.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Page {
+    Bar,
+    Island,
+    Appearance,
+    General,
+}
+
+const PAGES: [(Page, &str, &str); 4] = [
+    (Page::Bar, "\u{E713}", "Menu Bar"),
+    (Page::Island, "\u{E7F4}", "Dynamic Island"),
+    (Page::Appearance, "\u{E790}", "Appearance"),
+    (Page::General, "\u{E753}", "Weather & General"),
+];
+
+#[derive(Clone, Debug)]
+enum Control {
+    Toggle {
+        on: bool,
+        section: &'static str,
+        key: &'static str,
+    },
+    Cycle {
+        label: &'static str,
+        next_toml: &'static str,
+        section: &'static str,
+        key: &'static str,
+    },
+    Autostart {
+        on: bool,
+    },
+    OpenConfig,
+}
+
+#[derive(Clone, Debug)]
+struct SettingRow {
+    title: &'static str,
+    subtitle: &'static str,
+    control: Control,
+}
+
+struct SettingGroup {
+    header: &'static str,
+    rows: Vec<SettingRow>,
+}
+
+struct HitItem {
+    rect: D2D_RECT_F,
+    kind: HitKind,
+}
+
+#[derive(Clone, Debug)]
+enum HitKind {
+    Page(Page),
+    Control(Control),
+}
+
+struct Fonts {
+    app: IDWriteTextFormat,
+    page_title: IDWriteTextFormat,
+    section: IDWriteTextFormat,
+    row: IDWriteTextFormat,
+    sub: IDWriteTextFormat,
+    pill: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
+}
+
+impl Fonts {
+    fn new(family: &str) -> windows::core::Result<Self> {
+        unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let text = font_family(&factory, family, "Segoe UI");
+            let icons = font_family(&factory, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+            let mk = |fam: &HSTRING, w: DWRITE_FONT_WEIGHT, sz: f32, al: DWRITE_TEXT_ALIGNMENT| {
+                let f = factory.CreateTextFormat(
+                    fam,
+                    None,
+                    w,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    sz,
+                    w!(""),
+                )?;
+                f.SetTextAlignment(al)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let ell = factory.CreateEllipsisTrimmingSign(&f)?;
+                let trim = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                f.SetTrimming(&trim, &ell)?;
+                Ok::<_, windows::core::Error>(f)
+            };
+            Ok(Self {
+                app: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    16.0,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                page_title: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_BOLD,
+                    19.0,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                section: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    11.5,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                row: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    13.0,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                sub: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    11.0,
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                pill: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    12.0,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                icon: mk(
+                    &icons,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    14.0,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+            })
+        }
+    }
+}
+
+struct State {
+    hwnd: HWND,
+    owner: HWND,
+    reload_msg: u32,
+    gpu: Gpu,
+    canvas: Option<Canvas>,
+    fonts: Fonts,
+    page: Page,
+    scroll: f32,
+    content_h: f32,
+    hits: Vec<HitItem>,
+    hover_idx: Option<usize>,
+    dark: bool,
+    accent: Rgb,
+    config: Config,
+}
+
+thread_local! {
+    static WINDOW: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
+}
+
+fn register() {
+    thread_local! { static DONE: OnceCell<()> = const { OnceCell::new() }; }
+    DONE.with(|d| {
+        d.get_or_init(|| unsafe {
+            let Ok(module) = GetModuleHandleW(None) else {
+                return;
+            };
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(wndproc),
+                hInstance: module.into(),
+                lpszClassName: CLASS,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+        });
+    });
+}
+
+/// Buka jendela Settings (atau fokuskan yang sudah terbuka).
+pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
+    if let Some(hwnd) = WINDOW.with(|w| w.borrow().as_ref().map(|s| s.borrow().hwnd)) {
+        // SAFETY: jendela milik kita.
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(hwnd);
+        }
+        return;
+    }
+    register();
+    let Ok(fonts) = Fonts::new(&config.text.font) else {
+        return;
+    };
+    let sys_theme = theme::read(config.appearance.theme);
+    let dark = sys_theme.dark;
+
+    // SAFETY: buat jendela overlapped standar terpusat di layar utama.
+    let hwnd = unsafe {
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        let x = ((sw - DEFAULT_W) / 2).max(20);
+        let y = ((sh - DEFAULT_H) / 2).max(36);
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP,
+            CLASS,
+            w!("wictop Settings"),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            x,
+            y,
+            DEFAULT_W,
+            DEFAULT_H,
+            None,
+            None,
+            Some(module.into()),
+            None,
+        ) else {
+            return;
+        };
+        let dm = BOOL::from(dark);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dm as *const BOOL as *const core::ffi::c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+        hwnd
+    };
+
+    let fresh = Config::load().unwrap_or_default();
+    let canvas = Canvas::new(gpu, hwnd).ok();
+    let state = Rc::new(RefCell::new(State {
+        hwnd,
+        owner,
+        reload_msg,
+        gpu: gpu.clone(),
+        canvas,
+        fonts,
+        page: Page::Bar,
+        scroll: 0.0,
+        content_h: 0.0,
+        hits: Vec::new(),
+        hover_idx: None,
+        dark,
+        accent: sys_theme.accent,
+        config: fresh,
+    }));
+    WINDOW.with(|w| *w.borrow_mut() = Some(state.clone()));
+    state.borrow_mut().paint();
+}
+
+/// Tutup jendela Settings bila sedang terbuka (dipanggil saat wictop keluar).
+pub fn close() {
+    let hwnd = WINDOW.with(|w| w.borrow().as_ref().map(|s| s.borrow().hwnd));
+    if let Some(h) = hwnd {
+        // SAFETY: jendela milik kita.
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+}
+
+impl State {
+    fn scale(&self) -> f32 {
+        // SAFETY: hwnd milik kita.
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        if dpi == 0 {
+            1.0
+        } else {
+            dpi as f32 / 96.0
+        }
+    }
+
+    fn client_size(&self) -> (f32, f32, u32, u32) {
+        let mut r = RECT::default();
+        // SAFETY: hwnd milik kita.
+        unsafe {
+            let _ = GetClientRect(self.hwnd, &mut r);
+        }
+        let pw = (r.right - r.left).max(1) as u32;
+        let ph = (r.bottom - r.top).max(1) as u32;
+        let s = self.scale();
+        (pw as f32 / s, ph as f32 / s, pw, ph)
+    }
+
+    fn groups(&self) -> Vec<SettingGroup> {
+        let c = &self.config;
+        match self.page {
+            Page::Bar => vec![
+                SettingGroup {
+                    header: "MENU BAR ITEMS",
+                    rows: vec![
+                        toggle_row(
+                            "Wi-Fi",
+                            "Show Wi-Fi icon and panel",
+                            c.items.wifi,
+                            "items",
+                            "wifi",
+                        ),
+                        toggle_row(
+                            "Bluetooth",
+                            "Show Bluetooth icon and panel",
+                            c.items.bluetooth,
+                            "items",
+                            "bluetooth",
+                        ),
+                        SettingRow {
+                            title: "Focus",
+                            subtitle: "Show moon icon in menu bar",
+                            control: match c.items.focus {
+                                FocusVisibility::Always => Control::Cycle {
+                                    label: "Always",
+                                    next_toml: "\"when_active\"",
+                                    section: "items",
+                                    key: "focus",
+                                },
+                                FocusVisibility::WhenActive => Control::Cycle {
+                                    label: "When Active",
+                                    next_toml: "\"off\"",
+                                    section: "items",
+                                    key: "focus",
+                                },
+                                FocusVisibility::Off => Control::Cycle {
+                                    label: "Off",
+                                    next_toml: "\"always\"",
+                                    section: "items",
+                                    key: "focus",
+                                },
+                            },
+                        },
+                        toggle_row(
+                            "Volume",
+                            "Show sound icon and panel",
+                            c.items.volume,
+                            "items",
+                            "volume",
+                        ),
+                        toggle_row(
+                            "Battery",
+                            "Show battery icon",
+                            c.items.battery,
+                            "items",
+                            "battery",
+                        ),
+                        toggle_row(
+                            "Battery Percentage",
+                            "Show percentage beside icon",
+                            c.items.battery_percent,
+                            "items",
+                            "battery_percent",
+                        ),
+                        toggle_row(
+                            "Privacy Indicator",
+                            "Green/orange dot for camera and mic",
+                            c.items.privacy,
+                            "items",
+                            "privacy",
+                        ),
+                        toggle_row(
+                            "App Menus",
+                            "Show File, Edit, View, Window, Help",
+                            c.items.app_menus,
+                            "items",
+                            "app_menus",
+                        ),
+                        toggle_row(
+                            "Weather",
+                            "Open-Meteo forecast (uses internet)",
+                            c.items.weather,
+                            "items",
+                            "weather",
+                        ),
+                        toggle_row(
+                            "Lyrics in Menu Bar",
+                            "Show synced lyric line while playing",
+                            c.items.lyrics,
+                            "items",
+                            "lyrics",
+                        ),
+                        SettingRow {
+                            title: "Tray Icons",
+                            subtitle: "Background apps (read-only)",
+                            control: match c.items.tray_icons {
+                                TrayMode::Hidden => Control::Cycle {
+                                    label: "Hidden",
+                                    next_toml: "\"grouped\"",
+                                    section: "items",
+                                    key: "tray_icons",
+                                },
+                                TrayMode::Grouped => Control::Cycle {
+                                    label: "Grouped (»)",
+                                    next_toml: "\"hidden\"",
+                                    section: "items",
+                                    key: "tray_icons",
+                                },
+                            },
+                        },
+                    ],
+                },
+                SettingGroup {
+                    header: "BEHAVIOUR",
+                    rows: vec![
+                        toggle_row(
+                            "Auto-hide Menu Bar",
+                            "Reveal when pointer touches top edge",
+                            c.bar.auto_hide,
+                            "bar",
+                            "auto_hide",
+                        ),
+                        toggle_row(
+                            "Hide on Maximized Window",
+                            "Return top strip when a window is maximized",
+                            c.bar.hide_on_maximized,
+                            "bar",
+                            "hide_on_maximized",
+                        ),
+                        toggle_row(
+                            "Show on All Displays",
+                            "Reserve a bar on secondary monitors",
+                            c.bar.all_monitors,
+                            "bar",
+                            "all_monitors",
+                        ),
+                    ],
+                },
+                SettingGroup {
+                    header: "SYSTEM STATS",
+                    rows: vec![
+                        toggle_row(
+                            "CPU Usage",
+                            "Show CPU % cell in bar",
+                            c.items.stats_cpu,
+                            "items",
+                            "stats_cpu",
+                        ),
+                        toggle_row(
+                            "Memory Usage",
+                            "Show RAM % cell in bar",
+                            c.items.stats_mem,
+                            "items",
+                            "stats_mem",
+                        ),
+                        toggle_row(
+                            "Disk Activity",
+                            "Show SSD % cell in bar",
+                            c.items.stats_disk,
+                            "items",
+                            "stats_disk",
+                        ),
+                        toggle_row(
+                            "Network Speed",
+                            "Show download/upload rate in bar",
+                            c.items.stats_net,
+                            "items",
+                            "stats_net",
+                        ),
+                    ],
+                },
+            ],
+            Page::Island => vec![
+                SettingGroup {
+                    header: "STYLE",
+                    rows: vec![
+                        toggle_row(
+                            "Dynamic Island",
+                            "Enable notch / island pill",
+                            c.pill.enabled,
+                            "pill",
+                            "enabled",
+                        ),
+                        SettingRow {
+                            title: "Pill Style",
+                            subtitle: "Notch, floating Island, or Notification-only",
+                            control: match c.pill.style {
+                                PillStyle::Notch => Control::Cycle {
+                                    label: "Notch",
+                                    next_toml: "\"island\"",
+                                    section: "pill",
+                                    key: "style",
+                                },
+                                PillStyle::Island => Control::Cycle {
+                                    label: "Island",
+                                    next_toml: "\"notification\"",
+                                    section: "pill",
+                                    key: "style",
+                                },
+                                PillStyle::Notification => Control::Cycle {
+                                    label: "Notification",
+                                    next_toml: "\"notch\"",
+                                    section: "pill",
+                                    key: "style",
+                                },
+                            },
+                        },
+                        toggle_row(
+                            "Open on Hover",
+                            "Expand panel after hovering 200 ms",
+                            c.pill.open_on_hover,
+                            "pill",
+                            "open_on_hover",
+                        ),
+                    ],
+                },
+                SettingGroup {
+                    header: "HUDS & ACTIVITY",
+                    rows: vec![
+                        toggle_row(
+                            "Now Playing",
+                            "Show media player and equalizer",
+                            c.pill.media,
+                            "pill",
+                            "media",
+                        ),
+                        toggle_row(
+                            "Volume HUD",
+                            "Show volume changes in island",
+                            c.pill.volume,
+                            "pill",
+                            "volume",
+                        ),
+                        toggle_row(
+                            "Notifications",
+                            "Show incoming Windows toasts",
+                            c.pill.notifications,
+                            "pill",
+                            "notifications",
+                        ),
+                        toggle_row(
+                            "Battery Alerts",
+                            "Charger plug/unplug and low battery",
+                            c.pill.battery,
+                            "pill",
+                            "battery",
+                        ),
+                        toggle_row(
+                            "Brightness HUD",
+                            "Show display brightness changes",
+                            c.pill.brightness,
+                            "pill",
+                            "brightness",
+                        ),
+                        toggle_row(
+                            "Caps Lock HUD",
+                            "Show Caps Lock indicator",
+                            c.pill.caps_lock,
+                            "pill",
+                            "caps_lock",
+                        ),
+                        toggle_row(
+                            "Copied HUD",
+                            "Show brief Copied badge",
+                            c.pill.copied,
+                            "pill",
+                            "copied",
+                        ),
+                    ],
+                },
+                SettingGroup {
+                    header: "ISLAND TABS",
+                    rows: vec![
+                        toggle_row(
+                            "Timer Tab",
+                            "Countdown presets and live ring",
+                            c.pill.timer,
+                            "pill",
+                            "timer",
+                        ),
+                        toggle_row(
+                            "Clipboard Tab",
+                            "In-memory history (off = never reads clipboard)",
+                            c.pill.clipboard,
+                            "pill",
+                            "clipboard",
+                        ),
+                        toggle_row(
+                            "Shelf Tab",
+                            "Drag-and-drop file reference shelf",
+                            c.pill.shelf,
+                            "pill",
+                            "shelf",
+                        ),
+                        toggle_row(
+                            "System Tab",
+                            "CPU, RAM and network sparklines",
+                            c.pill.system,
+                            "pill",
+                            "system",
+                        ),
+                        toggle_row(
+                            "Lyrics in Player",
+                            "Show synced lyrics inside island player",
+                            c.pill.lyrics,
+                            "pill",
+                            "lyrics",
+                        ),
+                    ],
+                },
+            ],
+            Page::Appearance => vec![SettingGroup {
+                header: "STYLE & GLASS",
+                rows: vec![
+                    SettingRow {
+                        title: "Visual Style",
+                        subtitle: "Sequoia (classic) or Tahoe (larger radii & bright rim)",
+                        control: match c.appearance.look {
+                            LookStyle::Sequoia => Control::Cycle {
+                                label: "Sequoia",
+                                next_toml: "\"tahoe\"",
+                                section: "appearance",
+                                key: "look",
+                            },
+                            LookStyle::Tahoe => Control::Cycle {
+                                label: "Tahoe",
+                                next_toml: "\"sequoia\"",
+                                section: "appearance",
+                                key: "look",
+                            },
+                        },
+                    },
+                    SettingRow {
+                        title: "Theme",
+                        subtitle: "Follow Windows or lock light/dark",
+                        control: match c.appearance.theme {
+                            CfgTheme::Auto => Control::Cycle {
+                                label: "Auto",
+                                next_toml: "\"dark\"",
+                                section: "appearance",
+                                key: "theme",
+                            },
+                            CfgTheme::Dark => Control::Cycle {
+                                label: "Dark",
+                                next_toml: "\"light\"",
+                                section: "appearance",
+                                key: "theme",
+                            },
+                            CfgTheme::Light => Control::Cycle {
+                                label: "Light",
+                                next_toml: "\"auto\"",
+                                section: "appearance",
+                                key: "theme",
+                            },
+                        },
+                    },
+                    SettingRow {
+                        title: "Bar Backdrop",
+                        subtitle: "Windows DWM material behind the bar",
+                        control: match c.appearance.backdrop {
+                            Backdrop::Acrylic => Control::Cycle {
+                                label: "Acrylic",
+                                next_toml: "\"mica\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                            Backdrop::Mica => Control::Cycle {
+                                label: "Mica",
+                                next_toml: "\"none\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                            Backdrop::None => Control::Cycle {
+                                label: "None",
+                                next_toml: "\"acrylic\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                        },
+                    },
+                    toggle_row(
+                        "Reduce Transparency",
+                        "Opaque bar and menu surfaces",
+                        c.appearance.reduce_transparency,
+                        "appearance",
+                        "reduce_transparency",
+                    ),
+                    toggle_row(
+                        "Menu Blur",
+                        "Composition backdrop blur on dropdowns & panels",
+                        c.menu.blur,
+                        "menu",
+                        "blur",
+                    ),
+                    toggle_row(
+                        "Menu Shadow",
+                        "Soft drop shadow around popups",
+                        c.menu.shadow,
+                        "menu",
+                        "shadow",
+                    ),
+                ],
+            }],
+            Page::General => vec![
+                SettingGroup {
+                    header: "WEATHER & LYRICS",
+                    rows: vec![
+                        SettingRow {
+                            title: "Temperature Unit",
+                            subtitle: "Celsius or Fahrenheit for weather bar & panel",
+                            control: match c.weather.unit {
+                                TempUnit::C => Control::Cycle {
+                                    label: "Celsius (°C)",
+                                    next_toml: "\"f\"",
+                                    section: "weather",
+                                    key: "unit",
+                                },
+                                TempUnit::F => Control::Cycle {
+                                    label: "Fahrenheit (°F)",
+                                    next_toml: "\"c\"",
+                                    section: "weather",
+                                    key: "unit",
+                                },
+                            },
+                        },
+                        toggle_row(
+                            "Colored Weather Icons",
+                            "Tint sun/rain/storm glyphs in Weather",
+                            c.weather.colored_icons,
+                            "weather",
+                            "colored_icons",
+                        ),
+                        toggle_row(
+                            "Online Lyrics (LRCLIB)",
+                            "Query lrclib.net when no local .lrc exists",
+                            c.lyrics.online,
+                            "lyrics",
+                            "online",
+                        ),
+                    ],
+                },
+                SettingGroup {
+                    header: "APP",
+                    rows: vec![
+                        SettingRow {
+                            title: "Start with Windows",
+                            subtitle: "Register wictop in HKCU\\...\\Run",
+                            control: Control::Autostart {
+                                on: autostart::enabled(),
+                            },
+                        },
+                        SettingRow {
+                            title: "Edit config.toml",
+                            subtitle: "Open raw configuration file in default editor",
+                            control: Control::OpenConfig,
+                        },
+                    ],
+                },
+            ],
+        }
+    }
+
+    fn apply_control(&mut self, ctrl: Control) {
+        match ctrl {
+            Control::Toggle { on, section, key } => {
+                let next = if on { "false" } else { "true" };
+                self.write_and_reload(section, key, next);
+            }
+            Control::Cycle {
+                next_toml,
+                section,
+                key,
+                ..
+            } => {
+                self.write_and_reload(section, key, next_toml);
+            }
+            Control::Autostart { on } => {
+                let _ = autostart::set(!on);
+                self.paint();
+            }
+            Control::OpenConfig => {
+                let path = Config::path();
+                if let Some(s) = path.to_str() {
+                    system::open(s, None);
+                }
+            }
+        }
+    }
+
+    fn write_and_reload(&mut self, section: &str, key: &str, value: &str) {
+        let path = Config::path();
+        let existing = fs::read_to_string(&path).unwrap_or_default();
+        let updated = update_toml_key(&existing, section, key, value);
+        if fs::write(&path, updated).is_ok() {
+            if let Ok(fresh) = Config::load() {
+                let sys_theme = theme::read(fresh.appearance.theme);
+                self.dark = sys_theme.dark;
+                self.config = fresh;
+                // SAFETY: jendela milik kita.
+                unsafe {
+                    let dm = BOOL::from(self.dark);
+                    let _ = DwmSetWindowAttribute(
+                        self.hwnd,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &dm as *const BOOL as *const core::ffi::c_void,
+                        std::mem::size_of::<BOOL>() as u32,
+                    );
+                    let _ = PostMessageW(Some(self.owner), self.reload_msg, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        self.paint();
+    }
+
+    fn paint(&mut self) {
+        let (w, h, pw, ph) = self.client_size();
+        let scale = self.scale();
+        if self.canvas.is_none() {
+            self.canvas = Canvas::new(&self.gpu, self.hwnd).ok();
+        }
+        let groups = self.groups();
+        let mut hits = Vec::new();
+        let mut total_h = 0.0f32;
+        let dark = self.dark;
+        let accent = self.accent;
+        let active_page = self.page;
+        let scroll = self.scroll;
+        let hover_idx = self.hover_idx;
+        let fonts = &self.fonts;
+
+        let ok = if let Some(canvas) = self.canvas.as_mut() {
+            canvas
+                .frame(pw, ph, scale, |dc| {
+                    draw_ui(
+                        dc,
+                        fonts,
+                        w,
+                        h,
+                        dark,
+                        accent,
+                        active_page,
+                        scroll,
+                        hover_idx,
+                        &groups,
+                        &mut hits,
+                        &mut total_h,
+                    )
+                })
+                .is_ok()
+        } else {
+            false
+        };
+        if !ok {
+            self.canvas = None;
+        }
+        self.hits = hits;
+        self.content_h = total_h;
+        let max_scroll = (self.content_h - h + 24.0).max(0.0);
+        if self.scroll > max_scroll {
+            self.scroll = max_scroll;
+        }
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
+        self.hits.iter().position(|it| {
+            x >= it.rect.left && x <= it.rect.right && y >= it.rect.top && y <= it.rect.bottom
+        })
+    }
+
+    fn click(&mut self, lparam: LPARAM) {
+        let s = self.scale();
+        let x = (lparam.0 & 0xFFFF) as i16 as f32 / s;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 / s;
+        let Some(idx) = self.hit_at(x, y) else {
+            return;
+        };
+        match self.hits[idx].kind.clone() {
+            HitKind::Page(p) => {
+                if self.page != p {
+                    self.page = p;
+                    self.scroll = 0.0;
+                    self.hover_idx = None;
+                    self.paint();
+                }
+            }
+            HitKind::Control(ctrl) => self.apply_control(ctrl),
+        }
+    }
+
+    fn mouse_move(&mut self, lparam: LPARAM) {
+        let s = self.scale();
+        let x = (lparam.0 & 0xFFFF) as i16 as f32 / s;
+        let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32 / s;
+        let next = self.hit_at(x, y);
+        if next != self.hover_idx {
+            self.hover_idx = next;
+            self.paint();
+        }
+    }
+
+    fn wheel(&mut self, wparam: WPARAM) {
+        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
+        let (_, h, _, _) = self.client_size();
+        let max_scroll = (self.content_h - h + 24.0).max(0.0);
+        let next = (self.scroll - (delta / 120.0) * 44.0).clamp(0.0, max_scroll);
+        if (next - self.scroll).abs() > 0.5 {
+            self.scroll = next;
+            self.paint();
+        }
+    }
+}
+
+fn toggle_row(
+    title: &'static str,
+    subtitle: &'static str,
+    on: bool,
+    section: &'static str,
+    key: &'static str,
+) -> SettingRow {
+    SettingRow {
+        title,
+        subtitle,
+        control: Control::Toggle { on, section, key },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_ui(
+    dc: &ID2D1DeviceContext,
+    fonts: &Fonts,
+    w: f32,
+    h: f32,
+    dark: bool,
+    accent: Rgb,
+    active_page: Page,
+    scroll: f32,
+    hover_idx: Option<usize>,
+    groups: &[SettingGroup],
+    hits: &mut Vec<HitItem>,
+    total_h: &mut f32,
+) -> windows::core::Result<()> {
+    let bg = if dark {
+        Rgb(28, 28, 30)
+    } else {
+        Rgb(245, 245, 247)
+    };
+    let sidebar_bg = if dark {
+        Rgb(36, 36, 38)
+    } else {
+        Rgb(236, 236, 240)
+    };
+    let card_bg = if dark {
+        (Rgb(255, 255, 255), 0.06)
+    } else {
+        (Rgb(255, 255, 255), 0.92)
+    };
+    let border = if dark {
+        (Rgb(255, 255, 255), 0.10)
+    } else {
+        (Rgb(0, 0, 0), 0.09)
+    };
+    let text = if dark {
+        (Rgb(255, 255, 255), 0.92)
+    } else {
+        (Rgb(0, 0, 0), 0.88)
+    };
+    let muted = if dark {
+        (Rgb(255, 255, 255), 0.50)
+    } else {
+        (Rgb(0, 0, 0), 0.48)
+    };
+    let hover_bg = if dark {
+        (Rgb(255, 255, 255), 0.08)
+    } else {
+        (Rgb(0, 0, 0), 0.06)
+    };
+
+    unsafe {
+        let brush = dc.CreateSolidColorBrush(&color(bg, 1.0), None)?;
+        dc.Clear(Some(&color(bg, 1.0)));
+
+        // Sidebar kiri.
+        brush.SetColor(&color(sidebar_bg, 1.0));
+        dc.FillRectangle(&rect(0.0, 0.0, SIDEBAR_W, h), &brush);
+        brush.SetColor(&color(border.0, border.1));
+        dc.FillRectangle(&rect(SIDEBAR_W - 1.0, 0.0, 1.0, h), &brush);
+
+        draw_text(
+            dc,
+            &brush,
+            "wictop",
+            &fonts.app,
+            rect(18.0, 16.0, SIDEBAR_W - 36.0, 24.0),
+            text,
+        );
+        draw_text(
+            dc,
+            &brush,
+            "Settings",
+            &fonts.sub,
+            rect(18.0, 38.0, SIDEBAR_W - 36.0, 16.0),
+            muted,
+        );
+
+        let mut sy = 70.0;
+        for (page, icon, label) in PAGES {
+            let r = rect(10.0, sy, SIDEBAR_W - 20.0, 34.0);
+            let idx = hits.len();
+            hits.push(HitItem {
+                rect: r,
+                kind: HitKind::Page(page),
+            });
+            let selected = page == active_page;
+            if selected {
+                brush.SetColor(&color(accent, 0.95));
+                dc.FillRoundedRectangle(&rounded(r, 7.0), &brush);
+            } else if hover_idx == Some(idx) {
+                brush.SetColor(&color(hover_bg.0, hover_bg.1));
+                dc.FillRoundedRectangle(&rounded(r, 7.0), &brush);
+            }
+            let fg = if selected {
+                (Rgb(255, 255, 255), 1.0)
+            } else {
+                text
+            };
+            draw_text(
+                dc,
+                &brush,
+                icon,
+                &fonts.icon,
+                rect(r.left + 8.0, r.top, 22.0, 34.0),
+                fg,
+            );
+            draw_text(
+                dc,
+                &brush,
+                label,
+                &fonts.row,
+                rect(r.left + 34.0, r.top, r.right - r.left - 42.0, 34.0),
+                fg,
+            );
+            sy += 38.0;
+        }
+
+        // Area konten kanan (dapat digulir).
+        let cx = SIDEBAR_W + PAD;
+        let cw = (w - SIDEBAR_W - 2.0 * PAD).max(180.0);
+        dc.PushAxisAlignedClip(
+            &rect(SIDEBAR_W, 0.0, w - SIDEBAR_W, h),
+            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        );
+
+        let page_name = PAGES
+            .iter()
+            .find(|(p, _, _)| *p == active_page)
+            .map(|(_, _, l)| *l)
+            .unwrap_or("Settings");
+        let mut y = 18.0 - scroll;
+        draw_text(
+            dc,
+            &brush,
+            page_name,
+            &fonts.page_title,
+            rect(cx, y, cw, 28.0),
+            text,
+        );
+        y += 40.0;
+
+        for group in groups {
+            draw_text(
+                dc,
+                &brush,
+                group.header,
+                &fonts.section,
+                rect(cx + 4.0, y, cw, 18.0),
+                muted,
+            );
+            y += 22.0;
+
+            let gh = group.rows.len() as f32 * ROW_H;
+            let gr = rect(cx, y, cw, gh);
+            brush.SetColor(&color(card_bg.0, card_bg.1));
+            dc.FillRoundedRectangle(&rounded(gr, GROUP_RADIUS), &brush);
+            brush.SetColor(&color(border.0, border.1));
+            dc.DrawRoundedRectangle(&rounded(gr, GROUP_RADIUS), &brush, 1.0, None);
+
+            for (ri, row) in group.rows.iter().enumerate() {
+                let ry = y + ri as f32 * ROW_H;
+                if ri > 0 {
+                    brush.SetColor(&color(border.0, border.1));
+                    dc.FillRectangle(&rect(cx + 14.0, ry, cw - 28.0, 1.0), &brush);
+                }
+                let ctrl_w = match &row.control {
+                    Control::Toggle { .. } | Control::Autostart { .. } => TOGGLE_W,
+                    Control::Cycle { .. } | Control::OpenConfig => 112.0,
+                };
+                let ctrl_r = rect(
+                    cx + cw - 14.0 - ctrl_w,
+                    ry + (ROW_H - 26.0) / 2.0,
+                    ctrl_w,
+                    26.0,
+                );
+                let hit_r = rect(cx, ry, cw, ROW_H);
+                let idx = hits.len();
+                hits.push(HitItem {
+                    rect: hit_r,
+                    kind: HitKind::Control(row.control.clone()),
+                });
+                if hover_idx == Some(idx) {
+                    brush.SetColor(&color(hover_bg.0, hover_bg.1));
+                    dc.FillRoundedRectangle(
+                        &rounded(rect(cx + 2.0, ry + 2.0, cw - 4.0, ROW_H - 4.0), 6.0),
+                        &brush,
+                    );
+                }
+
+                let text_w = (cw - ctrl_w - 38.0).max(80.0);
+                draw_text(
+                    dc,
+                    &brush,
+                    row.title,
+                    &fonts.row,
+                    rect(cx + 14.0, ry + 4.0, text_w, 18.0),
+                    text,
+                );
+                draw_text(
+                    dc,
+                    &brush,
+                    row.subtitle,
+                    &fonts.sub,
+                    rect(cx + 14.0, ry + 22.0, text_w, 15.0),
+                    muted,
+                );
+
+                match &row.control {
+                    Control::Toggle { on, .. } | Control::Autostart { on } => {
+                        let tx = cx + cw - 14.0 - TOGGLE_W;
+                        let ty = ry + (ROW_H - TOGGLE_H) / 2.0;
+                        draw_toggle(dc, &brush, tx, ty, *on, dark, accent);
+                    }
+                    Control::Cycle { label, .. } => {
+                        let pbg = if dark {
+                            (Rgb(255, 255, 255), 0.12)
+                        } else {
+                            (Rgb(0, 0, 0), 0.08)
+                        };
+                        brush.SetColor(&color(pbg.0, pbg.1));
+                        dc.FillRoundedRectangle(&rounded(ctrl_r, 6.0), &brush);
+                        draw_text(dc, &brush, label, &fonts.pill, ctrl_r, text);
+                    }
+                    Control::OpenConfig => {
+                        brush.SetColor(&color(accent, 0.90));
+                        dc.FillRoundedRectangle(&rounded(ctrl_r, 6.0), &brush);
+                        draw_text(
+                            dc,
+                            &brush,
+                            "Open File…",
+                            &fonts.pill,
+                            ctrl_r,
+                            (Rgb(255, 255, 255), 1.0),
+                        );
+                    }
+                }
+            }
+            y += gh + GROUP_GAP + 6.0;
+        }
+        *total_h = y + scroll + 16.0;
+        dc.PopAxisAlignedClip();
+    }
+    Ok(())
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    }
+}
+
+fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: r,
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+unsafe fn draw_text(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    s: &str,
+    fmt: &IDWriteTextFormat,
+    r: D2D_RECT_F,
+    c: (Rgb, f32),
+) {
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    brush.SetColor(&color(c.0, c.1));
+    dc.DrawText(
+        &wide,
+        fmt,
+        &r,
+        brush,
+        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        DWRITE_MEASURING_MODE_NATURAL,
+    );
+}
+
+unsafe fn draw_toggle(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    x: f32,
+    y: f32,
+    on: bool,
+    dark: bool,
+    accent: Rgb,
+) {
+    let r = TOGGLE_H / 2.0;
+    let bg: D2D1_COLOR_F = if on {
+        color(accent, 1.0)
+    } else if dark {
+        color(Rgb(255, 255, 255), 0.20)
+    } else {
+        color(Rgb(0, 0, 0), 0.18)
+    };
+    brush.SetColor(&bg);
+    dc.FillRoundedRectangle(&rounded(rect(x, y, TOGGLE_W, TOGGLE_H), r), brush);
+    let kx = if on { x + TOGGLE_W - r } else { x + r };
+    let e = D2D1_ELLIPSE {
+        point: Vector2 { X: kx, Y: y + r },
+        radiusX: r - 2.0,
+        radiusY: r - 2.0,
+    };
+    brush.SetColor(&color(Rgb(255, 255, 255), 1.0));
+    dc.FillEllipse(&e, brush);
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let _ = ValidateRect(Some(hwnd), None);
+            return LRESULT(0);
+        }
+        WM_SIZE | WM_DPICHANGED => {
+            WINDOW.with(|w| {
+                if let Some(s) = w.borrow().as_ref() {
+                    if let Ok(mut st) = s.try_borrow_mut() {
+                        st.paint();
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            WINDOW.with(|w| {
+                if let Some(s) = w.borrow().as_ref() {
+                    if let Ok(mut st) = s.try_borrow_mut() {
+                        st.mouse_move(lparam);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            WINDOW.with(|w| {
+                if let Some(s) = w.borrow().as_ref() {
+                    if let Ok(mut st) = s.try_borrow_mut() {
+                        st.click(lparam);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            WINDOW.with(|w| {
+                if let Some(s) = w.borrow().as_ref() {
+                    if let Ok(mut st) = s.try_borrow_mut() {
+                        st.wheel(wparam);
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_KEYDOWN if VIRTUAL_KEY(wparam.0 as u16) == VK_ESCAPE => {
+            let _ = DestroyWindow(hwnd);
+            return LRESULT(0);
+        }
+        WM_DESTROY => {
+            WINDOW.with(|w| *w.borrow_mut() = None);
+            return LRESULT(0);
+        }
+        _ => {}
+    }
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+/// Perbarui satu kunci di dalam `[section]` file `config.toml` sambil mempertahankan komentar
+/// dan format baris lain. Jika kunci/bagian belum ada, ditambahkan secara rapi.
+pub fn update_toml_key(content: &str, section: &str, key: &str, new_val: &str) -> String {
+    let target_header = format!("[{section}]");
+    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+    let mut in_section = false;
+    let mut section_end = None;
+
+    for (i, line) in lines.iter().enumerate() {
+        let code = line.split('#').next().unwrap_or("").trim();
+        if code.starts_with('[') && code.ends_with(']') {
+            if in_section {
+                section_end = Some(i);
+                break;
+            }
+            if code == target_header {
+                in_section = true;
+            }
+            continue;
+        }
+        if in_section {
+            if let Some((lhs, rhs)) = line.split_once('=') {
+                if lhs.trim() == key {
+                    let comment = rhs
+                        .find('#')
+                        .map(|p| format!("  {}", &rhs[p..]))
+                        .unwrap_or_default();
+                    lines[i] = format!("{key} = {new_val}{comment}");
+                    return join_lines(&lines);
+                }
+            }
+        }
+    }
+
+    let new_line = format!("{key} = {new_val}");
+    if in_section {
+        let pos = section_end.unwrap_or(lines.len());
+        lines.insert(pos, new_line);
+    } else {
+        if !lines.is_empty() && !lines.last().unwrap().is_empty() {
+            lines.push(String::new());
+        }
+        lines.push(target_header);
+        lines.push(new_line);
+    }
+    join_lines(&lines)
+}
+
+fn join_lines(lines: &[String]) -> String {
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updates_existing_and_missing_toml_keys_preserving_comments() {
+        let src = "[items] # inline comment\nbluetooth = false # keep this\nwifi = true\n\n[appearance]\ntheme = \"auto\"\n";
+        let a = update_toml_key(src, "items", "bluetooth", "true");
+        assert!(a.contains("bluetooth = true  # keep this"));
+        assert!(a.contains("wifi = true"));
+        assert_eq!(a.matches("[items]").count(), 1);
+        let b = update_toml_key(&a, "items", "weather", "true");
+        assert!(b.contains("weather = true"));
+        let c = update_toml_key(&b, "weather", "unit", "\"f\"");
+        assert!(c.contains("[weather]\nunit = \"f\""));
+
+        // Pastikan config.toml bawaan tetap valid setelah diperbarui di bagian berkomentar.
+        let real = include_str!("../config.toml");
+        let u1 = update_toml_key(real, "items", "bluetooth", "true");
+        let parsed: Config = toml::from_str(&u1).expect("updated items still valid TOML");
+        assert!(parsed.items.bluetooth);
+        let u2 = update_toml_key(&u1, "appearance", "look", "\"tahoe\"");
+        let parsed2: Config = toml::from_str(&u2).expect("updated look still valid TOML");
+        assert_eq!(parsed2.appearance.look, LookStyle::Tahoe);
+    }
+}

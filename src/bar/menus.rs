@@ -17,6 +17,7 @@ use super::keyboard;
 use crate::config::InputLabel;
 use crate::menu::{Menu, Row};
 use crate::system::keys::{self, Chord};
+use crate::system::tray::TrayApp;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Power {
@@ -33,6 +34,7 @@ pub enum Action {
     Open(String, Option<String>),
     Power(Power),
     AboutWictop,
+    OpenSettings,
     OpenConfig,
     Reload,
     Autostart,
@@ -55,6 +57,14 @@ pub enum Action {
     Keys(Chord),
     /// WM_COMMAND ke jendela aplikasi aktif (menu Win32 asli).
     Command(u32),
+    /// Buka Windows Quick Settings (Win+A).
+    QuickSettings,
+    /// Buka Windows Notification Center (Win+N).
+    WinNotifications,
+    /// Fokuskan atau buka aplikasi tray.
+    TrayOpen(TrayApp),
+    /// Tutup aplikasi tray secara sopan (WM_CLOSE).
+    TrayQuit(u32),
 }
 
 /// Aplikasi aktif yang menjadi sasaran menu.
@@ -112,6 +122,7 @@ pub fn logo(b: &mut Builder) -> Menu {
     let wictop = Menu::new(vec![
         b.item("About wictop", Action::AboutWictop),
         Row::separator(),
+        b.item("Settings…", Action::OpenSettings),
         b.item("Open Config…", Action::OpenConfig),
         b.item("Reload Config", Action::Reload),
         Row::separator(),
@@ -352,6 +363,38 @@ pub fn volume(b: &mut Builder, muted: bool) -> Menu {
         b.item("Sound Settings…", open("ms-settings:sound")),
         b.item("Volume Mixer…", open("ms-settings:apps-volume")),
     ])
+}
+
+/// Menu klik kanan jam (spesifikasi 3.5): tanggal panjang, Date & Time Settings, Windows Notification Center.
+pub fn clock_context(b: &mut Builder, long_date: &str) -> Menu {
+    Menu::new(vec![
+        Row::header(long_date),
+        Row::separator(),
+        b.item("Date & Time Settings…", open("ms-settings:dateandtime")),
+        b.item("Windows Notification Center", Action::WinNotifications),
+    ])
+}
+
+/// Menu klik kanan Control Center (spesifikasi 3.5): aplikasi tray tersembunyi + Windows Quick Settings.
+pub fn control_context(b: &mut Builder, tray_apps: &[TrayApp]) -> Menu {
+    let mut rows = Vec::new();
+    if tray_apps.is_empty() {
+        rows.push(Row::header("No Background Tray Apps"));
+    } else {
+        let mut sub_rows = Vec::new();
+        for app in tray_apps.iter().take(15) {
+            let app_sub = Menu::new(vec![
+                b.item("Open", Action::TrayOpen(app.clone())),
+                Row::separator(),
+                b.item("Quit", Action::TrayQuit(app.pid)),
+            ]);
+            sub_rows.push(Row::submenu(app.name.clone(), app_sub));
+        }
+        rows.push(Row::submenu("Tray Apps", Menu::new(sub_rows)));
+    }
+    rows.push(Row::separator());
+    rows.push(b.item("Windows Quick Settings", Action::QuickSettings));
+    Menu::new(rows)
 }
 
 const ADVANCED: windows::core::PCWSTR =

@@ -8,6 +8,7 @@ mod config;
 mod menu;
 mod pill;
 mod render;
+mod settings;
 mod single_instance;
 mod system;
 mod theme;

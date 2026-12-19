@@ -1,0 +1,120 @@
+//! Klien HTTPS GET sangat ringan di atas WinHTTP bawaan Windows (tanpa dependensi eksternal).
+//! Hanya dipanggil dari thread pekerja saat fitur daring (Cuaca / lirik daring) diaktifkan.
+
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Networking::WinHttp::{
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+};
+
+const MAX_BODY: usize = 256 * 1024;
+
+/// Kirim permintaan HTTPS GET ke `host` dan `path` (mis. `"/v1/forecast?..."`).
+/// Mengembalikan `Some(body)` hanya untuk status HTTP 200.
+pub fn https_get(host: &str, path: &str) -> Option<String> {
+    let host_w = HSTRING::from(host);
+    let path_w = HSTRING::from(path);
+    // SAFETY: semua handle WinHTTP ditutup sebelum fungsi kembali.
+    unsafe {
+        let session = WinHttpOpen(
+            w!("wictop/0.1"),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            0,
+        );
+        if session.is_null() {
+            return None;
+        }
+        let _ = WinHttpSetTimeouts(session, 5000, 5000, 8000, 8000);
+        let conn = WinHttpConnect(session, &host_w, 443, 0);
+        if conn.is_null() {
+            let _ = WinHttpCloseHandle(session);
+            return None;
+        }
+        let req = WinHttpOpenRequest(
+            conn,
+            w!("GET"),
+            &path_w,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        );
+        if req.is_null() {
+            let _ = WinHttpCloseHandle(conn);
+            let _ = WinHttpCloseHandle(session);
+            return None;
+        }
+
+        let mut body = Vec::new();
+        let ok = WinHttpSendRequest(req, None, None, 0, 0, 0).is_ok()
+            && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
+        let mut status = 0u32;
+        if ok {
+            let mut len = std::mem::size_of::<u32>() as u32;
+            let _ = WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some(&mut status as *mut u32 as *mut core::ffi::c_void),
+                &mut len,
+                std::ptr::null_mut(),
+            );
+        }
+        if ok && status == 200 {
+            loop {
+                let mut avail = 0u32;
+                if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                    break;
+                }
+                let want = (avail as usize).min(MAX_BODY.saturating_sub(body.len()));
+                if want == 0 {
+                    break;
+                }
+                let start = body.len();
+                body.resize(start + want, 0);
+                let mut read = 0u32;
+                if WinHttpReadData(
+                    req,
+                    body[start..].as_mut_ptr() as *mut core::ffi::c_void,
+                    want as u32,
+                    &mut read,
+                )
+                .is_err()
+                    || read == 0
+                {
+                    body.truncate(start);
+                    break;
+                }
+                body.truncate(start + read as usize);
+            }
+        }
+        let _ = WinHttpCloseHandle(req);
+        let _ = WinHttpCloseHandle(conn);
+        let _ = WinHttpCloseHandle(session);
+        if ok && status == 200 && !body.is_empty() {
+            String::from_utf8(body).ok()
+        } else {
+            None
+        }
+    }
+}
+
+/// Encode komponen query URL sederhana (UTF-8 percent-encoding).
+pub fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push_str("%20");
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
