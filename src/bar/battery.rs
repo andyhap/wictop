@@ -1,0 +1,165 @@
+//! Baterai: GetSystemPowerStatus, diperbarui oleh WM_POWERBROADCAST (tanpa polling).
+
+use windows::core::GUID;
+use windows::Win32::Foundation::{HANDLE, HWND};
+use windows::Win32::System::Power::{
+    GetSystemPowerStatus, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
+    HPOWERNOTIFY, SYSTEM_POWER_STATUS,
+};
+use windows::Win32::System::SystemServices::{
+    GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_POWER_SAVING_STATUS,
+};
+use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
+
+/// Penghemat energi Windows 11 (24H2+); belum ada di crate `windows`.
+const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Status {
+    pub percent: u8,
+    pub plugged: bool,
+    pub charging: bool,
+    pub saver: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tint {
+    Normal,
+    Low,
+    Saver,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Badge {
+    None,
+    Bolt,
+    Plug,
+}
+
+/// (isi 0..1, warna isi, tanda di atas badan baterai)
+pub fn look(s: &Status) -> (f32, Tint, Badge) {
+    let tint = if s.percent <= 20 && !s.charging {
+        Tint::Low
+    } else if s.saver {
+        Tint::Saver
+    } else {
+        Tint::Normal
+    };
+    let badge = match (s.charging, s.plugged) {
+        (true, _) => Badge::Bolt,
+        (false, true) => Badge::Plug,
+        _ => Badge::None,
+    };
+    (s.percent.min(100) as f32 / 100.0, tint, badge)
+}
+
+/// None kalau tidak ada baterai (PC desktop) atau statusnya tidak diketahui.
+pub fn read() -> Option<Status> {
+    let mut p = SYSTEM_POWER_STATUS::default();
+    // SAFETY: struct keluaran.
+    unsafe { GetSystemPowerStatus(&mut p) }.ok()?;
+    from_raw(&p)
+}
+
+fn from_raw(p: &SYSTEM_POWER_STATUS) -> Option<Status> {
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    const CHARGING: u8 = 8;
+    if p.BatteryFlag == UNKNOWN || p.BatteryFlag & NO_BATTERY != 0 || p.BatteryLifePercent > 100 {
+        return None;
+    }
+    Some(Status {
+        percent: p.BatteryLifePercent,
+        plugged: p.ACLineStatus == 1,
+        charging: p.BatteryFlag & CHARGING != 0,
+        saver: p.SystemStatusFlag == 1,
+    })
+}
+
+/// Langganan perubahan daya ke jendela bar; dilepas saat di-drop.
+pub struct Watch(Vec<HPOWERNOTIFY>);
+
+impl Watch {
+    pub fn new(hwnd: HWND) -> Self {
+        let guids = [
+            GUID_ACDC_POWER_SOURCE,
+            GUID_BATTERY_PERCENTAGE_REMAINING,
+            GUID_POWER_SAVING_STATUS,
+            GUID_ENERGY_SAVER_STATUS,
+        ];
+        let handles = guids
+            .iter()
+            .filter_map(|g| {
+                // SAFETY: hwnd milik kita; GUID hidup selama panggilan.
+                unsafe {
+                    RegisterPowerSettingNotification(HANDLE(hwnd.0), g, DEVICE_NOTIFY_WINDOW_HANDLE)
+                }
+                .ok()
+            })
+            .collect();
+        Self(handles)
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        for h in self.0.drain(..) {
+            // SAFETY: handle dari RegisterPowerSettingNotification.
+            unsafe {
+                let _ = UnregisterPowerSettingNotification(h);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(percent: u8, plugged: bool, charging: bool, saver: bool) -> Status {
+        Status {
+            percent,
+            plugged,
+            charging,
+            saver,
+        }
+    }
+
+    #[test]
+    fn looks() {
+        assert_eq!(
+            look(&status(80, false, false, false)),
+            (0.8, Tint::Normal, Badge::None)
+        );
+        assert_eq!(look(&status(20, false, false, false)).1, Tint::Low);
+        assert_eq!(look(&status(21, false, false, false)).1, Tint::Normal);
+        assert_eq!(
+            look(&status(15, true, true, false)),
+            (0.15, Tint::Normal, Badge::Bolt)
+        );
+        assert_eq!(look(&status(15, false, false, true)).1, Tint::Low);
+        assert_eq!(look(&status(50, false, false, true)).1, Tint::Saver);
+        assert_eq!(look(&status(100, true, false, false)).2, Badge::Plug);
+    }
+
+    #[test]
+    fn raw_flags() {
+        let raw = |flag: u8, percent: u8, ac: u8, saver: u8| SYSTEM_POWER_STATUS {
+            ACLineStatus: ac,
+            BatteryFlag: flag,
+            BatteryLifePercent: percent,
+            SystemStatusFlag: saver,
+            ..Default::default()
+        };
+        assert_eq!(from_raw(&raw(128, 255, 1, 0)), None);
+        assert_eq!(from_raw(&raw(255, 50, 1, 0)), None);
+        assert_eq!(
+            from_raw(&raw(8 | 1, 77, 1, 1)),
+            Some(status(77, true, true, true))
+        );
+        assert_eq!(
+            from_raw(&raw(2, 30, 0, 0)),
+            Some(status(30, false, false, false))
+        );
+    }
+}

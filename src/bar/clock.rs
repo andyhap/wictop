@@ -1,0 +1,203 @@
+//! Jam: format ala strftime dengan nama hari/bulan dari bahasa Windows pengguna.
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::SYSTEMTIME;
+use windows::Win32::Globalization::{
+    GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS,
+};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+use crate::system::from_wide;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Name {
+    Day,
+    DayLong,
+    Month,
+    MonthLong,
+    Meridiem,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Moment {
+    pub year: u16,
+    /// 1..=12
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub millis: u16,
+}
+
+/// %a %A %d %e %b %B %m %Y %H %M %S %I %p %%; kode lain ditulis apa adanya.
+pub fn format(pattern: &str, m: &Moment, name: &dyn Fn(Name) -> String) -> String {
+    let mut out = String::with_capacity(pattern.len() + 16);
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let Some(code) = chars.next() else {
+            out.push('%');
+            break;
+        };
+        let hour12 = match m.hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        match code {
+            'a' => out += &name(Name::Day),
+            'A' => out += &name(Name::DayLong),
+            'b' => out += &name(Name::Month),
+            'B' => out += &name(Name::MonthLong),
+            'p' => out += &name(Name::Meridiem),
+            'd' => out += &format!("{:02}", m.day),
+            'e' => out += &format!("{:>2}", m.day),
+            'm' => out += &format!("{:02}", m.month),
+            'Y' => out += &m.year.to_string(),
+            'H' => out += &format!("{:02}", m.hour),
+            'M' => out += &format!("{:02}", m.minute),
+            'S' => out += &format!("{:02}", m.second),
+            'I' => out += &format!("{hour12:02}"),
+            '%' => out.push('%'),
+            other => {
+                out.push('%');
+                out.push(other);
+            }
+        }
+    }
+    out
+}
+
+pub fn shows_seconds(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' && chars.next() == Some('S') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Milidetik sampai pergantian menit (atau detik) berikutnya, plus sedikit cadangan.
+pub fn until_next(m: &Moment, seconds: bool) -> u32 {
+    let into = m.millis as u32 + if seconds { 0 } else { m.second as u32 * 1000 };
+    let period = if seconds { 1000 } else { 60_000 };
+    period - into.min(period - 1) + 15
+}
+
+pub fn now() -> (Moment, SYSTEMTIME) {
+    // SAFETY: tanpa prasyarat.
+    let t = unsafe { GetLocalTime() };
+    let m = Moment {
+        year: t.wYear,
+        month: t.wMonth as u8,
+        day: t.wDay as u8,
+        hour: t.wHour as u8,
+        minute: t.wMinute as u8,
+        second: t.wSecond as u8,
+        millis: t.wMilliseconds,
+    };
+    (m, t)
+}
+
+/// Teks jam sekarang dengan nama dari bahasa pengguna.
+pub fn text(pattern: &str) -> String {
+    let (m, t) = now();
+    format(pattern, &m, &|n| locale_name(n, &t))
+}
+
+fn locale_name(name: Name, t: &SYSTEMTIME) -> String {
+    let mut buffer = [0u16; 64];
+    // SAFETY: buffer dan SYSTEMTIME hidup selama panggilan; locale null = bawaan pengguna.
+    let n = unsafe {
+        match name {
+            Name::Meridiem => GetTimeFormatEx(
+                PCWSTR::null(),
+                TIME_FORMAT_FLAGS(0),
+                Some(t),
+                w!("tt"),
+                Some(&mut buffer),
+            ),
+            _ => GetDateFormatEx(
+                PCWSTR::null(),
+                ENUM_DATE_FORMATS_FLAGS(0),
+                Some(t),
+                match name {
+                    Name::Day => w!("ddd"),
+                    Name::DayLong => w!("dddd"),
+                    Name::Month => w!("MMM"),
+                    _ => w!("MMMM"),
+                },
+                Some(&mut buffer),
+                PCWSTR::null(),
+            ),
+        }
+    };
+    let text = if n > 0 {
+        from_wide(&buffer)
+    } else {
+        String::new()
+    };
+    match (name, text.is_empty()) {
+        (Name::Meridiem, true) => if t.wHour < 12 { "AM" } else { "PM" }.into(),
+        _ => text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn english(n: Name) -> String {
+        match n {
+            Name::Day => "Fri",
+            Name::DayLong => "Friday",
+            Name::Month => "Dec",
+            Name::MonthLong => "December",
+            Name::Meridiem => "PM",
+        }
+        .into()
+    }
+
+    const M: Moment = Moment {
+        year: 2026,
+        month: 12,
+        day: 4,
+        hour: 13,
+        minute: 5,
+        second: 9,
+        millis: 250,
+    };
+
+    #[test]
+    fn default_format() {
+        assert_eq!(format("%a %d %b  %H:%M", &M, &english), "Fri 04 Dec  13:05");
+    }
+
+    #[test]
+    fn every_code() {
+        assert_eq!(
+            format("%A|%e|%B|%m|%Y|%S|%I %p|%%|%q|%", &M, &english),
+            "Friday| 4|December|12|2026|09|01 PM|%|%q|%"
+        );
+        let midnight = Moment { hour: 0, ..M };
+        assert_eq!(format("%I", &midnight, &english), "12");
+    }
+
+    #[test]
+    fn schedule() {
+        assert!(!shows_seconds("%H:%M %%S"));
+        assert!(shows_seconds("%H:%M:%S"));
+        assert_eq!(until_next(&M, false), 60_000 - 9_250 + 15);
+        assert_eq!(until_next(&M, true), 750 + 15);
+        let late = Moment {
+            second: 59,
+            millis: 999,
+            ..M
+        };
+        assert_eq!(until_next(&late, false), 1 + 15);
+    }
+}

@@ -1,0 +1,90 @@
+# wictop - ubah lalu klik logo di kiri bar > "Muat ulang config". Tidak perlu compile ulang.
+# Ukuran dalam piksel logis (ikut skala DPI monitor).
+
+[bar]
+height = 24           # 30 = tampilan "glass" yang lebih tinggi
+margin_top = 0        # > 0 membuat bar mengambang
+margin_side = 0
+rounded = false       # sudut membulat bawaan Windows 11 (enak dipakai bersama margin)
+inset_left = 6.0      # jarak tepi kiri ke logo
+inset_right = 10.0    # jarak tepi kanan ke jam
+highlight_radius = 3.0 # sudut sorotan item saat menunya terbuka
+logo = "wictop"       # "wictop" | "windows" (empat kotak)
+
+[appearance]
+theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
+backdrop = "acrylic"  # "acrylic" | "mica" | "none" (tanpa latar; warna teks ikut wallpaper)
+color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)
+# opacity = 0.38      # hanya untuk color "#RRGGBB"
+transparency = 0.5    # 0 = bening, 0.5 = bawaan, 1 = pekat (bar dan menu)
+reduce_transparency = false # lapisan warna minimal 97%
+border_color = "auto" # garis tipis di tepi bawah bar ("auto" = warna teks)
+border_opacity = 0.0  # 0 = tanpa garis (Sequoia)
+highlight_opacity = 0.0 # 0 = otomatis: 20% di bar gelap, 10% di bar terang
+# Transparansi Windows mati / penghemat energi: bar dan menu jadi warna polos.
+
+[pill]                # pill ala Dynamic Island di tengah bar
+enabled = true
+media = true          # musik yang sedang diputar
+volume = true         # HUD saat volume berubah
+notifications = true  # notifikasi Windows muncul juga di pill
+battery = true        # HUD saat charger dicolok/dicabut dan baterai melewati 20/10/5%
+style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
+open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
+color = "#000000"
+opacity = 1.0
+rim_opacity = 0.13    # garis tepi putih tipis
+
+# Gaya "island" dan "notification": pulau di tengah bar. Lebar, tinggi, radius sudut.
+[pill.island]
+idle   = { width = 112, height = 22,  radius = 11 }
+media  = { width = 150, height = 22,  radius = 11 }
+hud    = { width = 176, height = 22,  radius = 11 }  # volume / baterai
+notice = { width = 320, height = 54,  radius = 20 }
+open   = { width = 300, height = 134, radius = 24 }
+hover_width = 6       # tambahan ukuran saat disorot
+hover_height = 2
+
+# Gaya "notch": menempel di tepi atas layar. width termasuk kedua telinga; below = tinggi di bawah bar;
+# ear = lebar lengkung cekung di sudut atas; bottom = radius sudut bawah.
+[pill.notch]
+idle   = { width = 184, below = 0,   ear = 6,  bottom = 9 }
+media  = { width = 208, below = 0,   ear = 6,  bottom = 9 }
+hud    = { width = 220, below = 0,   ear = 6,  bottom = 9 }
+notice = { width = 344, below = 50,  ear = 12, bottom = 20 }
+open   = { width = 338, below = 106, ear = 19, bottom = 24 }
+hover_width = 6
+hover_height = 2
+
+[text]                # dipakai bar dan menu (pill selalu putih di atas hitam)
+font = "Segoe UI Variable Text"  # kalau tidak terpasang: Segoe UI
+size = 13.5
+color = "auto"        # "auto" (putih di bar gelap, hitam di bar terang) | "white" | "black" | "#RRGGBB"
+# opacity = 0.92      # bawaan: 0.92 untuk teks putih, 0.85 untuk teks hitam
+
+[items]               # item bar; false = disembunyikan
+brand = true
+app_name = true       # nama aplikasi aktif
+input = true          # bahasa input / layout keyboard
+volume = true
+battery = true        # otomatis hilang kalau tidak ada baterai
+battery_percent = false
+wifi = true
+search = true
+control_center = true
+clock = true
+app_menus = true      # judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi
+input_label = "country" # badge bahasa input: "country" ("A" untuk US, lainnya kode negara) | "language" ("EN")
+
+[clock]
+# %a %A hari (singkat/panjang), %d %e tanggal (01 / 1), %b %B bulan, %m bulan angka, %Y tahun,
+# %H %M %S jam:menit:detik, %I jam 12, %p AM/PM, %% tanda persen. Nama hari/bulan ikut bahasa Windows.
+format = "%a %d %b  %H:%M"
+
+[menu]                # menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume)
+highlight = "blue"    # "blue" (bawaan) | "accent" (warna aksen Windows) | "#RRGGBB"
+blur = true           # blur latar belakang (DWM); false = lapisan warna saja
+shadow = true
+radius = 6.0
+row_height = 22.0
+font_size = 13.0

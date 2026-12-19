@@ -1,0 +1,657 @@
+//! Menggambar bar: latar, sorotan, teks, dan ikon. Satuan piksel logis.
+
+use std::f32::consts::FRAC_1_SQRT_2;
+use std::mem::ManuallyDrop;
+
+use windows::core::{w, Interface, Result, HSTRING};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D_RECT_F, D2D_SIZE_F,
+};
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1DeviceContext, ID2D1Factory, ID2D1Geometry, ID2D1PathGeometry, ID2D1SolidColorBrush,
+    ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE, D2D1_DASH_STYLE_SOLID,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP,
+};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use super::battery::{self, Badge, Status, Tint};
+use super::layout::{self, Item, Request, Slot};
+use super::network::Net;
+use super::volume::{self, Speaker};
+use crate::config::{Config, Logo, Rgb};
+use crate::render::{color, font_family};
+use crate::theme::BarLook;
+
+/// Ukuran huruf ikon dan lebar isi item status.
+const ICON_SIZE: f32 = 15.0;
+const SEARCH_SIZE: f32 = 14.0;
+const WIFI_W: f32 = 16.0;
+const CONTROL_W: f32 = 16.0;
+const BATTERY_W: f32 = 24.5;
+const BADGE_H: f32 = 15.0;
+const BADGE_PAD: f32 = 3.5;
+const ICON_SEARCH: &str = "\u{E721}";
+const ICON_ETHERNET: &str = "\u{E839}";
+const RED: Rgb = Rgb(0xFF, 0x45, 0x3A);
+const YELLOW: Rgb = Rgb(0xFF, 0xD6, 0x0A);
+
+/// Yang sedang ditampilkan bar. Gambar ulang hanya kalau nilainya berubah.
+#[derive(Clone, PartialEq, Default)]
+pub struct View {
+    pub app: String,
+    /// Judul menu aplikasi (File, Edit, ...).
+    pub titles: Vec<String>,
+    pub input: String,
+    /// None = tidak ada perangkat output.
+    pub speaker: Option<Speaker>,
+    pub battery: Option<Status>,
+    pub net: Net,
+    pub clock: String,
+}
+
+pub struct Fonts {
+    factory: IDWriteFactory,
+    app: IDWriteTextFormat,
+    title: IDWriteTextFormat,
+    clock: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    badge: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
+    search: IDWriteTextFormat,
+}
+
+impl Fonts {
+    pub fn new(config: &Config) -> Result<Self> {
+        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        unsafe {
+            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let text = font_family(&factory, &config.text.font, "Segoe UI");
+            let icons = font_family(&factory, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+            let size = config.text.size.clamp(6.0, 40.0);
+            let format = |family: &HSTRING,
+                          weight: DWRITE_FONT_WEIGHT,
+                          size: f32,
+                          align: DWRITE_TEXT_ALIGNMENT| {
+                let f = factory.CreateTextFormat(
+                    family,
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )?;
+                f.SetTextAlignment(align)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                let ellipsis = factory.CreateEllipsisTrimmingSign(&f)?;
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                f.SetTrimming(&trimming, &ellipsis)?;
+                Ok::<_, windows::core::Error>(f)
+            };
+            let lead = DWRITE_TEXT_ALIGNMENT_LEADING;
+            let center = DWRITE_TEXT_ALIGNMENT_CENTER;
+            Ok(Self {
+                app: format(&text, DWRITE_FONT_WEIGHT_BOLD, size, lead)?,
+                title: format(&text, DWRITE_FONT_WEIGHT_NORMAL, size, lead)?,
+                clock: format(&text, DWRITE_FONT_WEIGHT_MEDIUM, size, lead)?,
+                small: format(&text, DWRITE_FONT_WEIGHT_NORMAL, size - 1.5, lead)?,
+                badge: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, center)?,
+                icon: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, ICON_SIZE, lead)?,
+                search: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, SEARCH_SIZE, lead)?,
+                factory,
+            })
+        }
+    }
+
+    /// Lebar teks satu baris, dibulatkan ke atas.
+    fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: buffer hidup selama panggilan.
+        unsafe {
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            self.factory
+                .CreateTextLayout(&wide, format, f32::MAX, f32::MAX)
+                .and_then(|l| l.GetMetrics(&mut metrics))
+                .map(|_| metrics.widthIncludingTrailingWhitespace.ceil())
+                .unwrap_or(0.0)
+        }
+    }
+}
+
+fn percent_text(s: &Status) -> String {
+    format!("{}%", s.percent)
+}
+
+/// Susun item yang aktif di bar selebar `width` dengan ruang pill `center` di tengah.
+pub fn arrange(fonts: &Fonts, config: &Config, view: &View, width: f32, center: f32) -> Vec<Slot> {
+    let on = config.items;
+    let mut right = Vec::new();
+    if on.input && !view.input.is_empty() {
+        let text = fonts.measure(&view.input, &fonts.badge);
+        right.push((Item::Input, (text + 2.0 * BADGE_PAD).max(BADGE_H)));
+    }
+    if on.volume && view.speaker.is_some() {
+        right.push((Item::Volume, ICON_SIZE));
+    }
+    if let Some(b) = view.battery.as_ref().filter(|_| on.battery) {
+        let text = if on.battery_percent {
+            fonts.measure(&percent_text(b), &fonts.small) + 4.0
+        } else {
+            0.0
+        };
+        right.push((Item::Battery, BATTERY_W + text));
+    }
+    if on.wifi {
+        right.push((Item::Wifi, WIFI_W));
+    }
+    if on.search {
+        right.push((Item::Search, SEARCH_SIZE));
+    }
+    if on.control_center {
+        right.push((Item::Control, CONTROL_W));
+    }
+    if on.clock {
+        right.push((Item::Clock, fonts.measure(&view.clock, &fonts.clock)));
+    }
+    let app = (on.app_name && !view.app.is_empty()).then(|| fonts.measure(&view.app, &fonts.app));
+    let titles: Vec<f32> = if on.app_menus {
+        view.titles
+            .iter()
+            .map(|t| fonts.measure(t, &fonts.title))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    layout::arrange(&Request {
+        width,
+        center,
+        inset_left: config.bar.inset_left.clamp(0.0, 200.0),
+        inset_right: config.bar.inset_right.clamp(0.0, 200.0),
+        brand: on.brand,
+        app,
+        titles: &titles,
+        right: &right,
+    })
+}
+
+pub struct Frame<'a> {
+    pub config: &'a Config,
+    pub look: &'a BarLook,
+    pub view: &'a View,
+    pub slots: &'a [Slot],
+    pub open: Option<Item>,
+    pub width: f32,
+    pub height: f32,
+    pub scale: f32,
+}
+
+pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
+    let look = f.look;
+    // SAFETY: dipanggil di antara BeginDraw dan EndDraw.
+    unsafe {
+        // Selubung di atas acrylic/Mica, atau warna polos; acrylic sendiri diwarnai accent policy.
+        dc.Clear(Some(&color(look.fill.0, look.fill.1)));
+        let brush = dc.CreateSolidColorBrush(&color(look.border.0, look.border.1), None)?;
+        if look.border.1 > 0.0 {
+            dc.FillRectangle(&rect(0.0, f.height - 1.0, f.width, 1.0), &brush);
+        }
+        let p = Painter {
+            dc,
+            factory: dc.GetFactory()?,
+            brush,
+            fonts,
+            ink: look.text.0,
+            alpha: look.text.1.clamp(0.0, 1.0),
+            knockout: if look.fill.1 >= 0.5 {
+                look.fill.0
+            } else if look.dark {
+                Rgb(0x14, 0x14, 0x14)
+            } else {
+                Rgb(0xF4, 0xF4, 0xF4)
+            },
+            height: f.height,
+            scale: f.scale,
+        };
+        if let Some(slot) = f.slots.iter().find(|s| Some(s.item) == f.open) {
+            let (left, right) = layout::highlight(slot);
+            p.paint(look.text.0, look.highlight);
+            let radius = f.config.bar.highlight_radius.max(0.0);
+            p.dc.FillRoundedRectangle(
+                &rounded(rect(left, 0.0, right - left, f.height), radius),
+                &p.brush,
+            );
+        }
+        for slot in f.slots {
+            p.item(slot, f)?;
+        }
+    }
+    Ok(())
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    }
+}
+
+fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
+    let radius = radius
+        .min((r.bottom - r.top) / 2.0)
+        .min((r.right - r.left) / 2.0)
+        .max(0.0);
+    D2D1_ROUNDED_RECT {
+        rect: r,
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
+
+fn point(x: f32, y: f32) -> Vector2 {
+    Vector2 { X: x, Y: y }
+}
+
+struct Painter<'a> {
+    dc: &'a ID2D1DeviceContext,
+    factory: ID2D1Factory,
+    brush: ID2D1SolidColorBrush,
+    fonts: &'a Fonts,
+    ink: Rgb,
+    alpha: f32,
+    /// Warna huruf badge (seolah dilubangi ke latar bar).
+    knockout: Rgb,
+    height: f32,
+    scale: f32,
+}
+
+impl Painter<'_> {
+    fn paint(&self, c: Rgb, alpha: f32) {
+        // SAFETY: brush milik dc ini.
+        unsafe { self.brush.SetColor(&color(c, alpha)) }
+    }
+
+    /// Warna depan dengan opasitas relatif terhadap opasitas teks.
+    fn fg(&self, relative: f32) {
+        self.paint(self.ink, self.alpha * relative);
+    }
+
+    /// Bulatkan ke piksel fisik supaya garis 1 px tetap tajam.
+    fn snap(&self, v: f32) -> f32 {
+        (v * self.scale).round() / self.scale
+    }
+
+    /// Teks satu baris; teks Sequoia duduk 1 pt di atas tengah bar.
+    fn text(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32) {
+        self.draw_text(s, format, left, right, -1.0);
+    }
+
+    /// Huruf ikon tepat di tengah.
+    fn glyph(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32) {
+        self.draw_text(s, format, left, right, 0.0);
+    }
+
+    fn draw_text(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32, lift: f32) {
+        let wide: Vec<u16> = s.encode_utf16().collect();
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawText(
+                &wide,
+                format,
+                &D2D_RECT_F {
+                    left,
+                    top: lift,
+                    right,
+                    bottom: self.height + lift,
+                },
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            )
+        }
+    }
+
+    fn fill(&self, r: D2D_RECT_F, radius: f32) {
+        // SAFETY: seperti di atas.
+        unsafe {
+            self.dc
+                .FillRoundedRectangle(&rounded(r, radius), &self.brush)
+        }
+    }
+
+    fn item(&self, slot: &Slot, f: &Frame) -> Result<()> {
+        let (left, right) = slot.inner();
+        let middle = f.height / 2.0;
+        let view = f.view;
+        match slot.item {
+            Item::Brand => match f.config.bar.logo {
+                Logo::Wictop => self.brand((slot.left + slot.right) / 2.0, middle)?,
+                Logo::Windows => self.windows_logo((slot.left + slot.right) / 2.0, middle),
+            },
+            Item::App => {
+                self.fg(1.0);
+                self.text(&view.app, &self.fonts.app, left, right);
+            }
+            Item::Title(i) => {
+                if let Some(title) = view.titles.get(i as usize) {
+                    self.fg(1.0);
+                    self.text(title, &self.fonts.title, left, right + 1.0);
+                }
+            }
+            Item::Input => self.badge(&view.input, left, right, middle),
+            Item::Volume => {
+                self.fg(1.0);
+                let glyph = volume::glyph(view.speaker.unwrap_or_default());
+                self.glyph(glyph, &self.fonts.icon, left, right + 2.0);
+            }
+            Item::Battery => {
+                if let Some(status) = &view.battery {
+                    if f.config.items.battery_percent {
+                        self.fg(1.0);
+                        self.text(&percent_text(status), &self.fonts.small, left, right);
+                    }
+                    self.battery(right - BATTERY_W, middle, status)?;
+                }
+            }
+            Item::Wifi => match view.net {
+                Net::Wired => {
+                    self.fg(1.0);
+                    self.glyph(ICON_ETHERNET, &self.fonts.icon, left, right + 2.0);
+                }
+                Net::Wifi(arcs) => self.fan((left + right) / 2.0, middle, arcs, false)?,
+                Net::Offline => self.fan((left + right) / 2.0, middle, 0, true)?,
+            },
+            Item::Search => {
+                self.fg(1.0);
+                self.glyph(ICON_SEARCH, &self.fonts.search, left, right + 2.0);
+            }
+            Item::Control => self.control((left + right) / 2.0, middle)?,
+            Item::Clock => {
+                self.fg(1.0);
+                self.text(&view.clock, &self.fonts.clock, left, right + 1.0);
+            }
+        }
+        Ok(())
+    }
+
+    fn round_caps(&self) -> Result<ID2D1StrokeStyle> {
+        let props = D2D1_STROKE_STYLE_PROPERTIES {
+            startCap: D2D1_CAP_STYLE_ROUND,
+            endCap: D2D1_CAP_STYLE_ROUND,
+            dashCap: D2D1_CAP_STYLE_FLAT,
+            lineJoin: D2D1_LINE_JOIN_ROUND,
+            miterLimit: 10.0,
+            dashStyle: D2D1_DASH_STYLE_SOLID,
+            dashOffset: 0.0,
+        };
+        // SAFETY: struct lengkap.
+        unsafe { self.factory.CreateStrokeStyle(&props, None) }
+    }
+
+    /// Logo wictop: jendela membulat dengan "pulau" kecil di tepi atasnya.
+    fn brand(&self, cx: f32, cy: f32) -> Result<()> {
+        let (cx, cy) = (self.snap(cx), self.snap(cy));
+        self.fg(1.0);
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawRoundedRectangle(
+                &rounded(rect(cx - 7.0 + 0.75, cy - 6.5 + 0.75, 12.5, 11.5), 3.5),
+                &self.brush,
+                1.5,
+                None,
+            );
+        }
+        self.fill(rect(cx - 3.5, cy - 3.5, 7.0, 2.6), 1.3);
+        Ok(())
+    }
+
+    /// Empat kotak 6.2 dengan celah 1.2 (pilihan logo "windows").
+    fn windows_logo(&self, cx: f32, cy: f32) {
+        let (cx, cy) = (self.snap(cx), self.snap(cy));
+        let (side, gap) = (6.2, 1.2);
+        self.fg(1.0);
+        for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (-1.0, 0.0), (0.0, 0.0)] {
+            let x = cx + dx * (side + gap / 2.0) + (1.0 + dx) * gap / 2.0;
+            let y = cy + dy * (side + gap / 2.0) + (1.0 + dy) * gap / 2.0;
+            self.fill(rect(x, y, side, side), 0.0);
+        }
+    }
+
+    /// Kotak berwarna teks dengan huruf "dilubangi" (berwarna latar bar).
+    fn badge(&self, label: &str, left: f32, right: f32, cy: f32) {
+        let top = self.snap(cy - BADGE_H / 2.0);
+        self.fg(1.0);
+        self.fill(rect(left, top, right - left, BADGE_H), 3.5);
+        self.paint(self.knockout, 1.0);
+        let wide: Vec<u16> = label.encode_utf16().collect();
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawText(
+                &wide,
+                &self.fonts.badge,
+                &rect(left, top, right - left, BADGE_H),
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            );
+        }
+    }
+
+    /// Dua sakelar bertumpuk, kenopnya di ujung yang berlawanan.
+    fn control(&self, cx: f32, cy: f32) -> Result<()> {
+        let (cx, cy) = (self.snap(cx), self.snap(cy));
+        self.fg(1.0);
+        for (dy, knob) in [(-4.0, -1.0), (4.0, 1.0)] {
+            let y = cy + dy;
+            // SAFETY: di antara BeginDraw dan EndDraw.
+            unsafe {
+                self.dc.DrawRoundedRectangle(
+                    &rounded(rect(cx - 7.35, y - 2.7, 14.7, 5.4), 2.7),
+                    &self.brush,
+                    1.3,
+                    None,
+                );
+                self.dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: point(cx + knob * 4.6, y),
+                        radiusX: 1.9,
+                        radiusY: 1.9,
+                    },
+                    &self.brush,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Kipas Wi-Fi: titik + tiga busur; busur di atas `lit` diredupkan. Terputus: redup dan dicoret.
+    fn fan(&self, cx: f32, cy: f32, lit: u8, offline: bool) -> Result<()> {
+        let (cx, base) = (self.snap(cx), self.snap(cy) + 5.5);
+        let caps = self.round_caps()?;
+        let dim = 0.3;
+        // SAFETY: path dibuat dan ditutup sebelum digambar.
+        unsafe {
+            self.fg(if offline { dim } else { 1.0 });
+            self.dc.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: point(cx, base - 1.0),
+                    radiusX: 1.6,
+                    radiusY: 1.6,
+                },
+                &self.brush,
+            );
+            for (i, radius) in [4.0f32, 7.2, 10.4].into_iter().enumerate() {
+                let (dx, dy) = (radius * FRAC_1_SQRT_2, radius * FRAC_1_SQRT_2);
+                let path = self.factory.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                sink.BeginFigure(point(cx - dx, base - dy), D2D1_FIGURE_BEGIN_HOLLOW);
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: point(cx + dx, base - dy),
+                    size: D2D_SIZE_F {
+                        width: radius,
+                        height: radius,
+                    },
+                    rotationAngle: 0.0,
+                    sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                    arcSize: D2D1_ARC_SIZE_SMALL,
+                });
+                sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                sink.Close()?;
+                self.fg(if !offline && (i as u8) < lit {
+                    1.0
+                } else {
+                    dim
+                });
+                self.dc.DrawGeometry(&path, &self.brush, 1.7, &caps);
+            }
+            if offline {
+                self.fg(1.0);
+                self.dc.DrawLine(
+                    point(cx - 6.0, base - 10.5),
+                    point(cx + 6.0, base + 0.5),
+                    &self.brush,
+                    1.5,
+                    &caps,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Baterai 21×11 dengan tonjolan kutub; tanda petir/steker dipotong dari badan dengan celah.
+    fn battery(&self, x: f32, cy: f32, status: &Status) -> Result<()> {
+        let (level, tint, badge) = battery::look(status);
+        let (x, top) = (self.snap(x), self.snap(cy - 5.5));
+        let (cx, cy) = (x + 10.5, top + 5.5);
+        let shape = match badge {
+            Badge::None => None,
+            Badge::Bolt => Some(self.polygons(
+                &[&[
+                    (1.3, -6.4),
+                    (-3.7, 0.9),
+                    (-0.4, 0.9),
+                    (-1.3, 6.4),
+                    (3.7, -0.9),
+                    (0.4, -0.9),
+                ]],
+                cx,
+                cy,
+            )?),
+            Badge::Plug => Some(self.polygons(
+                &[
+                    &[(-2.3, -5.2), (-1.0, -5.2), (-1.0, -2.0), (-2.3, -2.0)],
+                    &[(1.0, -5.2), (2.3, -5.2), (2.3, -2.0), (1.0, -2.0)],
+                    &[
+                        (-3.3, -2.4),
+                        (3.3, -2.4),
+                        (3.3, 1.2),
+                        (0.8, 3.0),
+                        (-0.8, 3.0),
+                        (-3.3, 1.2),
+                    ],
+                    &[(-0.8, 2.6), (0.8, 2.6), (0.8, 5.4), (-0.8, 5.4)],
+                ],
+                cx,
+                cy,
+            )?),
+        };
+        // SAFETY: PushLayer dipasangkan dengan PopLayer; mask dilepas setelah dipakai.
+        unsafe {
+            if let Some(shape) = &shape {
+                let mask =
+                    self.halo_mask(shape, rect(x - 4.0, top - 8.0, BATTERY_W + 8.0, 27.0))?;
+                let params = D2D1_LAYER_PARAMETERS1 {
+                    contentBounds: rect(-1e6, -1e6, 2e6, 2e6),
+                    geometricMask: ManuallyDrop::new(Some(mask)),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: Matrix3x2::identity(),
+                    opacity: 1.0,
+                    opacityBrush: ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                };
+                self.dc.PushLayer(&params, None);
+                drop(ManuallyDrop::into_inner(params.geometricMask));
+            }
+            self.fg(0.16);
+            self.fill(rect(x, top, 21.0, 11.0), 3.2);
+            self.fg(0.42);
+            self.dc.DrawRoundedRectangle(
+                &rounded(rect(x + 0.5, top + 0.5, 20.0, 10.0), 2.7),
+                &self.brush,
+                1.0,
+                None,
+            );
+            self.fill(rect(x + 22.0, cy - 2.0, 2.5, 4.0), 1.0);
+            match tint {
+                Tint::Normal => self.fg(1.0),
+                Tint::Low => self.paint(RED, 1.0),
+                Tint::Saver => self.paint(YELLOW, 1.0),
+            }
+            let fill = 18.0 * level;
+            if fill > 0.0 {
+                self.fill(rect(x + 1.5, top + 1.5, fill.max(1.5), 8.0), 2.0);
+            }
+            if let Some(shape) = &shape {
+                self.dc.PopLayer();
+                self.fg(1.0);
+                self.dc.FillGeometry(shape, &self.brush, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Bentuk dari poligon tertutup, relatif terhadap (cx, cy).
+    fn polygons(&self, figures: &[&[(f32, f32)]], cx: f32, cy: f32) -> Result<ID2D1PathGeometry> {
+        // SAFETY: sink ditutup sebelum path dipakai.
+        unsafe {
+            let path = self.factory.CreatePathGeometry()?;
+            let sink = path.Open()?;
+            sink.SetFillMode(D2D1_FILL_MODE_WINDING);
+            for figure in figures {
+                let (first, rest) = figure.split_first().expect("poligon kosong");
+                sink.BeginFigure(point(cx + first.0, cy + first.1), D2D1_FIGURE_BEGIN_FILLED);
+                let rest: Vec<Vector2> = rest.iter().map(|p| point(cx + p.0, cy + p.1)).collect();
+                sink.AddLines(&rest);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            }
+            sink.Close()?;
+            Ok(path)
+        }
+    }
+
+    /// `area` dikurangi pinggiran `shape` setebal ±1.3 px: celah di sekeliling tanda.
+    fn halo_mask(&self, shape: &ID2D1PathGeometry, area: D2D_RECT_F) -> Result<ID2D1Geometry> {
+        // SAFETY: setiap sink ditutup sebelum path-nya dipakai.
+        unsafe {
+            let outline = self.factory.CreatePathGeometry()?;
+            let sink = outline.Open()?;
+            shape.Widen(2.6, None, None, 0.05, &sink)?;
+            sink.Close()?;
+            let mask = self.factory.CreatePathGeometry()?;
+            let sink = mask.Open()?;
+            self.factory
+                .CreateRectangleGeometry(&area)?
+                .CombineWithGeometry(&outline, D2D1_COMBINE_MODE_EXCLUDE, None, 0.05, &sink)?;
+            sink.Close()?;
+            mask.cast()
+        }
+    }
+}

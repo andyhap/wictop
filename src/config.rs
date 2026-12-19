@@ -1,0 +1,571 @@
+//! config.toml: dicari di sebelah exe, lalu %APPDATA%\wictop. Kalau tidak ada, dibuat di sebelah exe.
+
+use std::{env, fs, path::PathBuf};
+
+use serde::Deserialize;
+
+const DEFAULT: &str = include_str!("../config.toml");
+
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub bar: Bar,
+    pub appearance: Appearance,
+    pub pill: Pill,
+    pub text: Text,
+    pub items: Items,
+    pub clock: Clock,
+    pub menu: Menu,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bar {
+    pub height: u32,
+    pub margin_top: u32,
+    pub margin_side: u32,
+    pub rounded: bool,
+    /// Jarak tepi kiri bar ke logo (piksel logis).
+    pub inset_left: f32,
+    /// Jarak tepi kanan bar ke jam.
+    pub inset_right: f32,
+    /// Sudut sorotan item saat menunya terbuka.
+    pub highlight_radius: f32,
+    /// Gambar logo di kiri bar.
+    pub logo: Logo,
+}
+
+impl Default for Bar {
+    fn default() -> Self {
+        Self {
+            height: 24,
+            margin_top: 0,
+            margin_side: 0,
+            rounded: false,
+            inset_left: 6.0,
+            inset_right: 10.0,
+            highlight_radius: 3.0,
+            logo: Logo::Wictop,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Backdrop {
+    Acrylic,
+    Mica,
+    None,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Logo {
+    /// Jendela membulat dengan pulau kecil (logo wictop).
+    #[default]
+    Wictop,
+    /// Empat kotak.
+    Windows,
+}
+
+/// Terang/gelap: ikut Windows atau dipaksa.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    pub theme: Theme,
+    pub backdrop: Backdrop,
+    /// "auto" = warna bawaan sesuai terang/gelap; "#RRGGBB" = warna tetap (dengan `opacity`).
+    pub color: Paint,
+    /// Hanya dipakai dengan `color` tetap; None = 0.38.
+    pub opacity: Option<f32>,
+    /// Transparansi kaca: 0 = bening, 0.5 = bawaan, 1 = pekat. Berlaku untuk bar dan menu.
+    pub transparency: f32,
+    /// "Reduce transparency": lapisan warna minimal 97%.
+    pub reduce_transparency: bool,
+    pub border_color: Paint,
+    /// Garis tipis di tepi bawah bar; 0 = tanpa garis (Sequoia).
+    pub border_opacity: f32,
+    /// 0 = otomatis: 20% di bar gelap, 10% di bar terang (warna = warna teks).
+    pub highlight_opacity: f32,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Auto,
+            backdrop: Backdrop::Acrylic,
+            color: Paint::Auto,
+            opacity: None,
+            transparency: 0.5,
+            reduce_transparency: false,
+            border_color: Paint::Auto,
+            border_opacity: 0.0,
+            highlight_opacity: 0.0,
+        }
+    }
+}
+
+/// Bentuk pill; tiap gaya memakai bentuknya sendiri di semua keadaan.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PillStyle {
+    /// Menempel di tepi atas layar dengan "telinga" cekung.
+    #[default]
+    Notch,
+    /// Pulau mengambang di tengah bar.
+    Island,
+    /// Seperti pulau, tapi tersembunyi saat diam: muncul hanya untuk musik, HUD, notifikasi, panel.
+    Notification,
+}
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pill {
+    pub enabled: bool,
+    pub media: bool,
+    pub volume: bool,
+    pub notifications: bool,
+    /// HUD saat charger dicolok/dicabut dan saat baterai melewati 20/10/5%.
+    pub battery: bool,
+    pub style: PillStyle,
+    /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
+    pub open_on_hover: bool,
+    pub color: Rgb,
+    pub opacity: f32,
+    pub rim_opacity: f32,
+    pub island: Island,
+    pub notch: Notch,
+}
+
+impl Default for Pill {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            media: true,
+            volume: true,
+            notifications: true,
+            battery: true,
+            style: PillStyle::Notch,
+            open_on_hover: true,
+            color: Rgb(0, 0, 0),
+            opacity: 1.0,
+            rim_opacity: 0.13,
+            island: Island::default(),
+            notch: Notch::default(),
+        }
+    }
+}
+
+/// Ukuran satu keadaan pulau: semua sudut cembung.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Rounded {
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+}
+
+/// Ukuran satu keadaan notch. `width` termasuk kedua "telinga"; `below` = tinggi di bawah bar.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Eared {
+    pub width: f32,
+    pub below: f32,
+    pub ear: f32,
+    pub bottom: f32,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Island {
+    pub idle: Rounded,
+    pub media: Rounded,
+    pub hud: Rounded,
+    pub notice: Rounded,
+    pub open: Rounded,
+    /// Tambahan ukuran saat disorot.
+    pub hover_width: f32,
+    pub hover_height: f32,
+}
+
+impl Default for Island {
+    fn default() -> Self {
+        let r = |width, height, radius| Rounded {
+            width,
+            height,
+            radius,
+        };
+        Self {
+            idle: r(112.0, 22.0, 11.0),
+            media: r(150.0, 22.0, 11.0),
+            hud: r(176.0, 22.0, 11.0),
+            notice: r(320.0, 54.0, 20.0),
+            open: r(300.0, 134.0, 24.0),
+            hover_width: 6.0,
+            hover_height: 2.0,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notch {
+    pub idle: Eared,
+    pub media: Eared,
+    pub hud: Eared,
+    pub notice: Eared,
+    pub open: Eared,
+    pub hover_width: f32,
+    pub hover_height: f32,
+}
+
+impl Default for Notch {
+    fn default() -> Self {
+        let e = |width, below, ear, bottom| Eared {
+            width,
+            below,
+            ear,
+            bottom,
+        };
+        Self {
+            idle: e(184.0, 0.0, 6.0, 9.0),
+            media: e(208.0, 0.0, 6.0, 9.0),
+            hud: e(220.0, 0.0, 6.0, 9.0),
+            notice: e(344.0, 50.0, 12.0, 20.0),
+            open: e(338.0, 106.0, 19.0, 24.0),
+            hover_width: 6.0,
+            hover_height: 2.0,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone)]
+#[serde(default, deny_unknown_fields)]
+pub struct Text {
+    pub font: String,
+    pub size: f32,
+    /// "auto" (ikut latar bar), "white", "black", atau "#RRGGBB".
+    pub color: Paint,
+    /// None = 0.92 untuk teks putih, 0.85 untuk teks hitam.
+    pub opacity: Option<f32>,
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        Self {
+            font: "Segoe UI Variable Text".into(),
+            size: 13.5,
+            color: Paint::Auto,
+            opacity: None,
+        }
+    }
+}
+
+/// Item bar yang ditampilkan.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(default, deny_unknown_fields)]
+pub struct Items {
+    pub brand: bool,
+    pub app_name: bool,
+    pub input: bool,
+    pub volume: bool,
+    pub battery: bool,
+    pub battery_percent: bool,
+    pub wifi: bool,
+    pub search: bool,
+    pub control_center: bool,
+    pub clock: bool,
+    /// Judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi.
+    pub app_menus: bool,
+    /// Isi badge bahasa input: kode negara ("A" untuk US) atau kode bahasa.
+    pub input_label: InputLabel,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum InputLabel {
+    #[default]
+    Country,
+    Language,
+}
+
+impl Default for Items {
+    fn default() -> Self {
+        Self {
+            brand: true,
+            app_name: true,
+            input: true,
+            volume: true,
+            battery: true,
+            battery_percent: false,
+            wifi: true,
+            search: true,
+            control_center: true,
+            clock: true,
+            app_menus: true,
+            input_label: InputLabel::Country,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Clock {
+    pub format: String,
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self {
+            format: "%a %d %b  %H:%M".into(),
+        }
+    }
+}
+
+/// Warna "#RRGGBB".
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(try_from = "String")]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl TryFrom<String> for Rgb {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        let bad = || format!("warna harus \"#RRGGBB\", bukan \"{s}\"");
+        let hex = s
+            .strip_prefix('#')
+            .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let n = u32::from_str_radix(hex.ok_or_else(bad)?, 16).map_err(|_| bad())?;
+        Ok(Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+    }
+}
+
+/// "auto" atau warna tetap ("#RRGGBB", "white", "black").
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(try_from = "String")]
+pub enum Paint {
+    #[default]
+    Auto,
+    Fixed(Rgb),
+}
+
+impl TryFrom<String> for Paint {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "auto" => Paint::Auto,
+            "white" => Paint::Fixed(Rgb(255, 255, 255)),
+            "black" => Paint::Fixed(Rgb(0, 0, 0)),
+            _ => Paint::Fixed(Rgb::try_from(s).map_err(|e| format!("{e} atau \"auto\""))?),
+        })
+    }
+}
+
+/// Warna sorotan baris menu.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(try_from = "String")]
+pub enum Highlight {
+    /// Biru bawaan.
+    #[default]
+    Blue,
+    /// Warna aksen Windows.
+    Accent,
+    Fixed(Rgb),
+}
+
+impl TryFrom<String> for Highlight {
+    type Error = String;
+
+    fn try_from(s: String) -> Result<Self, String> {
+        Ok(match s.to_ascii_lowercase().as_str() {
+            "blue" => Highlight::Blue,
+            "accent" => Highlight::Accent,
+            _ => Highlight::Fixed(
+                Rgb::try_from(s).map_err(|e| format!("{e}, \"blue\", atau \"accent\""))?,
+            ),
+        })
+    }
+}
+
+/// Menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume). Angka bawaan = Sequoia.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Menu {
+    pub highlight: Highlight,
+    /// Blur latar belakang (DWM). false = lapisan warna saja.
+    pub blur: bool,
+    pub shadow: bool,
+    pub radius: f32,
+    pub row_height: f32,
+    pub font_size: f32,
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Self {
+            highlight: Highlight::Blue,
+            blur: true,
+            shadow: true,
+            radius: 6.0,
+            row_height: 22.0,
+            font_size: 13.0,
+        }
+    }
+}
+
+impl Config {
+    fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    pub fn path() -> PathBuf {
+        let beside_exe = env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("config.toml")));
+        let appdata =
+            env::var_os("APPDATA").map(|d| PathBuf::from(d).join("wictop").join("config.toml"));
+        if let Some(p) = beside_exe.as_ref().filter(|p| p.is_file()) {
+            return p.clone();
+        }
+        appdata
+            .filter(|p| p.is_file())
+            .or(beside_exe)
+            .unwrap_or_else(|| PathBuf::from("config.toml"))
+    }
+
+    /// Err berisi pesan untuk ditampilkan; pemanggil memutuskan konfigurasi cadangan.
+    pub fn load() -> Result<Self, String> {
+        let path = Self::path();
+        match fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text).map_err(|e| format!("{}\n\n{e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let _ = fs::write(&path, DEFAULT); // folder read-only: tetap jalan dengan bawaan
+                Ok(Self::default())
+            }
+            Err(e) => Err(format!("{}\n\n{e}", path.display())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_file_parses() {
+        let c = Config::parse(DEFAULT).unwrap();
+        let d = Config::default();
+        assert_eq!(c.bar.height, d.bar.height);
+        assert_eq!(c.bar.inset_right, d.bar.inset_right);
+        assert_eq!(c.bar.logo, d.bar.logo);
+        assert_eq!(c.appearance.backdrop, Backdrop::Acrylic);
+        assert_eq!(c.appearance.theme, Theme::Auto);
+        assert_eq!(c.appearance.color, Paint::Auto);
+        assert_eq!(c.appearance.opacity, None);
+        assert_eq!(c.appearance.transparency, d.appearance.transparency);
+        assert_eq!(c.appearance.border_opacity, d.appearance.border_opacity);
+        assert_eq!((c.text.size, c.text.opacity), (d.text.size, d.text.opacity));
+        assert_eq!(c.text.color, Paint::Auto);
+        assert_eq!(c.clock.format, d.clock.format);
+        assert!(c.items.clock && !c.items.battery_percent && c.items.app_menus);
+        assert_eq!(c.items.input_label, InputLabel::Country);
+        assert_eq!(c.menu, d.menu);
+    }
+
+    #[test]
+    fn old_file_still_loads() {
+        let old = "[bar]\nheight = 28\nmargin_top = 0\nmargin_side = 0\nrounded = false\n\
+                   [appearance]\nbackdrop = \"acrylic\"\ncolor = \"#141418\"\nopacity = 0.55\n\
+                   border_color = \"#FFFFFF\"\nborder_opacity = 0.10\n\
+                   [pill]\nenabled = true\nmedia = true\nvolume = true\nnotifications = true\n\
+                   [text]\nfont = \"Segoe UI Variable Text\"\nsize = 13.0\ncolor = \"#F5F5F7\"\n\
+                   [clock]\nformat = \"%a %d %b  %H:%M\"\n";
+        let c = Config::parse(old).unwrap();
+        assert_eq!((c.bar.height, c.text.opacity), (28, None));
+        assert_eq!(c.appearance.color, Paint::Fixed(Rgb(0x14, 0x14, 0x18)));
+        assert_eq!(c.appearance.opacity, Some(0.55));
+        assert_eq!(c.text.color, Paint::Fixed(Rgb(0xF5, 0xF5, 0xF7)));
+        assert!(c.items.wifi && c.items.app_menus);
+        // config.toml bawaan versi sebelumnya (dengan [items] dan highlight_*) juga tetap terbaca.
+        let previous = "[bar]\ninset_left = 6.0\ninset_right = 10.0\nhighlight_radius = 3.0\n\
+                        [appearance]\nbackdrop = \"acrylic\"\ncolor = \"#141414\"\nopacity = 0.38\n\
+                        border_color = \"#FFFFFF\"\nborder_opacity = 0.10\nhighlight_opacity = 0.0\n\
+                        [text]\ncolor = \"#FFFFFF\"\nopacity = 0.92\n\
+                        [items]\nbrand = true\nbattery_percent = false\n";
+        let c = Config::parse(previous).unwrap();
+        assert_eq!(c.text.opacity, Some(0.92));
+        assert_eq!(c.appearance.border_opacity, 0.10);
+    }
+
+    #[test]
+    fn paints_and_highlights() {
+        let p = |s: &str| Paint::try_from(s.to_string());
+        assert_eq!(p("auto"), Ok(Paint::Auto));
+        assert_eq!(p("White"), Ok(Paint::Fixed(Rgb(255, 255, 255))));
+        assert_eq!(p("black"), Ok(Paint::Fixed(Rgb(0, 0, 0))));
+        assert_eq!(p("#102030"), Ok(Paint::Fixed(Rgb(0x10, 0x20, 0x30))));
+        assert!(p("grey").is_err());
+        let h = |s: &str| Highlight::try_from(s.to_string());
+        assert_eq!(h("blue"), Ok(Highlight::Blue));
+        assert_eq!(h("accent"), Ok(Highlight::Accent));
+        assert_eq!(h("#FF0000"), Ok(Highlight::Fixed(Rgb(255, 0, 0))));
+        assert!(h("red").is_err());
+        let c = Config::parse("[menu]\nhighlight = \"accent\"\nrow_height = 24").unwrap();
+        assert_eq!(
+            (c.menu.highlight, c.menu.row_height),
+            (Highlight::Accent, 24.0)
+        );
+        assert!(c.menu.blur && c.menu.radius == 6.0);
+        assert!(Config::parse("[appearance]\ntheme = \"sepia\"").is_err());
+        assert!(Config::parse("[menu]\nrows = 3").is_err());
+    }
+
+    #[test]
+    fn default_file_matches_pill_defaults() {
+        let c = Config::parse(DEFAULT).unwrap();
+        let d = Pill::default();
+        assert_eq!(c.pill.style, PillStyle::Notch);
+        assert!(c.pill.open_on_hover && c.pill.battery);
+        assert_eq!((c.pill.color, c.pill.opacity), (d.color, d.opacity));
+        assert_eq!(c.pill.rim_opacity, d.rim_opacity);
+        assert_eq!(c.pill.island, d.island);
+        assert_eq!(c.pill.notch, d.notch);
+    }
+
+    #[test]
+    fn pill_tables_are_partial() {
+        let c = Config::parse(
+            "[pill]\nstyle = \"notification\"\n[pill.island]\nidle = { width = 120, height = 24, radius = 12 }",
+        )
+        .unwrap();
+        assert_eq!(c.pill.style, PillStyle::Notification);
+        assert_eq!(c.pill.island.idle.width, 120.0);
+        assert_eq!(c.pill.island.open, Island::default().open);
+        assert!(Config::parse("[pill]\nstyle = \"auto\"").is_err());
+        // Ukuran satu keadaan harus lengkap supaya tidak diam-diam memakai angka keadaan lain.
+        assert!(Config::parse("[pill.notch]\nidle = { width = 200 }").is_err());
+    }
+
+    #[test]
+    fn partial_file_keeps_defaults() {
+        let c = Config::parse("[bar]\nheight = 40").unwrap();
+        assert_eq!((c.bar.height, c.bar.margin_top), (40, 0));
+    }
+
+    #[test]
+    fn bad_color_and_unknown_key_are_errors() {
+        assert!(Config::parse("[appearance]\ncolor = \"red\"").is_err());
+        assert!(Config::parse("[appearance]\ncolor = \"#+12345\"").is_err());
+        assert!(Config::parse("[bar]\nheigth = 40").is_err());
+    }
+}

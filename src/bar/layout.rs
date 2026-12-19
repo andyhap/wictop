@@ -1,0 +1,314 @@
+//! Tata letak bar dan hit test. Logika murni, satuan piksel logis.
+//!
+//! Kiri: logo, nama aplikasi, lalu judul menu aplikasi. Tengah: ruang pill. Kanan (dari kiri ke kanan): bahasa input,
+//! volume, baterai, Wi-Fi, cari, pusat kontrol, jam. Isi kiri dan kanan tidak pernah masuk ke ruang
+//! tengah: nama aplikasi dipotong, judul menu yang tidak muat disembunyikan mulai dari belakang,
+//! item kanan yang tidak muat disembunyikan mulai dari paling kiri.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Item {
+    Brand,
+    App,
+    /// Judul menu aplikasi ke-n.
+    Title(u8),
+    Input,
+    Volume,
+    Battery,
+    Wifi,
+    Search,
+    Control,
+    Clock,
+}
+
+pub const BRAND_W: f32 = 41.0;
+/// Padding kiri/kanan nama aplikasi dan judul menu.
+pub const APP_PAD: f32 = 11.0;
+/// Sorotan logo, nama aplikasi, dan judul menu melebar sejauh ini ke kiri-kanan.
+pub const HIGHLIGHT_EXTRA: f32 = 5.0;
+/// Padding kiri/kanan jam.
+pub const CLOCK_PAD: f32 = 8.0;
+/// Padding kiri/kanan item status lain.
+pub const STATUS_PAD: f32 = 10.0;
+/// Jarak minimum dari ruang pill.
+pub const CENTER_GAP: f32 = 8.0;
+/// Nama aplikasi yang lebih sempit dari ini tidak ditampilkan sama sekali.
+const APP_MIN_TEXT: f32 = 24.0;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Slot {
+    pub item: Item,
+    pub left: f32,
+    pub right: f32,
+}
+
+impl Slot {
+    #[cfg(test)]
+    pub fn width(&self) -> f32 {
+        self.right - self.left
+    }
+
+    /// Lebar isi (tanpa padding).
+    pub fn inner(&self) -> (f32, f32) {
+        let pad = match self.item {
+            Item::Brand => 0.0,
+            Item::App | Item::Title(_) => APP_PAD,
+            Item::Clock => CLOCK_PAD,
+            _ => STATUS_PAD,
+        };
+        (self.left + pad, self.right - pad)
+    }
+}
+
+pub struct Request<'a> {
+    pub width: f32,
+    /// Lebar pill diam/musik; 0 kalau pill mati.
+    pub center: f32,
+    pub inset_left: f32,
+    pub inset_right: f32,
+    pub brand: bool,
+    /// Lebar teks nama aplikasi (None = disembunyikan).
+    pub app: Option<f32>,
+    /// Lebar teks judul menu aplikasi.
+    pub titles: &'a [f32],
+    /// Item kanan dari kiri ke kanan dengan lebar isinya.
+    pub right: &'a [(Item, f32)],
+}
+
+pub fn arrange(r: &Request) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    let half = if r.center > 0.0 {
+        r.center / 2.0 + CENTER_GAP
+    } else {
+        0.0
+    };
+    let (center_left, center_right) = (r.width / 2.0 - half, r.width / 2.0 + half);
+
+    let mut x = r.inset_left;
+    if r.brand && x + BRAND_W <= center_left {
+        slots.push(Slot {
+            item: Item::Brand,
+            left: x,
+            right: x + BRAND_W,
+        });
+        x += BRAND_W;
+    }
+    if let Some(full) = r.app {
+        let text = full.min(center_left - x - 2.0 * APP_PAD);
+        if text > 0.0 && text >= full.min(APP_MIN_TEXT) {
+            slots.push(Slot {
+                item: Item::App,
+                left: x,
+                right: x + text + 2.0 * APP_PAD,
+            });
+            x += text + 2.0 * APP_PAD;
+        }
+    }
+    // Judul menu tidak pernah dipotong: yang tidak muat disembunyikan mulai dari belakang.
+    let widths: Vec<f32> = r.titles.iter().map(|w| w + 2.0 * APP_PAD).collect();
+    let shown = super::appmenu::fit(&widths, x, center_left);
+    for (i, w) in widths
+        .into_iter()
+        .take(shown.min(u8::MAX as usize))
+        .enumerate()
+    {
+        slots.push(Slot {
+            item: Item::Title(i as u8),
+            left: x,
+            right: x + w,
+        });
+        x += w;
+    }
+
+    let mut x = r.width - r.inset_right;
+    let mut right = Vec::new();
+    for &(item, inner) in r.right.iter().rev() {
+        let pad = if item == Item::Clock {
+            CLOCK_PAD
+        } else {
+            STATUS_PAD
+        };
+        let left = x - inner - 2.0 * pad;
+        if left < center_right {
+            break;
+        }
+        right.push(Slot {
+            item,
+            left,
+            right: x,
+        });
+        x = left;
+    }
+    right.reverse();
+    slots.extend(right);
+    slots
+}
+
+pub fn hit(slots: &[Slot], x: f32) -> Option<Item> {
+    slots
+        .iter()
+        .find(|s| x >= s.left && x < s.right)
+        .map(|s| s.item)
+}
+
+/// Area sorotan: setinggi bar; logo, nama aplikasi, dan judul menu melebar 5 px ke kiri-kanan.
+pub fn highlight(slot: &Slot) -> (f32, f32) {
+    let extra = match slot.item {
+        Item::Brand | Item::App | Item::Title(_) => HIGHLIGHT_EXTRA,
+        _ => 0.0,
+    };
+    (slot.left - extra, slot.right + extra)
+}
+
+/// Item yang bisa dipindah dengan menyorot saat menu terbuka (logo, nama aplikasi, judul menu).
+pub fn switchable(item: Item) -> bool {
+    matches!(item, Item::Brand | Item::App | Item::Title(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn right() -> Vec<(Item, f32)> {
+        vec![
+            (Item::Input, 15.0),
+            (Item::Volume, 15.0),
+            (Item::Battery, 24.5),
+            (Item::Wifi, 16.0),
+            (Item::Search, 14.0),
+            (Item::Control, 16.0),
+            (Item::Clock, 100.0),
+        ]
+    }
+
+    fn request(width: f32, app: f32, items: &[(Item, f32)]) -> Request<'_> {
+        Request {
+            width,
+            center: 150.0,
+            inset_left: 6.0,
+            inset_right: 10.0,
+            brand: true,
+            app: Some(app),
+            titles: &[],
+            right: items,
+        }
+    }
+
+    #[test]
+    fn wide_screen_places_everything() {
+        let items = right();
+        let slots = arrange(&request(1920.0, 80.0, &items));
+        assert_eq!(slots.len(), 9);
+        assert_eq!(
+            slots[0],
+            Slot {
+                item: Item::Brand,
+                left: 6.0,
+                right: 47.0
+            }
+        );
+        assert_eq!(
+            slots[1],
+            Slot {
+                item: Item::App,
+                left: 47.0,
+                right: 149.0
+            }
+        );
+        let clock = slots.last().unwrap();
+        assert_eq!(
+            (clock.item, clock.right, clock.width()),
+            (Item::Clock, 1910.0, 116.0)
+        );
+        let control = slots[slots.len() - 2];
+        assert_eq!(
+            (control.item, control.right, control.width()),
+            (Item::Control, 1794.0, 36.0)
+        );
+        // Berurutan tanpa celah.
+        for pair in slots[2..].windows(2) {
+            assert_eq!(pair[0].right, pair[1].left);
+        }
+    }
+
+    #[test]
+    fn long_app_name_stops_before_the_pill() {
+        let items = right();
+        let r = request(1000.0, 5000.0, &items);
+        let slots = arrange(&r);
+        let app = slots.iter().find(|s| s.item == Item::App).unwrap();
+        assert_eq!(app.right, 500.0 - 75.0 - CENTER_GAP);
+    }
+
+    #[test]
+    fn narrow_screen_drops_leftmost_right_items() {
+        let items = right();
+        let slots = arrange(&request(640.0, 50.0, &items));
+        let kinds: Vec<Item> = slots.iter().map(|s| s.item).collect();
+        assert!(kinds.contains(&Item::Clock));
+        assert!(!kinds.contains(&Item::Input));
+        let first_right = slots
+            .iter()
+            .find(|s| s.item != Item::Brand && s.item != Item::App);
+        assert!(first_right.unwrap().left >= 320.0 + 75.0 + CENTER_GAP);
+    }
+
+    #[test]
+    fn hit_and_highlight() {
+        let items = right();
+        let slots = arrange(&request(1920.0, 80.0, &items));
+        assert_eq!(hit(&slots, 10.0), Some(Item::Brand));
+        assert_eq!(hit(&slots, 100.0), Some(Item::App));
+        assert_eq!(hit(&slots, 960.0), None);
+        assert_eq!(hit(&slots, 1900.0), Some(Item::Clock));
+        assert_eq!(hit(&slots, 1915.0), None);
+        assert_eq!(highlight(&slots[1]), (42.0, 154.0));
+        assert_eq!(highlight(&slots[0]), (1.0, 52.0));
+        assert!(switchable(Item::Title(3)) && !switchable(Item::Clock));
+    }
+
+    #[test]
+    fn titles_follow_the_app_name_and_hide_from_the_end() {
+        let items = right();
+        let titles = [20.0, 20.0, 30.0, 40.0];
+        let mut r = request(1920.0, 80.0, &items);
+        r.titles = &titles;
+        let slots = arrange(&r);
+        let t: Vec<Slot> = slots
+            .iter()
+            .filter(|s| matches!(s.item, Item::Title(_)))
+            .copied()
+            .collect();
+        assert_eq!(t.len(), 4);
+        assert_eq!(
+            (t[0].item, t[0].left, t[0].right),
+            (Item::Title(0), 149.0, 191.0)
+        );
+        assert_eq!(
+            (t[3].left, t[3].right),
+            (191.0 + 42.0 + 52.0, 191.0 + 42.0 + 52.0 + 62.0)
+        );
+        assert_eq!(hit(&slots, 150.0), Some(Item::Title(0)));
+        // Layar sempit: judul terakhir hilang dulu, tidak ada yang masuk ruang pill.
+        let mut r = request(700.0, 80.0, &items);
+        r.titles = &titles;
+        let slots = arrange(&r);
+        let center_left = 350.0 - 75.0 - CENTER_GAP;
+        let shown: Vec<&Slot> = slots
+            .iter()
+            .filter(|s| matches!(s.item, Item::Title(_)))
+            .collect();
+        assert_eq!(shown.len(), 2);
+        assert!(shown.iter().all(|s| s.right <= center_left));
+        assert_eq!(shown[1].item, Item::Title(1));
+    }
+
+    #[test]
+    fn without_pill_center_is_free() {
+        let items = [(Item::Clock, 100.0)];
+        let mut r = request(400.0, 1000.0, &items);
+        r.center = 0.0;
+        let slots = arrange(&r);
+        let app = slots.iter().find(|s| s.item == Item::App).unwrap();
+        assert_eq!(app.right, 200.0);
+    }
+}

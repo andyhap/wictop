@@ -1,0 +1,140 @@
+# wictop
+
+Menu bar + pill ringan untuk Windows 11 (Rust, Win32, Direct2D, DirectComposition). Pemakaian pribadi.
+
+Status: menu bar lengkap dengan blur dan reservasi AppBar. Kiri: logo (menu sistem), nama aplikasi
+aktif (tebal), lalu judul menu aplikasi itu (File, Edit, View, Window, Help, ...). Semua menu bar
+adalah dropdown gaya Sequoia yang digambar sendiri. Tengah: pill ala Dynamic Island.
+Kanan: bahasa input, volume (roda mouse mengubah volume, Shift = halus), baterai, Wi-Fi/kabel, cari,
+Quick Settings, jam (klik = pusat notifikasi). Semua digerakkan event; timer hanya jalan selama ada
+yang bergerak (animasi, equalizer saat musik tampil, cek klik di luar saat panel terbuka).
+
+## Build
+
+Di WSL/NixOS (hasil: `target/x86_64-pc-windows-gnu/release/wictop.exe`):
+
+    ./build.sh                      # release
+    ./build.sh clippy --all-targets -- -D warnings
+    ./build.sh test --no-run        # exe tes ada di target/.../debug/build/wictop/*/out/
+
+Di Windows dengan rustup: `cargo build --release`, `cargo test` (belum pernah dicoba dengan MSVC).
+
+## Pemakaian
+
+Salin `wictop.exe` ke folder tetap di Windows lalu jalankan. `config.toml` dibuat di sebelah exe; semua
+ukuran, warna, huruf, format jam, item bar, dan menu diatur di sana. Config lama tetap terbaca (kunci
+baru punya nilai bawaan). Klik logo (atau klik kanan bar) > submenu "wictop": tentang, buka/muat ulang
+config, jalankan saat login; di bawahnya "Restart wictop" dan "Quit wictop".
+
+    wictop --quit
+    wictop --autostart on|off
+
+Pindahkan exe setelah auto-start aktif? Aktifkan lagi, karena yang disimpan path lengkapnya.
+
+## Warna dan tema
+
+Bar dan menu mengikuti mode terang/gelap Windows (`[appearance] theme = "auto"`; bisa dipaksa
+`"dark"`/`"light"`). Warna bawaan: bar gelap #141414 25% + selubung tipis, bar terang
+#F4F4F4 33% + selubung; teks putih 92% / hitam 85%. `transparency` (0..1) menggeser keburaman bar dan
+menu, `reduce_transparency` membuatnya hampir pekat. Kalau transparansi Windows dimatikan atau
+penghemat energi aktif, bar dan menu jadi warna polos; kontras tinggi memakai warna sistem.
+`color`/`opacity` lama ("#RRGGBB") tetap berlaku dan menggantikan warna otomatis.
+
+Dengan `backdrop = "none"` warna teks ikut terang wallpaper di bawah bar. Wallpaper diukur saat mulai
+dan saat Windows mengumumkan wallpaper baru (bukan dicek berkala), jadi slideshow
+wallpaper bisa terlewat sampai pergantian berikutnya diumumkan.
+
+## Menu
+
+Satu mesin dropdown (`src/menu/`) dipakai semua menu: kartu membulat (radius 6) dengan blur DWM di
+belakangnya, lapisan warna, tepi 1 px, bayangan, baris 22, pemisah, baris nonaktif, centang, pintasan
+di kanan, submenu (buka 140 ms, tutup 260 ms), gulir saat lebih tinggi dari layar, sorotan biru
+(atau aksen/warna sendiri, `[menu] highlight`), pilihan berkedip lalu memudar. Keyboard: panah,
+Home/End, Enter/Spasi, huruf awal, Esc (tutup satu tingkat), panah kiri/kanan di menu utama pindah
+ke judul sebelah, Alt/F10 menutup. Klik di luar menutup tanpa meneruskan klik. Saat sebuah menu
+terbuka, menyorot logo/nama aplikasi/judul lain langsung berganti menu. Jendela menu selalu di atas
+bar dan pill; jendela dan permukaannya dilepas saat menu tertutup. Tanpa blur (`blur = false`, tanpa
+compositor) kartu tetap tampil dengan lapisan warna saja.
+
+- **Logo**: About This PC, System Settings…, Microsoft Store…, Recent Items (10 item terbaru folder
+  Recent Windows, dibaca saat menu dibuka), Force Quit… (Task Manager), Sleep, Restart…, Shut Down…,
+  Lock Screen, Log Out <nama>…, submenu wictop, Restart wictop, Quit wictop. Restart, Shut Down, dan
+  Log Out minta konfirmasi (OK/Cancel).
+- **Nama aplikasi**: About <App> (nama, versi, path), Settings… (Ctrl+,), Hide <App> / Hide Others
+  (meminimalkan), Show All (memulihkan yang diminimalkan Hide), Quit <App> (WM_CLOSE ke jendelanya;
+  desktop/taskbar tidak pernah ditutup).
+- **Judul menu aplikasi** (`[items] app_menus`): kalau jendela punya menu bar Win32 asli, isinya dibaca
+  dari situ (aplikasi diberi WM_INITMENU/WM_INITMENUPOPUP lebih dulu di thread lain dengan batas
+  400 ms, lalu pilihan dikirim sebagai WM_COMMAND). Selain itu tabel per aplikasi (browser Chromium,
+  Discord, WhatsApp, Claude, Spotify, VS Code/Cursor, Explorer) atau tabel umum; barisnya mengirim
+  kombinasi tombol ke aplikasi itu. Kombinasi tombol hanya dikirim setelah aplikasi itu kembali di
+  depan dan semua tombol fisik (Enter, pengubah, mouse) dilepas; kalau tidak terjadi dalam ~1 detik
+  dibatalkan, jadi tidak pernah jatuh ke wictop atau jendela lain. Menu Window selalu dari wictop:
+  Minimize, Zoom, Bring All to Front, daftar jendela aplikasi. Judul yang tidak muat sebelum pill
+  disembunyikan mulai dari belakang.
+- **Bahasa input**: satu baris per layout ("A   English (United States)"), Open Windows Touch
+  Keyboard, Open Keyboard Settings…. Badge: kode negara ("A" untuk US) atau bahasa (`input_label`).
+- **Volume**: panel Suara (slider volume dengan ikon speaker kiri untuk bisu, daftar perangkat output untuk ganti bawaan, volume per aplikasi sampai 8 aplikasi, Sound Settings…). Roda mouse di ikon volume bar tetap mengubah volume (Shift = halus); klik kanan ikon volume membuka menu cepat (Mute, Sound Settings…, Volume Mixer…).
+- **Baterai**: panel Baterai (persentase, sumber daya Power Adapter / Battery, Battery Settings…, diperbarui tiap 1 dtk selama terbuka; Enter = buka Battery Settings). Klik kanan ikon baterai langsung membuka pengaturan daya.
+
+## Pill
+
+Gaya (`[pill] style`, berlaku langsung lewat "Muat ulang config"):
+
+- `notch` (bawaan): menempel di tepi atas layar dengan "telinga" cekung, setinggi bar saat tertutup.
+- `island`: pulau hitam mengambang di tengah bar, garis tepi putih tipis.
+- `notification`: seperti `island`, tapi tersembunyi saat diam; muncul hanya untuk musik, HUD,
+  notifikasi, dan panel.
+
+Keadaan, dari prioritas tertinggi: fullscreen (naik dan memudar) > notifikasi (4,5 dtk, bertahan
+selama disorot, klik = tutup) > panel terbuka > HUD volume (1,5 dtk) / baterai (2,5 dtk; charger
+dicolok/dicabut, melewati 20/10/5%) > musik (tetap 5 dtk setelah dijeda) > diam. Antarkeadaan
+ukurannya dianimasikan dengan pegas; isinya bersilang-pudar.
+
+Sorotan membesarkan pill sedikit. `open_on_hover = true` (bawaan): panel terbuka setelah 200 ms dan
+menutup 250 ms setelah kursor pergi; klik membuatnya "lengket" (menutup 3,5 dtk setelah kursor pergi).
+Klik di luar, klik kanan, atau klik kedua di area kosong menutup panel. Panel tanpa musik berisi jam,
+tanggal, baterai, dan slider volume. Equalizer mengikuti level keluaran sebenarnya, diwarnai dari
+sampul album. Ukuran tiap keadaan, warna, keburaman, dan garis tepi ada di `[pill]`, `[pill.island]`,
+`[pill.notch]`.
+
+Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
+
+## Struktur
+
+| File | Isi |
+|---|---|
+| `src/main.rs` | argumen, single instance, panic hook |
+| `src/appbar.rs` | `SHAppBarMessage` (ABE_TOP), dilepas di setiap jalur keluar |
+| `src/backdrop.rs` | acrylic / Mica dari warna `theme` |
+| `src/theme.rs` | tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) → warna bar dan menu |
+| `src/wallpaper.rs` | terang wallpaper di bawah bar (WIC, thread sekali pakai) |
+| `src/menu/` | mesin dropdown & panel: `model.rs` tata letak/keyboard menu (murni), `draw.rs` gambar menu, `host.rs` blur (Windows.UI.Composition) + animasi buka, `widgets.rs` widget panel bersama (slider, sakelar, header, baris lingkaran), `panel.rs` jendela panel status |
+| `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
+| `src/config.rs` | `config.toml` |
+| `src/autostart.rs` | registry `HKCU\...\Run` |
+| `src/single_instance.rs` | named mutex |
+| `src/system/` | volume Core Audio (dipakai bar dan pill), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
+| `src/bar/mod.rs` | jendela bar, pesan, klik, menu terbuka |
+| `src/bar/layout.rs` | tata letak dan hit test (murni) |
+| `src/bar/paint.rs` | gambar bar dan ikon |
+| `src/bar/menus.rs` | isi menu bar dan aksinya |
+| `src/bar/panels.rs` | panel status Baterai dan Suara |
+| `src/bar/appmenu.rs` | judul menu aplikasi: menu Win32 asli, tabel per aplikasi, daftar jendela |
+| `src/bar/app.rs` | nama aplikasi aktif (WinEvent) |
+| `src/bar/keyboard.rs` | bahasa input |
+| `src/bar/volume.rs` | ikon volume, roda mouse |
+| `src/bar/battery.rs` | baterai (WM_POWERBROADCAST) |
+| `src/bar/network.rs` | Wi-Fi / kabel (thread yang dibangunkan event) |
+| `src/bar/clock.rs` | format jam ala strftime |
+| `src/pill/mod.rs` | jendela pill: timer, region klik, input |
+| `src/pill/state.rs` | mesin keadaan (event → keadaan + timer), masa tahan musik, peralihan isi (murni) |
+| `src/pill/shape.rs` | geometri pulau/notch, penjepitan config, ukuran jendela, pegas bentuk (murni) |
+| `src/pill/draw.rs` | gambar bentuk dan isi tiap keadaan |
+| `src/pill/spring.rs` | pegas analitik |
+| `src/pill/media.rs`, `notices.rs` | musik (+ warna sampul), notifikasi |
+
+## Asal kode
+
+Kodenya ditulis sendiri. Repo ini untuk pemakaian pribadi: jangan dipublikasikan atau dibagikan,
+termasuk exe-nya.
