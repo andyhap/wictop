@@ -142,6 +142,14 @@ pub struct Pill {
     pub caps_lock: bool,
     /// HUD "Copied" saat menyalin ke clipboard (tanpa membaca isi clipboard).
     pub copied: bool,
+    /// Tab Timer di panel pill.
+    pub timer: bool,
+    /// Tab Clipboard (riwayat di RAM saja, hormati format pengecualian).
+    pub clipboard: bool,
+    /// Tab Shelf (rak referensi file sementara).
+    pub shelf: bool,
+    /// Tab System (CPU, memori, jaringan — hanya diukur saat tab terlihat).
+    pub system: bool,
     pub style: PillStyle,
     /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
     pub open_on_hover: bool,
@@ -163,6 +171,10 @@ impl Default for Pill {
             brightness: true,
             caps_lock: true,
             copied: true,
+            timer: true,
+            clipboard: true,
+            shelf: true,
+            system: true,
             style: PillStyle::Notch,
             open_on_hover: true,
             color: Rgb(0, 0, 0),

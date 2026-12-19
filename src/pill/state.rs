@@ -2,10 +2,22 @@
 
 use crate::bar::battery::Status;
 
+/// Tab di panel pill terbuka (spesifikasi 4.4).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Tab {
+    #[default]
+    Home,
+    Timer,
+    Clipboard,
+    Shelf,
+    System,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Hidden,
     Idle,
+    Timer,
     Media,
     Volume,
     Battery,
@@ -17,9 +29,10 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 10] = [
+    pub const ALL: [Mode; 11] = [
         Mode::Hidden,
         Mode::Idle,
+        Mode::Timer,
         Mode::Media,
         Mode::Volume,
         Mode::Battery,
@@ -40,6 +53,7 @@ impl Mode {
         matches!(
             self,
             Mode::Idle
+                | Mode::Timer
                 | Mode::Media
                 | Mode::Volume
                 | Mode::Battery
@@ -81,6 +95,8 @@ pub enum Event {
     DragStart,
     DragEnd,
     Notice,
+    /// Peek dengan durasi khusus (mis. "Timer done" 6 dtk).
+    NoticeFor(u32),
     Volume,
     Battery,
     Brightness,
@@ -89,6 +105,8 @@ pub enum Event {
     Fullscreen(bool),
     /// Musik ditampilkan atau tidak (sudah lewat `MediaHold`).
     Media(bool),
+    /// Timer sedang berjalan (tampil saat pill tertutup).
+    Timer(bool),
     Elapsed(Timer),
 }
 
@@ -137,6 +155,7 @@ pub struct Machine {
     sticky: bool,
     hud: Option<Hud>,
     media: bool,
+    timer: bool,
 }
 
 impl Machine {
@@ -165,6 +184,8 @@ impl Machine {
             }
         } else if self.media {
             Mode::Media
+        } else if self.timer {
+            Mode::Timer
         } else {
             Mode::Idle
         }
@@ -247,6 +268,10 @@ impl Machine {
                 self.notice = true;
                 fx.push(Start(Timer::NoticeEnd, NOTICE_MS));
             }
+            Event::NoticeFor(ms) => {
+                self.notice = true;
+                fx.push(Start(Timer::NoticeEnd, ms));
+            }
             Event::Volume => {
                 // Panel terbuka sudah menampilkan slider volume.
                 if !self.open {
@@ -277,6 +302,7 @@ impl Machine {
                 }
             }
             Event::Media(shown) => self.media = shown,
+            Event::Timer(running) => self.timer = running,
             Event::Elapsed(timer) => match timer {
                 Timer::HoverOpen => {
                     if self.hover && !self.open && !self.notice {

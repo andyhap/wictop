@@ -32,6 +32,10 @@ battery = true        # HUD saat charger dicolok/dicabut dan baterai melewati 20
 brightness = true     # HUD saat kecerahan layar berubah
 caps_lock = true      # HUD saat Caps Lock berubah
 copied = true         # HUD "Copied" saat menyalin (tanpa membaca isi clipboard)
+timer = true          # tab Timer di panel pill
+clipboard = true      # tab Clipboard (di RAM saja; false = tidak pernah membaca clipboard)
+shelf = true          # tab Shelf (rak referensi file)
+system = true         # tab System (CPU/RAM/jaringan, hanya diukur saat tab terbuka)
 style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
 open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
 color = "#000000"

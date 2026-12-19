@@ -2,12 +2,16 @@
 //! antarkeadaan dalam satu gaya (notch / pulau / notification), dan input. Logika keadaan ada di `state`, geometri di `shape`; di sini hanya Win32.
 //! Timer hanya hidup selama ada yang bergerak atau terlihat berubah; diam berarti nol kerja.
 
+mod clipboard;
 mod draw;
 mod media;
 mod notices;
 mod shape;
+mod shelf;
 pub(crate) mod spring;
 mod state;
+mod sysmon;
+mod timer;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -36,17 +40,25 @@ use windows::Win32::UI::Input::{
     GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
     RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD,
 };
+use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use self::clipboard::{History, FLASH_MS};
 use self::draw::{Cache, Fonts, Hit, Layer, Scene};
 use self::media::{Command, Media, Track};
 use self::notices::{Notice, Notices};
-use self::shape::{Bar, Morph, Shape, Sizes};
-use self::state::{Effect, Event, Fade, Machine, MediaHold, Mode, Timer, EQ_REST};
+use self::shape::{Area, Bar, Morph, Shape, Sizes};
+use self::shelf::Shelf;
+use self::state::{
+    Effect, Event, Fade, Machine, MediaHold, Mode, Tab, Timer as MachineTimer, EQ_REST,
+};
+use self::sysmon::SysMon;
+use self::timer::Timer as Countdown;
 use crate::bar::privacy::Privacy;
 use crate::bar::{battery, clock};
-use crate::config::{self, Config, Rgb};
+use crate::config::{self, Config, PillStyle, Rgb};
 use crate::render::{Canvas, Gpu};
+use crate::system;
 use crate::system::audio::Volume;
 
 /// Pesan dari pill ke bar: buka panel Suara (dari tombol output di pemutar musik).
@@ -70,13 +82,20 @@ const TIMER_CLOCK: usize = 4;
 const TIMER_MEDIA: usize = 5;
 /// Cek status Caps Lock 15 ms setelah tombol ditekan (tunggu toggle Windows).
 const TIMER_CAPS: usize = 6;
+/// Detak hitungan mundur Timer (250 ms, hanya saat berjalan).
+const TIMER_COUNTDOWN: usize = 7;
+/// Sampel CPU/RAM/jaringan (1 dtk, hanya saat tab System terbuka).
+const TIMER_SYSMON: usize = 8;
+/// Akhir flash "Copied" pada baris Clipboard (1,2 dtk).
+const TIMER_FLASH: usize = 9;
 /// Timer milik `state::Machine` mulai dari id ini.
 const TIMER_MACHINE: usize = 10;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Drag {
     Volume,
     Seek(u64),
+    Shelf(usize, f32, f32),
 }
 
 const FRAME_MS: u32 = 15;
@@ -139,10 +158,19 @@ struct Pill {
     privacy_enabled: bool,
     raw_input_on: bool,
     clipboard_on: bool,
+    drop_on: bool,
     notice: Notice,
     clock: (String, String),
+    tab: Tab,
+    countdown: Countdown,
+    countdown_running: bool,
+    clipboard: History,
+    shelf: Shelf,
+    sysmon: SysMon,
+    sysmon_running: bool,
 
     hits: Vec<(Hit, D2D_RECT_F)>,
+    hover_hit: Option<Hit>,
     drag: Option<Drag>,
     seek_hover: bool,
     animating: bool,
@@ -248,9 +276,18 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             privacy_enabled: config.items.privacy,
             raw_input_on: false,
             clipboard_on: false,
+            drop_on: false,
             notice: Notice::default(),
             clock: (String::new(), String::new()),
+            tab: Tab::Home,
+            countdown: Countdown::default(),
+            countdown_running: false,
+            clipboard: History::default(),
+            shelf: Shelf::default(),
+            sysmon: SysMon::default(),
+            sysmon_running: false,
             hits: Vec::new(),
+            hover_hit: None,
             drag: None,
             seek_hover: false,
             animating: false,
@@ -348,6 +385,12 @@ pub fn reconfigure(pill: HWND, config: &Config) {
             }
             p.settings = config.pill;
             p.privacy_enabled = config.items.privacy;
+            if !config.pill.clipboard {
+                p.clipboard.clear();
+            }
+            if !p.tab_enabled(p.tab) {
+                p.tab = Tab::Home;
+            }
             p.sizes = Sizes::new(&config.pill);
             p.machine.open_on_hover = config.pill.open_on_hover;
             if let Ok(fonts) = Fonts::new(&config.text) {
@@ -448,8 +491,9 @@ impl Pill {
     /// Kirim event ke mesin keadaan, jalankan timer yang dimintanya, lalu sesuaikan bentuk.
     fn send(&mut self, event: Event) {
         for effect in self.machine.handle(event) {
-            let id =
-                |t: Timer| TIMER_MACHINE + Timer::ALL.iter().position(|x| *x == t).unwrap_or(0);
+            let id = |t: MachineTimer| {
+                TIMER_MACHINE + MachineTimer::ALL.iter().position(|x| *x == t).unwrap_or(0)
+            };
             // SAFETY: timer pada jendela sendiri.
             unsafe {
                 match effect {
@@ -491,7 +535,7 @@ impl Pill {
                 self.raw_input_on = want_caps;
             }
         }
-        let want_clip = self.settings.enabled && self.settings.copied;
+        let want_clip = self.settings.enabled && (self.settings.copied || self.settings.clipboard);
         if want_clip != self.clipboard_on {
             // SAFETY: hwnd milik kita.
             let ok = unsafe {
@@ -506,6 +550,37 @@ impl Pill {
                 self.clipboard_on = want_clip;
             }
         }
+        let want_drop = self.settings.enabled && self.settings.shelf;
+        if want_drop != self.drop_on {
+            // SAFETY: hwnd milik kita.
+            unsafe {
+                DragAcceptFiles(self.hwnd, want_drop);
+            }
+            self.drop_on = want_drop;
+        }
+    }
+
+    fn tab_enabled(&self, tab: Tab) -> bool {
+        match tab {
+            Tab::Home => true,
+            Tab::Timer => self.settings.timer,
+            Tab::Clipboard => self.settings.clipboard,
+            Tab::Shelf => self.settings.shelf,
+            Tab::System => self.settings.system,
+        }
+    }
+
+    fn enabled_tabs(&self) -> Vec<Tab> {
+        [
+            Tab::Home,
+            Tab::Timer,
+            Tab::Clipboard,
+            Tab::Shelf,
+            Tab::System,
+        ]
+        .into_iter()
+        .filter(|&t| self.tab_enabled(t))
+        .collect()
     }
 
     fn effective_privacy(&self) -> Privacy {
@@ -519,6 +594,15 @@ impl Pill {
     /// Tujuan baru dari keadaan sekarang; animasi dimulai kalau ada yang berubah.
     fn refresh(&mut self) {
         let next = self.machine.mode();
+        if self.mode != Mode::Open && next == Mode::Open {
+            // Membuka dari timer yang berjalan langsung mendarat di tab Timer (spesifikasi 4.3).
+            if self.countdown.is_running() && self.settings.timer {
+                self.tab = Tab::Timer;
+            }
+            if !self.tab_enabled(self.tab) {
+                self.tab = Tab::Home;
+            }
+        }
         let priv_on = self.effective_privacy() != Privacy::None;
         let target = self
             .sizes
@@ -541,9 +625,12 @@ impl Pill {
     fn schedule(&mut self) {
         let hwnd = Some(self.hwnd);
         let equalize = self.playing()
-            && (self.mode == Mode::Media || (self.mode == Mode::Open && self.track().is_some()));
+            && (self.mode == Mode::Media
+                || (self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_some()));
         let outside = self.mode == Mode::Open;
-        let clock = self.mode == Mode::Open && self.track().is_none();
+        let clock = self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_none();
+        let countdown = self.countdown.is_running();
+        let sysmon = self.mode == Mode::Open && self.tab == Tab::System;
         // SAFETY: timer pada jendela sendiri; SetTimer dengan id yang sama hanya mengganti jadwal.
         unsafe {
             if equalize {
@@ -563,6 +650,7 @@ impl Pill {
                     self.buttons_down = buttons_down();
                     SetTimer(hwnd, TIMER_OUTSIDE, OUTSIDE_MS, None);
                 } else {
+                    self.hover_hit = None;
                     let _ = KillTimer(hwnd, TIMER_OUTSIDE);
                 }
             }
@@ -573,6 +661,23 @@ impl Pill {
             } else if !self.clock.0.is_empty() {
                 self.clock = (String::new(), String::new());
                 let _ = KillTimer(hwnd, TIMER_CLOCK);
+            }
+            if countdown != self.countdown_running {
+                self.countdown_running = countdown;
+                if countdown {
+                    SetTimer(hwnd, TIMER_COUNTDOWN, 250, None);
+                } else {
+                    let _ = KillTimer(hwnd, TIMER_COUNTDOWN);
+                }
+            }
+            if sysmon != self.sysmon_running {
+                self.sysmon_running = sysmon;
+                if sysmon {
+                    self.sysmon.prime(now());
+                    SetTimer(hwnd, TIMER_SYSMON, 1000, None);
+                } else {
+                    let _ = KillTimer(hwnd, TIMER_SYSMON);
+                }
             }
         }
     }
@@ -718,6 +823,20 @@ impl Pill {
             _ => track.map_or(0, |tr| tr.position_at(t)),
         };
         let seek_hot = self.seek_hover || matches!(self.drag, Some(Drag::Seek(_)));
+        let tabs = self.enabled_tabs();
+        let notch_header = (self.settings.style == PillStyle::Notch).then(|| {
+            let (l, r) = self
+                .sizes
+                .target_with_privacy(Mode::Open, false, priv_on, bar)
+                .resolve(cx)
+                .body();
+            Area {
+                x: l,
+                y: 0.0,
+                w: r - l,
+                h: bar.strip(),
+            }
+        });
         let scene = Scene {
             shape,
             cx,
@@ -741,6 +860,15 @@ impl Pill {
             bars: self.bars,
             tint: self.tint.1,
             clock: &self.clock,
+            tab: self.tab,
+            tabs: &tabs,
+            notch_header,
+            hover_hit: self.hover_hit,
+            now_ms: t,
+            timer: &self.countdown,
+            clipboard: &self.clipboard,
+            shelf: &self.shelf,
+            sysmon: &self.sysmon,
         };
         let (w, h) = (
             (self.window.0 * scale).round() as u32,
@@ -834,11 +962,24 @@ impl Pill {
                     self.paint();
                 }
             }
+            Some(Drag::Shelf(idx, sx, sy)) => {
+                if (x - sx).hypot(y - sy) >= 6.0 {
+                    self.drag = None;
+                    // SAFETY: lepas capture sebelum DoDragDrop (COPY/LINK saja).
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    if let Some(path) = self.shelf.items.get(idx).map(|it| it.path.clone()) {
+                        shelf::drag_out(&path);
+                    }
+                    self.send(Event::DragEnd);
+                }
+            }
             None if self.mode == Mode::Open => {
-                let hot = self.hits.iter().any(|(h, r)| {
-                    *h == Hit::Seek && x >= r.left && x < r.right && y >= r.top && y < r.bottom
-                });
-                if hot != self.seek_hover {
+                let hovered = self.hit_at(x, y);
+                let hot = hovered == Some(Hit::Seek);
+                if hovered != self.hover_hit || hot != self.seek_hover {
+                    self.hover_hit = hovered;
                     self.seek_hover = hot;
                     self.paint();
                 }
@@ -847,17 +988,97 @@ impl Pill {
         }
     }
 
+    fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
+        self.hits
+            .iter()
+            .find(|(hit, r)| {
+                let pad = if *hit == Hit::Slider { 7.0 } else { 0.0 };
+                x >= r.left && x < r.right && y >= r.top - pad && y < r.bottom + pad
+            })
+            .map(|h| h.0)
+    }
+
     fn click(&mut self, lparam: LPARAM) {
         if self.mode != Mode::Open {
             return self.send(Event::Click { empty: true });
         }
         let (x, y) = self.point(lparam);
-        // Slider dibuat lebih mudah dikenai daripada tingginya yang 6 px.
-        let hit = self.hits.iter().find(|(hit, r)| {
-            let pad = if *hit == Hit::Slider { 7.0 } else { 0.0 };
-            x >= r.left && x < r.right && y >= r.top - pad && y < r.bottom + pad
-        });
-        let command = match hit.map(|h| h.0) {
+        let command = match self.hit_at(x, y) {
+            Some(Hit::Tab(tab)) => {
+                if self.tab_enabled(tab) && self.tab != tab {
+                    self.tab = tab;
+                    self.hover_hit = None;
+                    self.seek_hover = false;
+                    self.schedule();
+                    self.paint();
+                }
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::Gear) => {
+                self.send(Event::OutsideClick);
+                let path = Config::path();
+                system::open("notepad.exe", Some(&format!("\"{}\"", path.display())));
+                return;
+            }
+            Some(Hit::Clear) => {
+                match self.tab {
+                    Tab::Clipboard => self.clipboard.clear(),
+                    Tab::Shelf => self.shelf.clear(),
+                    _ => {}
+                }
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::TimerPreset(mins)) => {
+                self.countdown.start(mins, now());
+                self.send(Event::Timer(true));
+                self.schedule();
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::TimerSub) => {
+                self.countdown.sub_minute(now());
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::TimerToggle) => {
+                self.countdown.toggle_pause(now());
+                self.send(Event::Timer(self.countdown.is_running()));
+                self.schedule();
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::TimerStop) => {
+                self.countdown.stop();
+                self.send(Event::Timer(false));
+                self.schedule();
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::TimerAdd) => {
+                self.countdown.add_minute(now());
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::ClipRow(idx)) => {
+                if self.clipboard.copy(idx, self.hwnd, now()) {
+                    // SAFETY: timer pada jendela sendiri.
+                    unsafe {
+                        SetTimer(Some(self.hwnd), TIMER_FLASH, FLASH_MS as u32, None);
+                    }
+                    self.paint();
+                }
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::ShelfItem(idx)) => {
+                // SAFETY: capture dilepas saat tombol dilepas atau saat drag_out dimulai.
+                unsafe {
+                    SetCapture(self.hwnd);
+                }
+                self.drag = Some(Drag::Shelf(idx, x, y));
+                self.send(Event::DragStart);
+                return;
+            }
             Some(Hit::Shuffle) => Command::ToggleShuffle,
             Some(Hit::Previous) => Command::Previous,
             Some(Hit::PlayPause) => Command::PlayPause,
@@ -901,14 +1122,23 @@ impl Pill {
         if !self.machine.dragging {
             return;
         }
-        if let Some(Drag::Seek(ms)) = self.drag.take() {
-            if let Some(t) = self.track.as_mut() {
-                t.position_ms = ms;
-                t.updated_ms = now();
+        match self.drag.take() {
+            Some(Drag::Seek(ms)) => {
+                if let Some(t) = self.track.as_mut() {
+                    t.position_ms = ms;
+                    t.updated_ms = now();
+                }
+                if let Some(media) = &self.media {
+                    media.command(Command::Seek(ms));
+                }
             }
-            if let Some(media) = &self.media {
-                media.command(Command::Seek(ms));
+            Some(Drag::Shelf(idx, _, _)) => {
+                // Klik tanpa menyeret: buka file (tidak memindah/mengubah file).
+                if let Some(path) = self.shelf.items.get(idx).map(|it| it.path.clone()) {
+                    system::open(&path.display().to_string(), None);
+                }
             }
+            _ => {}
         }
         self.drag = None;
         // SAFETY: melepas capture milik sendiri.
@@ -918,6 +1148,7 @@ impl Pill {
         self.send(Event::DragEnd);
         if !self.cursor_inside() {
             self.tracking_mouse = false;
+            self.hover_hit = None;
             self.seek_hover = false;
             self.send(Event::Leave);
         }
@@ -969,8 +1200,41 @@ impl Pill {
                 }
                 self.paint();
             }
+            TIMER_COUNTDOWN => {
+                let t = now();
+                if self.countdown.tick(t) {
+                    timer::chime();
+                    self.notice = Notice {
+                        title: "Timer done".into(),
+                        body: "Your countdown has finished.".into(),
+                    };
+                    self.send(Event::Timer(false));
+                    self.send(Event::NoticeFor(6000));
+                    self.schedule();
+                }
+                if self.mode == Mode::Timer || (self.mode == Mode::Open && self.tab == Tab::Timer) {
+                    self.paint();
+                }
+            }
+            TIMER_SYSMON => {
+                if self.mode == Mode::Open && self.tab == Tab::System {
+                    self.sysmon.sample(now());
+                    self.paint();
+                } else {
+                    self.schedule();
+                }
+            }
+            TIMER_FLASH => {
+                // SAFETY: timer pada jendela sendiri.
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_FLASH);
+                }
+                if self.clipboard.expire_flash(now()) {
+                    self.paint();
+                }
+            }
             _ => {
-                if let Some(&t) = Timer::ALL.get(id.wrapping_sub(TIMER_MACHINE)) {
+                if let Some(&t) = MachineTimer::ALL.get(id.wrapping_sub(TIMER_MACHINE)) {
                     // SAFETY: timer sekali pakai.
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), id);
@@ -1027,12 +1291,43 @@ impl Pill {
                 }
             }
             WM_CLIPBOARDUPDATE => {
-                // Jangan pernah membuka atau membaca isi clipboard; hanya cek jeda burst 700 ms.
+                let self_copy = self.clipboard.ignore_next;
+                if self.settings.clipboard {
+                    // Riwayat aktif: baca setiap perubahan (menghormati format pengecualian).
+                    self.clipboard.capture(self.hwnd);
+                } else {
+                    self.clipboard.ignore_next = false;
+                }
+                // HUD "Copied" tetap jalan saat clipboard=false tanpa pernah membuka clipboard.
                 let t = now();
-                if self.settings.copied && state::copied_allowed(self.last_copied, t) {
+                if !self_copy && self.settings.copied && state::copied_allowed(self.last_copied, t)
+                {
                     self.last_copied = Some(t);
                     self.send(Event::Copied);
-                    self.paint();
+                }
+                self.paint();
+            }
+            WM_DROPFILES => {
+                if self.settings.shelf {
+                    let added = self.shelf.accept_drop(HDROP(wparam.0 as *mut _));
+                    if added > 0 {
+                        self.tab = Tab::Shelf;
+                        if self.mode != Mode::Open {
+                            self.send(Event::Click { empty: true });
+                        }
+                        self.schedule();
+                        self.paint();
+                    }
+                }
+            }
+            WM_MOUSEWHEEL => {
+                if self.mode == Mode::Open && self.tab == Tab::Clipboard {
+                    let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as isize;
+                    let notches = delta / 120;
+                    if notches != 0 {
+                        self.clipboard.scroll_by(-notches);
+                        self.paint();
+                    }
                 }
             }
             WM_NOTICE => {
@@ -1050,8 +1345,9 @@ impl Pill {
             WM_MOUSEMOVE => self.mouse_move(lparam),
             WM_MOUSELEAVE => {
                 self.tracking_mouse = false;
-                if self.seek_hover {
+                if self.seek_hover || self.hover_hit.is_some() {
                     self.seek_hover = false;
+                    self.hover_hit = None;
                     self.paint();
                 }
                 // Saat menggeser slider kursor boleh keluar; Leave dikirim waktu tombol dilepas.
@@ -1062,7 +1358,17 @@ impl Pill {
             WM_LBUTTONDOWN => self.click(lparam),
             WM_LBUTTONUP => self.release(),
             WM_RBUTTONDOWN => {}
-            WM_RBUTTONUP => self.send(Event::RightClick),
+            WM_RBUTTONUP => {
+                if self.mode == Mode::Open && self.tab == Tab::Shelf {
+                    let (x, y) = self.point(lparam);
+                    if let Some(Hit::ShelfItem(idx)) = self.hit_at(x, y) {
+                        self.shelf.remove(idx);
+                        self.paint();
+                        return Some(LRESULT(0));
+                    }
+                }
+                self.send(Event::RightClick);
+            }
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_PAINT => {
                 // SAFETY: isi sudah dipegang compositor.

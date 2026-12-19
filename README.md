@@ -96,11 +96,18 @@ privasi (hijau kamera, oranye mikrofon) tampil di bar dan di tepi kanan pill (+1
 
 Sorotan membesarkan pill sedikit. `open_on_hover = true` (bawaan): panel terbuka setelah 200 ms dan
 menutup 250 ms setelah kursor pergi; klik membuatnya "lengket" (menutup 3,5 dtk setelah kursor pergi).
-Klik di luar, klik kanan, atau klik kedua di area kosong menutup panel. Panel musik berisi sampul,
-judul/artis, seek bar (klik/seret), tombol acak/ulang (bila didukung aplikasi), navigasi lagu, dan
-tombol output (membuka panel Suara). Panel tanpa musik berisi jam, tanggal, baterai, dan slider
-volume. Equalizer mengikuti level keluaran sebenarnya, diwarnai dari sampul album. Ukuran tiap
-keadaan, warna, keburaman, dan garis tepi ada di `[pill]`, `[pill.island]`, `[pill.notch]`.
+Klik di luar, klik kanan, atau klik kedua di area kosong menutup panel. Di header panel terdapat
+tab **Home** (pemutar musik dengan sampul, judul/artis, seek bar, tombol acak/ulang bila didukung,
+navigasi lagu, dan tombol output ke panel Suara; atau jam/tanggal/baterai/volume bila tanpa musik),
+**Timer** (preset 1–30 mnt, cincin progres oranye, -1m/jeda/henti/+1m, tetap berjalan saat pill
+tertutup dan selesai dengan peek 6 dtk + bunyi), **Clipboard** (riwayat hingga 20 entri teks/file
+hanya di RAM, tidak pernah ditulis ke disk, menghormati format pengecualian password manager,
+`Clear`, bisa dimatikan lewat `[pill] clipboard = false`), **Shelf** (rak referensi file lewat
+drag-and-drop, seret keluar hanya salin/tautan, tidak pernah memindah/menghapus file), **System**
+(kartu CPU, Memory, Network dengan sparkline 40 sampel, hanya disampel 1 Hz saat tab terbuka),
+serta tombol gear untuk membuka `config.toml`. Equalizer mengikuti level keluaran sebenarnya,
+diwarnai dari sampul album. Ukuran tiap keadaan, warna, keburaman, dan garis tepi ada di `[pill]`,
+`[pill.island]`, `[pill.notch]`.
 
 Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
 
@@ -137,7 +144,9 @@ Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
 | `src/pill/shape.rs` | geometri pulau/notch, penjepitan config, ukuran jendela, pegas bentuk (murni) |
 | `src/pill/draw.rs` | gambar bentuk dan isi tiap keadaan |
 | `src/pill/spring.rs` | pegas analitik |
-| `src/pill/media.rs`, `notices.rs` | musik (+ warna sampul), notifikasi |
+| `src/pill/media.rs`, `notices.rs` | musik (+ warna sampul, seek, acak/ulang), notifikasi |
+| `src/pill/timer.rs`, `sysmon.rs` | tab Timer (hitungan mundur) dan System (CPU/RAM/jaringan 1 Hz saat terlihat) |
+| `src/pill/clipboard.rs`, `shelf.rs` | tab Clipboard (RAM saja, hormati pengecualian) dan Shelf (referensi file) |
 
 ## Asal kode
 

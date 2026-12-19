@@ -243,7 +243,7 @@ impl Sizes {
                     bottom: 6.0,
                 },
                 Mode::Idle => n.idle,
-                Mode::Media => n.media,
+                Mode::Media | Mode::Timer => n.media,
                 Mode::Volume | Mode::Battery | Mode::Brightness | Mode::CapsLock | Mode::Copied => {
                     n.hud
                 }
@@ -285,7 +285,7 @@ impl Sizes {
                 Mode::Hidden => seed(),
                 Mode::Idle if quiet => seed(),
                 Mode::Idle => i.idle,
-                Mode::Media => i.media,
+                Mode::Media | Mode::Timer => i.media,
                 Mode::Volume | Mode::Battery | Mode::Brightness | Mode::CapsLock | Mode::Copied => {
                     i.hud
                 }
