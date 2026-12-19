@@ -30,6 +30,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::battery::{self, Badge, Status, Tint};
 use super::layout::{self, Item, Request, Slot};
 use super::network::Net;
+use super::privacy::Privacy;
 use super::volume::{self, Speaker};
 use crate::config::{Config, Logo, Rgb};
 use crate::render::{color, font_family};
@@ -59,6 +60,7 @@ pub struct View {
     pub speaker: Option<Speaker>,
     pub battery: Option<Status>,
     pub net: Net,
+    pub privacy: Privacy,
     pub clock: String,
 }
 
@@ -166,6 +168,9 @@ pub fn arrange(fonts: &Fonts, config: &Config, view: &View, width: f32, center: 
     }
     if on.control_center {
         right.push((Item::Control, CONTROL_W));
+    }
+    if on.privacy && view.privacy != Privacy::None {
+        right.push((Item::Privacy, 6.0));
     }
     if on.clock {
         right.push((Item::Clock, fonts.measure(&view.clock, &fonts.clock)));
@@ -384,6 +389,20 @@ impl Painter<'_> {
                 self.glyph(ICON_SEARCH, &self.fonts.search, left, right + 2.0);
             }
             Item::Control => self.control((left + right) / 2.0, middle)?,
+            Item::Privacy => {
+                if let Some(c) = view.privacy.color() {
+                    self.paint(c, 1.0);
+                    let dot = D2D1_ELLIPSE {
+                        point: point((left + right) / 2.0, middle),
+                        radiusX: 3.0,
+                        radiusY: 3.0,
+                    };
+                    // SAFETY: di antara BeginDraw dan EndDraw.
+                    unsafe {
+                        self.dc.FillEllipse(&dot, &self.brush);
+                    }
+                }
+            }
             Item::Clock => {
                 self.fg(1.0);
                 self.text(&view.clock, &self.fonts.clock, left, right + 1.0);

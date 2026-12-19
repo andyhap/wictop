@@ -9,17 +9,23 @@ pub enum Mode {
     Media,
     Volume,
     Battery,
+    Brightness,
+    CapsLock,
+    Copied,
     Notice,
     Open,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 7] = [
+    pub const ALL: [Mode; 10] = [
         Mode::Hidden,
         Mode::Idle,
         Mode::Media,
         Mode::Volume,
         Mode::Battery,
+        Mode::Brightness,
+        Mode::CapsLock,
+        Mode::Copied,
         Mode::Notice,
         Mode::Open,
     ];
@@ -33,7 +39,13 @@ impl Mode {
     pub fn closed(self) -> bool {
         matches!(
             self,
-            Mode::Idle | Mode::Media | Mode::Volume | Mode::Battery
+            Mode::Idle
+                | Mode::Media
+                | Mode::Volume
+                | Mode::Battery
+                | Mode::Brightness
+                | Mode::CapsLock
+                | Mode::Copied
         )
     }
 }
@@ -71,6 +83,9 @@ pub enum Event {
     Notice,
     Volume,
     Battery,
+    Brightness,
+    CapsLock,
+    Copied,
     Fullscreen(bool),
     /// Musik ditampilkan atau tidak (sudah lewat `MediaHold`).
     Media(bool),
@@ -91,11 +106,23 @@ pub const NOTICE_MS: u32 = 4500;
 pub const NOTICE_LEAVE_MS: u32 = 1500;
 pub const VOLUME_MS: u32 = 1500;
 pub const BATTERY_MS: u32 = 2500;
+pub const BRIGHTNESS_MS: u32 = 1500;
+pub const CAPS_MS: u32 = 1300;
+pub const COPIED_MS: u32 = 1300;
+pub const COPIED_BURST_MS: u64 = 700;
+
+/// Abaikan salinan beruntun dalam 700 ms (spesifikasi 4.6).
+pub fn copied_allowed(last_ms: Option<u64>, now_ms: u64) -> bool {
+    last_ms.is_none_or(|t| now_ms.saturating_sub(t) >= COPIED_BURST_MS)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hud {
     Volume,
     Battery,
+    Brightness,
+    CapsLock,
+    Copied,
 }
 
 #[derive(Default)]
@@ -132,6 +159,9 @@ impl Machine {
             match hud {
                 Hud::Volume => Mode::Volume,
                 Hud::Battery => Mode::Battery,
+                Hud::Brightness => Mode::Brightness,
+                Hud::CapsLock => Mode::CapsLock,
+                Hud::Copied => Mode::Copied,
             }
         } else if self.media {
             Mode::Media
@@ -227,6 +257,18 @@ impl Machine {
             Event::Battery => {
                 self.hud = Some(Hud::Battery);
                 fx.push(Start(Timer::HudEnd, BATTERY_MS));
+            }
+            Event::Brightness => {
+                self.hud = Some(Hud::Brightness);
+                fx.push(Start(Timer::HudEnd, BRIGHTNESS_MS));
+            }
+            Event::CapsLock => {
+                self.hud = Some(Hud::CapsLock);
+                fx.push(Start(Timer::HudEnd, CAPS_MS));
+            }
+            Event::Copied => {
+                self.hud = Some(Hud::Copied);
+                fx.push(Start(Timer::HudEnd, COPIED_MS));
             }
             Event::Fullscreen(on) => {
                 self.fullscreen = on;
@@ -553,6 +595,18 @@ mod tests {
             Mode::Idle,
             "volume dari slider panel tidak memunculkan HUD"
         );
+        let fx = run(&mut m, &[Event::Brightness]);
+        assert_eq!(fx, vec![Effect::Start(Timer::HudEnd, BRIGHTNESS_MS)]);
+        assert_eq!(m.mode(), Mode::Brightness);
+        let fx = run(&mut m, &[Event::CapsLock]);
+        assert_eq!(fx, vec![Effect::Start(Timer::HudEnd, CAPS_MS)]);
+        assert_eq!(m.mode(), Mode::CapsLock);
+        let fx = run(&mut m, &[Event::Copied]);
+        assert_eq!(fx, vec![Effect::Start(Timer::HudEnd, COPIED_MS)]);
+        assert_eq!(m.mode(), Mode::Copied);
+        assert!(copied_allowed(None, 100));
+        assert!(!copied_allowed(Some(100), 799));
+        assert!(copied_allowed(Some(100), 800));
     }
 
     #[test]

@@ -87,16 +87,20 @@ Gaya (`[pill] style`, berlaku langsung lewat "Muat ulang config"):
   notifikasi, dan panel.
 
 Keadaan, dari prioritas tertinggi: fullscreen (naik dan memudar) > notifikasi (4,5 dtk, bertahan
-selama disorot, klik = tutup) > panel terbuka > HUD volume (1,5 dtk) / baterai (2,5 dtk; charger
-dicolok/dicabut, melewati 20/10/5%) > musik (tetap 5 dtk setelah dijeda) > diam. Antarkeadaan
-ukurannya dianimasikan dengan pegas; isinya bersilang-pudar.
+selama disorot, klik = tutup) > panel terbuka > HUD volume (1,5 dtk) / kecerahan (1,5 dtk) /
+Caps Lock (1,3 dtk) / Copied (1,3 dtk, abaikan burst < 700 ms, tanpa membaca isi clipboard) /
+baterai (2,5 dtk; charger dicolok/dicabut, melewati 20/10/5%) > musik (tetap 5 dtk setelah
+dijeda) > diam. Antarkeadaan ukurannya dianimasikan dengan pegas; isinya bersilang-pudar. Titik
+privasi (hijau kamera, oranye mikrofon) tampil di bar dan di tepi kanan pill (+16 lebar; pada gaya
+`notification` pill tetap muncul saat diam selama titik privasi aktif).
 
 Sorotan membesarkan pill sedikit. `open_on_hover = true` (bawaan): panel terbuka setelah 200 ms dan
 menutup 250 ms setelah kursor pergi; klik membuatnya "lengket" (menutup 3,5 dtk setelah kursor pergi).
-Klik di luar, klik kanan, atau klik kedua di area kosong menutup panel. Panel tanpa musik berisi jam,
-tanggal, baterai, dan slider volume. Equalizer mengikuti level keluaran sebenarnya, diwarnai dari
-sampul album. Ukuran tiap keadaan, warna, keburaman, dan garis tepi ada di `[pill]`, `[pill.island]`,
-`[pill.notch]`.
+Klik di luar, klik kanan, atau klik kedua di area kosong menutup panel. Panel musik berisi sampul,
+judul/artis, seek bar (klik/seret), tombol acak/ulang (bila didukung aplikasi), navigasi lagu, dan
+tombol output (membuka panel Suara). Panel tanpa musik berisi jam, tanggal, baterai, dan slider
+volume. Equalizer mengikuti level keluaran sebenarnya, diwarnai dari sampul album. Ukuran tiap
+keadaan, warna, keburaman, dan garis tepi ada di `[pill]`, `[pill.island]`, `[pill.notch]`.
 
 Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
 
@@ -126,6 +130,7 @@ Kuat sinyal Wi-Fi dibaca dari profil koneksi Windows (tidak butuh izin lokasi).
 | `src/bar/volume.rs` | ikon volume, roda mouse |
 | `src/bar/battery.rs` | baterai (WM_POWERBROADCAST) |
 | `src/bar/network.rs` | Wi-Fi / kabel (thread yang dibangunkan event) |
+| `src/bar/privacy.rs` | titik privasi kamera/mikrofon (notifikasi registry CapabilityAccessManager) |
 | `src/bar/clock.rs` | format jam ala strftime |
 | `src/pill/mod.rs` | jendela pill: timer, region klik, input |
 | `src/pill/state.rs` | mesin keadaan (event → keadaan + timer), masa tahan musik, peralihan isi (murni) |

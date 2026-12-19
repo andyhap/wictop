@@ -29,6 +29,9 @@ media = true          # musik yang sedang diputar
 volume = true         # HUD saat volume berubah
 notifications = true  # notifikasi Windows muncul juga di pill
 battery = true        # HUD saat charger dicolok/dicabut dan baterai melewati 20/10/5%
+brightness = true     # HUD saat kecerahan layar berubah
+caps_lock = true      # HUD saat Caps Lock berubah
+copied = true         # HUD "Copied" saat menyalin (tanpa membaca isi clipboard)
 style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
 open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
 color = "#000000"
@@ -72,6 +75,7 @@ battery_percent = false
 wifi = true
 search = true
 control_center = true
+privacy = true        # titik hijau (kamera) / oranye (mikrofon) saat dipakai
 clock = true
 app_menus = true      # judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi
 input_label = "country" # badge bahasa input: "country" ("A" untuk US, lainnya kode negara) | "language" ("EN")

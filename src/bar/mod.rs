@@ -12,6 +12,7 @@ mod menus;
 mod network;
 mod paint;
 mod panels;
+pub(crate) mod privacy;
 mod volume;
 
 use std::cell::{Cell, RefCell};
@@ -53,6 +54,8 @@ const WM_NETWORK: u32 = WM_APP + 5;
 const WM_WALLPAPER: u32 = WM_APP + 6;
 /// Submenu Win32 asli siap dibaca. wparam = indeks judul di menu bar asli.
 const WM_MENU_READY: u32 = WM_APP + 7;
+/// Status privasi kamera/mikrofon berubah (dari `privacy::start`).
+const WM_PRIVACY: u32 = WM_APP + 8;
 const TIMER_CLOCK: usize = 1;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
@@ -131,6 +134,8 @@ struct Bar {
     pressed: Cell<Option<Item>>,
     /// Keluar untuk dijalankan ulang (Restart wictop).
     restart: Cell<bool>,
+    /// Kecerahan terakhir yang diterima (pemberitahuan pertama saat daftar tidak memicu HUD).
+    brightness: Cell<Option<u8>>,
     _hooks: app::Hooks,
     _power: battery::Watch,
 }
@@ -205,6 +210,7 @@ pub fn run(config: Config) -> Result<bool> {
             delivery: RefCell::new(None),
             pressed: Cell::new(None),
             restart: Cell::new(false),
+            brightness: Cell::new(None),
             _hooks: app::hook(hwnd, WM_FOREGROUND),
             _power: battery::Watch::new(hwnd),
         });
@@ -242,6 +248,9 @@ impl Bar {
         }
         if config.items.wifi {
             network::start(Notify::new(self.hwnd, WM_NETWORK));
+        }
+        if config.items.privacy {
+            privacy::start(Notify::new(self.hwnd, WM_PRIVACY));
         }
         let none = config.appearance.backdrop == Backdrop::None;
         drop(config);
@@ -1113,9 +1122,24 @@ impl Bar {
         }
     }
 
-    fn power(&self, event: u32) {
+    fn power(&self, event: u32, lparam: LPARAM) {
         match event {
-            PBT_APMPOWERSTATUSCHANGE | PBT_POWERSETTINGCHANGE => {
+            PBT_POWERSETTINGCHANGE => {
+                if let Some(pct) = battery::brightness_from_lparam(lparam.0) {
+                    if let Some(prev) = self.brightness.replace(Some(pct)) {
+                        if prev != pct {
+                            pill::brightness_changed(self.pill.get(), pct);
+                        }
+                    }
+                    return;
+                }
+                self.refresh_battery();
+                pill::battery_changed(self.pill.get());
+                if menu::panel::open_tag() == Some(TAG_BATTERY) {
+                    menu::panel::update(panels::battery_spec(self.view.borrow().battery));
+                }
+            }
+            PBT_APMPOWERSTATUSCHANGE => {
                 self.refresh_battery();
                 pill::battery_changed(self.pill.get());
                 if menu::panel::open_tag() == Some(TAG_BATTERY) {
@@ -1322,6 +1346,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.real_ready(wparam.0);
             LRESULT(0)
         }
+        WM_PRIVACY => {
+            let p = privacy::Privacy::decode(wparam.0);
+            bar.change(|v| v.privacy = p);
+            pill::privacy_changed(bar.pill.get(), p);
+            LRESULT(0)
+        }
+        pill::WM_OPEN_SOUND => {
+            bar.open_panel(Item::Volume);
+            LRESULT(0)
+        }
         menu::WM_MENU_DONE => {
             bar.menu_done(wparam.0);
             LRESULT(0)
@@ -1363,7 +1397,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_POWERBROADCAST => {
-            bar.power(wparam.0 as u32);
+            bar.power(wparam.0 as u32, lparam);
             LRESULT(1)
         }
         WM_SETTINGCHANGE => {

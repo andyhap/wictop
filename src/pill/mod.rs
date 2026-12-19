@@ -21,13 +21,20 @@ use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreatePolygonRgn, CreateRectRgn, DeleteObject, GetMonitorInfoW, MonitorFromWindow,
     SetWindowRgn, ValidateRect, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, RGN_OR, WINDING,
 };
+use windows::Win32::System::DataExchange::{
+    AddClipboardFormatListener, RemoveClipboardFormatListener,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    VK_LBUTTON, VK_RBUTTON,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
+    TRACKMOUSEEVENT, VK_CAPITAL, VK_LBUTTON, VK_RBUTTON,
+};
+use windows::Win32::UI::Input::{
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RIDEV_INPUTSINK, RIDEV_REMOVE, RID_INPUT, RIM_TYPEKEYBOARD,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -36,10 +43,14 @@ use self::media::{Command, Media, Track};
 use self::notices::{Notice, Notices};
 use self::shape::{Bar, Morph, Shape, Sizes};
 use self::state::{Effect, Event, Fade, Machine, MediaHold, Mode, Timer, EQ_REST};
+use crate::bar::privacy::Privacy;
 use crate::bar::{battery, clock};
 use crate::config::{self, Config, Rgb};
 use crate::render::{Canvas, Gpu};
 use crate::system::audio::Volume;
+
+/// Pesan dari pill ke bar: buka panel Suara (dari tombol output di pemutar musik).
+pub const WM_OPEN_SOUND: u32 = WM_APP + 46;
 
 const WM_MEDIA: u32 = WM_APP + 10;
 const WM_VOLUME: u32 = WM_APP + 11;
@@ -48,6 +59,8 @@ const WM_NOTICE: u32 = WM_APP + 13;
 const WM_LAYOUT: u32 = WM_APP + 14;
 const WM_FULLSCREEN: u32 = WM_APP + 15;
 const WM_BATTERY: u32 = WM_APP + 16;
+const WM_BRIGHTNESS: u32 = WM_APP + 17;
+const WM_PRIVACY: u32 = WM_APP + 18;
 
 const TIMER_FRAME: usize = 1;
 const TIMER_EQUALIZER: usize = 2;
@@ -55,8 +68,16 @@ const TIMER_EQUALIZER: usize = 2;
 const TIMER_OUTSIDE: usize = 3;
 const TIMER_CLOCK: usize = 4;
 const TIMER_MEDIA: usize = 5;
+/// Cek status Caps Lock 15 ms setelah tombol ditekan (tunggu toggle Windows).
+const TIMER_CAPS: usize = 6;
 /// Timer milik `state::Machine` mulai dari id ini.
 const TIMER_MACHINE: usize = 10;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drag {
+    Volume,
+    Seek(u64),
+}
 
 const FRAME_MS: u32 = 15;
 const EQUALIZER_MS: u32 = 33;
@@ -111,10 +132,19 @@ struct Pill {
     level: f32,
     last_equalize: u64,
     battery: Option<battery::Status>,
+    brightness: f32,
+    caps_on: bool,
+    last_copied: Option<u64>,
+    privacy: Privacy,
+    privacy_enabled: bool,
+    raw_input_on: bool,
+    clipboard_on: bool,
     notice: Notice,
     clock: (String, String),
 
     hits: Vec<(Hit, D2D_RECT_F)>,
+    drag: Option<Drag>,
+    seek_hover: bool,
     animating: bool,
     last_frame: u64,
     tracking_mouse: bool,
@@ -211,9 +241,18 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             level: 0.0,
             last_equalize: 0,
             battery: battery::read(),
+            brightness: 0.5,
+            caps_on: false,
+            last_copied: None,
+            privacy: Privacy::None,
+            privacy_enabled: config.items.privacy,
+            raw_input_on: false,
+            clipboard_on: false,
             notice: Notice::default(),
             clock: (String::new(), String::new()),
             hits: Vec::new(),
+            drag: None,
+            seek_hover: false,
             animating: false,
             last_frame: 0,
             tracking_mouse: false,
@@ -284,6 +323,16 @@ pub fn battery_changed(pill: HWND) {
     post(pill, WM_BATTERY, 0);
 }
 
+/// Kecerahan layar berubah (persen 0..=100, dari WM_POWERBROADCAST bar).
+pub fn brightness_changed(pill: HWND, percent: u8) {
+    post(pill, WM_BRIGHTNESS, percent as usize);
+}
+
+/// Status privasi kamera/mikrofon berubah (dari bar).
+pub fn privacy_changed(pill: HWND, privacy: Privacy) {
+    post(pill, WM_PRIVACY, privacy.encode());
+}
+
 /// Ruang tengah bar yang tidak boleh terisi item lain: pill/notch tertutup terlebar, termasuk sorotan.
 pub fn center_width(settings: &config::Pill) -> f32 {
     Sizes::new(settings).closed_width()
@@ -298,6 +347,7 @@ pub fn reconfigure(pill: HWND, config: &Config) {
                 p.fade = Fade::settled(p.mode);
             }
             p.settings = config.pill;
+            p.privacy_enabled = config.items.privacy;
             p.sizes = Sizes::new(&config.pill);
             p.machine.open_on_hover = config.pill.open_on_hover;
             if let Ok(fonts) = Fonts::new(&config.text) {
@@ -334,6 +384,7 @@ impl Pill {
             n.active
                 .store(on.enabled && on.notifications, Ordering::Relaxed);
         }
+        self.sync_listeners();
 
         let scale = self.scale();
         let mut bar = RECT::default();
@@ -414,10 +465,64 @@ impl Pill {
         self.refresh();
     }
 
+    /// Aktifkan/matikan listener event-driven untuk Caps Lock (Raw Input asinkron, tanpa hook)
+    /// dan Copied (AddClipboardFormatListener, tanpa pernah membaca isi clipboard).
+    fn sync_listeners(&mut self) {
+        let want_caps = self.settings.enabled && self.settings.caps_lock;
+        if want_caps != self.raw_input_on {
+            let rid = RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x06,
+                dwFlags: if want_caps {
+                    RIDEV_INPUTSINK
+                } else {
+                    RIDEV_REMOVE
+                },
+                hwndTarget: if want_caps {
+                    self.hwnd
+                } else {
+                    HWND::default()
+                },
+            };
+            // SAFETY: struct RAWINPUTDEVICE lengkap dan hwnd milik kita.
+            let ok = unsafe { RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32) }
+                .is_ok();
+            if ok || !want_caps {
+                self.raw_input_on = want_caps;
+            }
+        }
+        let want_clip = self.settings.enabled && self.settings.copied;
+        if want_clip != self.clipboard_on {
+            // SAFETY: hwnd milik kita.
+            let ok = unsafe {
+                if want_clip {
+                    AddClipboardFormatListener(self.hwnd).is_ok()
+                } else {
+                    let _ = RemoveClipboardFormatListener(self.hwnd);
+                    true
+                }
+            };
+            if ok || !want_clip {
+                self.clipboard_on = want_clip;
+            }
+        }
+    }
+
+    fn effective_privacy(&self) -> Privacy {
+        if self.privacy_enabled {
+            self.privacy
+        } else {
+            Privacy::None
+        }
+    }
+
     /// Tujuan baru dari keadaan sekarang; animasi dimulai kalau ada yang berubah.
     fn refresh(&mut self) {
         let next = self.machine.mode();
-        let target = self.sizes.target(next, self.machine.hover, self.bar);
+        let priv_on = self.effective_privacy() != Privacy::None;
+        let target = self
+            .sizes
+            .target_with_privacy(next, self.machine.hover, priv_on, self.bar);
         if next != self.mode {
             let reduced = reduced_motion();
             self.motion = state::motion(self.mode, next, reduced);
@@ -588,9 +693,11 @@ impl Pill {
         self.clip(shape, scale);
         let (cx, bar) = (self.cx(), self.bar);
         let (out, inn) = self.fade.alphas(t);
+        let privacy = self.effective_privacy();
+        let priv_on = privacy != Privacy::None;
         let layer = |mode: Mode, alpha: f32, grow: bool| Layer {
             mode,
-            area: self.sizes.area(mode, bar, cx),
+            area: self.sizes.area_with_privacy(mode, priv_on, bar, cx),
             alpha,
             scale: if grow && mode != Mode::Open {
                 0.92 + 0.08 * alpha
@@ -602,6 +709,15 @@ impl Pill {
             layer(self.fade.from, out, false),
             layer(self.fade.to, inn, true),
         ];
+        let track = self
+            .track
+            .as_ref()
+            .filter(|_| self.live || self.media_shown);
+        let position_ms = match self.drag {
+            Some(Drag::Seek(ms)) => ms,
+            _ => track.map_or(0, |tr| tr.position_at(t)),
+        };
+        let seek_hot = self.seek_hover || matches!(self.drag, Some(Drag::Seek(_)));
         let scene = Scene {
             shape,
             cx,
@@ -609,11 +725,7 @@ impl Pill {
             opacity: self.settings.opacity.clamp(0.0, 1.0),
             rim: self.settings.rim_opacity.clamp(0.0, 1.0),
             layers,
-            // Sama dengan `track()`, tapi meminjam per field supaya canvas bisa dipinjam terpisah.
-            track: self
-                .track
-                .as_ref()
-                .filter(|_| self.live || self.media_shown),
+            track,
             notice: &self.notice,
             volume: self
                 .volume
@@ -621,6 +733,11 @@ impl Pill {
                 .and_then(|v| v.read())
                 .unwrap_or((0.0, false)),
             battery: self.battery,
+            brightness: self.brightness,
+            caps_on: self.caps_on,
+            privacy,
+            position_ms,
+            seek_hot,
             bars: self.bars,
             tint: self.tint.1,
             clock: &self.clock,
@@ -708,8 +825,25 @@ impl Pill {
                 self.send(Event::Enter);
             }
         }
-        if self.machine.dragging {
-            self.seek_volume(self.point(lparam).0);
+        let (x, y) = self.point(lparam);
+        match self.drag {
+            Some(Drag::Volume) => self.seek_volume(x),
+            Some(Drag::Seek(_)) => {
+                if let Some(ms) = self.seek_ms(x) {
+                    self.drag = Some(Drag::Seek(ms));
+                    self.paint();
+                }
+            }
+            None if self.mode == Mode::Open => {
+                let hot = self.hits.iter().any(|(h, r)| {
+                    *h == Hit::Seek && x >= r.left && x < r.right && y >= r.top && y < r.bottom
+                });
+                if hot != self.seek_hover {
+                    self.seek_hover = hot;
+                    self.paint();
+                }
+            }
+            None => {}
         }
     }
 
@@ -724,14 +858,34 @@ impl Pill {
             x >= r.left && x < r.right && y >= r.top - pad && y < r.bottom + pad
         });
         let command = match hit.map(|h| h.0) {
+            Some(Hit::Shuffle) => Command::ToggleShuffle,
             Some(Hit::Previous) => Command::Previous,
             Some(Hit::PlayPause) => Command::PlayPause,
             Some(Hit::Next) => Command::Next,
+            Some(Hit::Repeat) => Command::CycleRepeat,
+            Some(Hit::Output) => {
+                self.send(Event::OutsideClick);
+                post(self.owner, WM_OPEN_SOUND, 0);
+                return;
+            }
+            Some(Hit::Seek) => {
+                if let Some(ms) = self.seek_ms(x) {
+                    // SAFETY: capture dilepas saat tombol dilepas.
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.drag = Some(Drag::Seek(ms));
+                    self.send(Event::DragStart);
+                    self.paint();
+                }
+                return;
+            }
             Some(Hit::Slider) => {
                 // SAFETY: capture dilepas saat tombol dilepas.
                 unsafe {
                     SetCapture(self.hwnd);
                 }
+                self.drag = Some(Drag::Volume);
                 self.send(Event::DragStart);
                 return self.seek_volume(x);
             }
@@ -747,6 +901,16 @@ impl Pill {
         if !self.machine.dragging {
             return;
         }
+        if let Some(Drag::Seek(ms)) = self.drag.take() {
+            if let Some(t) = self.track.as_mut() {
+                t.position_ms = ms;
+                t.updated_ms = now();
+            }
+            if let Some(media) = &self.media {
+                media.command(Command::Seek(ms));
+            }
+        }
+        self.drag = None;
         // SAFETY: melepas capture milik sendiri.
         unsafe {
             let _ = ReleaseCapture();
@@ -754,8 +918,19 @@ impl Pill {
         self.send(Event::DragEnd);
         if !self.cursor_inside() {
             self.tracking_mouse = false;
+            self.seek_hover = false;
             self.send(Event::Leave);
         }
+    }
+
+    fn seek_ms(&self, x: f32) -> Option<u64> {
+        let dur = self.track()?.duration_ms;
+        if dur == 0 {
+            return None;
+        }
+        let (_, bar) = self.hits.iter().find(|h| h.0 == Hit::Seek)?;
+        let ratio = ((x - bar.left) / (bar.right - bar.left).max(1.0)).clamp(0.0, 1.0);
+        Some((ratio * dur as f32).round() as u64)
     }
 
     fn cursor_inside(&self) -> bool {
@@ -783,6 +958,17 @@ impl Pill {
                 self.paint();
             }
             TIMER_MEDIA => self.media_changed(),
+            TIMER_CAPS => {
+                // SAFETY: timer pada jendela sendiri; GetKeyState tanpa prasyarat.
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd), TIMER_CAPS);
+                    self.caps_on = (GetKeyState(VK_CAPITAL.0 as i32) & 1) != 0;
+                }
+                if self.settings.caps_lock {
+                    self.send(Event::CapsLock);
+                }
+                self.paint();
+            }
             _ => {
                 if let Some(&t) = Timer::ALL.get(id.wrapping_sub(TIMER_MACHINE)) {
                     // SAFETY: timer sekali pakai.
@@ -819,6 +1005,36 @@ impl Pill {
                 }
                 self.paint();
             }
+            WM_BRIGHTNESS => {
+                self.brightness = (wparam.0.min(100) as f32) / 100.0;
+                if self.settings.brightness {
+                    self.send(Event::Brightness);
+                }
+                self.paint();
+            }
+            WM_PRIVACY => {
+                self.privacy = Privacy::decode(wparam.0);
+                self.refresh();
+                self.paint();
+            }
+            WM_INPUT => {
+                if self.settings.caps_lock && is_caps_keydown(lparam) {
+                    // Tunggu 15 ms supaya status toggle Caps Lock di Windows sudah diperbarui.
+                    // SAFETY: timer pada jendela sendiri.
+                    unsafe {
+                        SetTimer(Some(self.hwnd), TIMER_CAPS, 15, None);
+                    }
+                }
+            }
+            WM_CLIPBOARDUPDATE => {
+                // Jangan pernah membuka atau membaca isi clipboard; hanya cek jeda burst 700 ms.
+                let t = now();
+                if self.settings.copied && state::copied_allowed(self.last_copied, t) {
+                    self.last_copied = Some(t);
+                    self.send(Event::Copied);
+                    self.paint();
+                }
+            }
             WM_NOTICE => {
                 if let Some(n) = self
                     .notices
@@ -834,6 +1050,10 @@ impl Pill {
             WM_MOUSEMOVE => self.mouse_move(lparam),
             WM_MOUSELEAVE => {
                 self.tracking_mouse = false;
+                if self.seek_hover {
+                    self.seek_hover = false;
+                    self.paint();
+                }
                 // Saat menggeser slider kursor boleh keluar; Leave dikirim waktu tombol dilepas.
                 if !self.machine.dragging {
                     self.send(Event::Leave);
@@ -856,6 +1076,29 @@ impl Pill {
     }
 }
 
+/// True bila pesan WM_INPUT adalah penekanan tombol Caps Lock (bukan lepas).
+fn is_caps_keydown(lparam: LPARAM) -> bool {
+    let mut raw = RAWINPUT::default();
+    let mut size = size_of::<RAWINPUT>() as u32;
+    // SAFETY: buffer RAWINPUT lokal dengan ukuran yang benar.
+    let read = unsafe {
+        GetRawInputData(
+            HRAWINPUT(lparam.0 as *mut _),
+            RID_INPUT,
+            Some(&mut raw as *mut RAWINPUT as *mut _),
+            &mut size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        )
+    };
+    if read == u32::MAX || raw.header.dwType != RIM_TYPEKEYBOARD.0 {
+        return false;
+    }
+    // SAFETY: dwType sudah diperiksa == RIM_TYPEKEYBOARD.
+    let kb = unsafe { raw.data.keyboard };
+    const RI_KEY_BREAK: u16 = 1;
+    kb.VKey == VK_CAPITAL.0 && (kb.Flags & RI_KEY_BREAK) == 0
+}
+
 fn buttons_down() -> bool {
     // SAFETY: tanpa prasyarat.
     unsafe {
@@ -869,6 +1112,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let mut slot = slot.try_borrow_mut().ok()?;
         match msg {
             WM_DESTROY => {
+                if let Some(p) = slot.as_mut() {
+                    if p.clipboard_on {
+                        // SAFETY: hwnd milik kita.
+                        unsafe {
+                            let _ = RemoveClipboardFormatListener(p.hwnd);
+                        }
+                        p.clipboard_on = false;
+                    }
+                    if p.raw_input_on {
+                        let rid = RAWINPUTDEVICE {
+                            usUsagePage: 0x01,
+                            usUsage: 0x06,
+                            dwFlags: RIDEV_REMOVE,
+                            hwndTarget: HWND::default(),
+                        };
+                        // SAFETY: melepas pendaftaran raw input sendiri.
+                        unsafe {
+                            let _ =
+                                RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32);
+                        }
+                        p.raw_input_on = false;
+                    }
+                }
                 *slot = None;
                 None
             }

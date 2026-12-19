@@ -23,16 +23,23 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::media::{Track, ART};
+use super::media::{format_time, Repeat, Track, ART};
 use super::notices::Notice;
 use super::shape::{Area, Shape};
 use super::state::Mode;
 use crate::bar::battery::Status;
+use crate::bar::privacy::Privacy;
 use crate::config::{Rgb, Text};
 use crate::render::{color, font_family};
 
 const ICON_VOLUME: &str = "\u{E767}";
 const ICON_MUTE: &str = "\u{E74F}";
+const ICON_BRIGHTNESS: &str = "\u{E706}";
+const ICON_CAPS: &str = "\u{E752}";
+const ICON_CHECK: &str = "\u{E73E}";
+const ICON_SHUFFLE: &str = "\u{E8B1}";
+const ICON_REPEAT: &str = "\u{E8EE}";
+const ICON_REPEAT_ONE: &str = "\u{E8ED}";
 const ICON_PREVIOUS: &str = "\u{E892}";
 const ICON_PLAY: &str = "\u{E768}";
 const ICON_PAUSE: &str = "\u{E769}";
@@ -43,22 +50,29 @@ const WHITE: Rgb = Rgb(255, 255, 255);
 const GREEN: Rgb = Rgb(0x30, 0xD1, 0x58);
 const RED: Rgb = Rgb(0xFF, 0x45, 0x3A);
 /// Tinggi blok isi panel terbuka; diletakkan di tengah area (notch: 106, pulau: 134).
-const OPEN_BLOCK: f32 = 98.0;
+const OPEN_BLOCK: f32 = 100.0;
 
 /// Titik yang bisa diklik di panel terbuka.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
+    Shuffle,
     Previous,
     PlayPause,
     Next,
+    Repeat,
+    Output,
+    Seek,
     Slider,
 }
 
 pub struct Fonts {
     title: IDWriteTextFormat,
     body: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    small_right: IDWriteTextFormat,
     right: IDWriteTextFormat,
     icon: IDWriteTextFormat,
+    icon_big: IDWriteTextFormat,
     large: IDWriteTextFormat,
     color: Rgb,
 }
@@ -96,11 +110,16 @@ impl Fonts {
             let icons = font_family(&factory, "Segoe Fluent Icons", "Segoe MDL2 Assets");
             let (normal, semi) = (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD);
             let leading = DWRITE_TEXT_ALIGNMENT_LEADING;
+            let trailing = DWRITE_TEXT_ALIGNMENT_TRAILING;
+            let center = DWRITE_TEXT_ALIGNMENT_CENTER;
             Ok(Self {
-                title: format(&family, semi, 13.0, leading)?,
-                body: format(&family, normal, 12.0, leading)?,
-                right: format(&family, normal, 12.0, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
-                icon: format(&icons, normal, 13.0, DWRITE_TEXT_ALIGNMENT_CENTER)?,
+                title: format(&family, semi, 12.5, leading)?,
+                body: format(&family, normal, 11.5, leading)?,
+                small: format(&family, normal, 10.5, leading)?,
+                small_right: format(&family, normal, 10.5, trailing)?,
+                right: format(&family, normal, 12.0, trailing)?,
+                icon: format(&icons, normal, 13.0, center)?,
+                icon_big: format(&icons, normal, 17.0, center)?,
                 large: format(&family, semi, 30.0, leading)?,
                 // Isi pill selalu putih di atas hitam, apa pun warna teks bar.
                 color: WHITE,
@@ -131,6 +150,16 @@ pub struct Scene<'a> {
     /// (tingkat, bisu)
     pub volume: (f32, bool),
     pub battery: Option<Status>,
+    /// Kecerahan layar 0..1 untuk HUD kecerahan.
+    pub brightness: f32,
+    /// Status Caps Lock untuk HUD Caps Lock.
+    pub caps_on: bool,
+    /// Titik privasi kamera/mikrofon.
+    pub privacy: Privacy,
+    /// Posisi lagu (ms) untuk seek bar (hasil interpolasi atau seretan).
+    pub position_ms: u64,
+    /// Kursor sedang menyorot atau menyeret seek bar (track menebal 3 -> 5 pt).
+    pub seek_hot: bool,
     /// Tinggi batang equalizer 0..1.
     pub bars: [f32; 4],
     pub tint: Rgb,
@@ -208,7 +237,11 @@ impl Painter<'_> {
     }
 
     fn text(&self, s: &str, format: &IDWriteTextFormat, r: D2D_RECT_F, alpha: f32) {
-        self.ink(self.fonts.color, alpha);
+        self.text_color(s, format, r, self.fonts.color, alpha);
+    }
+
+    fn text_color(&self, s: &str, format: &IDWriteTextFormat, r: D2D_RECT_F, c: Rgb, alpha: f32) {
+        self.ink(c, alpha);
         let wide: Vec<u16> = s.encode_utf16().collect();
         // SAFETY: di antara BeginDraw dan EndDraw.
         unsafe {
@@ -221,6 +254,10 @@ impl Painter<'_> {
                 DWRITE_MEASURING_MODE_NATURAL,
             )
         }
+    }
+
+    fn dot(&self, cx: f32, cy: f32, r: f32, c: Rgb, alpha: f32) {
+        self.fill(rect(cx - r, cy - r, r * 2.0, r * 2.0), r, c, alpha);
     }
 
     fn fill(&self, r: D2D_RECT_F, radius: f32, c: Rgb, alpha: f32) {
@@ -259,14 +296,19 @@ impl Painter<'_> {
     }
 
     fn slider(&self, r: D2D_RECT_F, level: f32) {
-        self.fill(r, 3.0, self.fonts.color, 0.22);
+        self.slider_tinted(r, level, self.fonts.color);
+    }
+
+    fn slider_tinted(&self, r: D2D_RECT_F, level: f32, fill: Rgb) {
+        let radius = ((r.bottom - r.top) / 2.0).max(1.0);
+        self.fill(r, radius, self.fonts.color, 0.22);
         let filled = (r.right - r.left) * level.clamp(0.0, 1.0);
         if filled > 0.0 {
             let done = D2D_RECT_F {
                 right: r.left + filled,
                 ..r
             };
-            self.fill(done, 3.0, self.fonts.color, 1.0);
+            self.fill(done, radius, fill, 1.0);
         }
     }
 
@@ -428,8 +470,16 @@ fn content(
     let (level, muted) = s.volume;
     let speaker = if muted { ICON_MUTE } else { ICON_VOLUME };
     let shown = if muted { 0.0 } else { level };
+    // Ruang kanan 16 pt saat titik privasi menyala pada keadaan tertutup.
+    let priv_pad = if s.privacy != Privacy::None && mode.closed() {
+        16.0
+    } else {
+        0.0
+    };
+    let cw = (a.w - priv_pad).max(0.0);
     match mode {
-        Mode::Hidden | Mode::Idle => {}
+        Mode::Hidden => {}
+        Mode::Idle => {}
         Mode::Media => {
             p.art(
                 cache,
@@ -437,11 +487,11 @@ fn content(
                 rect(a.x + 8.0, middle - 8.0, 16.0, 16.0),
                 4.0,
             );
-            p.equalizer(a.x + a.w - 22.5, middle, 12.0, s.bars, s.tint);
+            p.equalizer(a.x + cw - 22.5, middle, 12.0, s.bars, s.tint);
         }
         Mode::Volume => {
             p.text(speaker, &fonts.icon, rect(a.x + 10.0, a.y, 18.0, a.h), 1.0);
-            p.slider(rect(a.x + 36.0, middle - 3.0, a.w - 50.0, 6.0), shown);
+            p.slider(rect(a.x + 36.0, middle - 3.0, cw - 50.0, 6.0), shown);
         }
         Mode::Battery => {
             if let Some(b) = s.battery {
@@ -449,17 +499,71 @@ fn content(
                 p.text(
                     battery_label(b),
                     &fonts.body,
-                    rect(a.x + 42.0, a.y, a.w - 96.0, a.h),
+                    rect(a.x + 42.0, a.y, (cw - 96.0).max(0.0), a.h),
                     0.85,
                 );
                 let percent = format!("{}%", b.percent);
                 p.text(
                     &percent,
                     &fonts.right,
-                    rect(a.x + a.w - 62.0, a.y, 50.0, a.h),
+                    rect(a.x + cw - 62.0, a.y, 50.0, a.h),
                     1.0,
                 );
             }
+        }
+        Mode::Brightness => {
+            p.text(
+                ICON_BRIGHTNESS,
+                &fonts.icon,
+                rect(a.x + 10.0, a.y, 18.0, a.h),
+                1.0,
+            );
+            p.slider(
+                rect(a.x + 36.0, middle - 3.0, (cw - 50.0).max(0.0), 6.0),
+                s.brightness,
+            );
+        }
+        Mode::CapsLock => {
+            p.text(
+                ICON_CAPS,
+                &fonts.icon,
+                rect(a.x + 12.0, a.y, 18.0, a.h),
+                0.9,
+            );
+            p.text(
+                "Caps Lock",
+                &fonts.body,
+                rect(a.x + 36.0, a.y, (cw - 82.0).max(0.0), a.h),
+                0.9,
+            );
+            let (tag, col, alpha) = if s.caps_on {
+                ("ON", GREEN, 1.0)
+            } else {
+                ("OFF", WHITE, 0.55)
+            };
+            p.text_color(
+                tag,
+                &fonts.right,
+                rect(a.x + cw - 46.0, a.y, 34.0, a.h),
+                col,
+                alpha,
+            );
+        }
+        Mode::Copied => {
+            let cx = a.x + cw / 2.0;
+            p.text_color(
+                ICON_CHECK,
+                &fonts.icon,
+                rect(cx - 40.0, a.y, 18.0, a.h),
+                GREEN,
+                1.0,
+            );
+            p.text(
+                "Copied",
+                &fonts.title,
+                rect(cx - 18.0, a.y, 64.0, a.h),
+                0.95,
+            );
         }
         Mode::Notice => {
             let y = a.y + ((a.h - 54.0) / 2.0).max(0.0);
@@ -485,36 +589,162 @@ fn content(
             let y = a.y + ((a.h - OPEN_BLOCK) / 2.0).max(0.0);
             match s.track {
                 Some(track) => {
-                    p.art(cache, Some(track), rect(x + 16.0, y + 4.0, 44.0, 44.0), 8.0);
-                    let text_w = w - 70.0 - 40.0;
+                    // Baris atas: sampul 40x40, judul, artis, equalizer.
+                    p.art(cache, Some(track), rect(x + 14.0, y + 4.0, 40.0, 40.0), 9.0);
+                    let text_w = w - 64.0 - 38.0;
                     p.text(
                         &track.title,
                         &fonts.title,
-                        rect(x + 70.0, y + 8.0, text_w, 20.0),
+                        rect(x + 64.0, y + 6.0, text_w, 18.0),
                         1.0,
                     );
                     p.text(
                         &track.artist,
                         &fonts.body,
-                        rect(x + 70.0, y + 28.0, text_w, 18.0),
+                        rect(x + 64.0, y + 24.0, text_w, 16.0),
                         0.65,
                     );
                     if track.playing {
-                        p.equalizer(x + w - 30.5, y + 26.0, 14.0, s.bars, s.tint);
+                        p.equalizer(x + w - 29.5, y + 24.0, 14.0, s.bars, s.tint);
                     }
+
+                    // Baris seek di y+54 (spesifikasi 4.5): elapsed kiri, -remaining kanan (warna sampul),
+                    // track 3 pt (5 pt saat disorot/diseret), area klik 14 pt.
+                    let seek_cy = y + 54.0;
+                    let dur = track.duration_ms;
+                    let pos = s.position_ms.min(dur);
+                    let elapsed = format_time(pos);
+                    let remaining = format!("-{}", format_time(dur.saturating_sub(pos)));
+                    p.text(
+                        &elapsed,
+                        &fonts.small,
+                        rect(x + 14.0, seek_cy - 7.0, 36.0, 14.0),
+                        0.60,
+                    );
+                    p.text_color(
+                        &remaining,
+                        &fonts.small_right,
+                        rect(x + w - 52.0, seek_cy - 7.0, 38.0, 14.0),
+                        s.tint,
+                        0.85,
+                    );
+                    let thick = if s.seek_hot && track.can_seek {
+                        5.0
+                    } else {
+                        3.0
+                    };
+                    let track_r = rect(x + 52.0, seek_cy - thick / 2.0, w - 104.0, thick);
+                    let ratio = if dur > 0 {
+                        pos as f32 / dur as f32
+                    } else {
+                        0.0
+                    };
+                    p.slider_tinted(track_r, ratio, s.tint);
+                    if track.can_seek {
+                        hits.push((Hit::Seek, rect(x + 52.0, seek_cy - 7.0, w - 104.0, 14.0)));
+                    }
+
+                    // Baris transport di y+82 (spesifikasi 4.5).
+                    let ty = y + 82.0;
                     let play = if track.playing { ICON_PAUSE } else { ICON_PLAY };
-                    for (hit, icon, dx) in [
-                        (Hit::Previous, ICON_PREVIOUS, -52.0),
-                        (Hit::PlayPause, play, 0.0),
-                        (Hit::Next, ICON_NEXT, 52.0),
-                    ] {
-                        let button = rect(x + w / 2.0 + dx - 18.0, y + 52.0, 36.0, 28.0);
-                        p.text(icon, &fonts.icon, button, 1.0);
-                        hits.push((hit, button));
+                    let rep_icon = if track.repeat == Repeat::Track {
+                        ICON_REPEAT_ONE
+                    } else {
+                        ICON_REPEAT
+                    };
+                    let show_sr = track.can_shuffle || track.can_repeat;
+                    let cx = x + w / 2.0;
+                    let draw_btn = |hits: &mut Vec<(Hit, D2D_RECT_F)>,
+                                    hit: Hit,
+                                    icon: &str,
+                                    dx: f32,
+                                    big: bool,
+                                    enabled: bool,
+                                    active: bool| {
+                        let sz = if big { 32.0 } else { 28.0 };
+                        let r = rect(cx + dx - sz / 2.0, ty - sz / 2.0, sz, sz);
+                        let (col, alpha) = if !enabled {
+                            (WHITE, 0.25)
+                        } else if active {
+                            (s.tint, 1.0)
+                        } else if big {
+                            (WHITE, 1.0)
+                        } else {
+                            (WHITE, 0.85)
+                        };
+                        let fmt = if big { &fonts.icon_big } else { &fonts.icon };
+                        p.text_color(icon, fmt, r, col, alpha);
+                        if active && enabled {
+                            p.dot(cx + dx, ty + 11.5, 1.5, s.tint, 1.0);
+                        }
+                        if enabled {
+                            hits.push((hit, r));
+                        }
+                    };
+                    if show_sr {
+                        draw_btn(
+                            &mut hits,
+                            Hit::Shuffle,
+                            ICON_SHUFFLE,
+                            -84.0,
+                            false,
+                            track.can_shuffle,
+                            track.shuffle,
+                        );
+                        draw_btn(
+                            &mut hits,
+                            Hit::Previous,
+                            ICON_PREVIOUS,
+                            -42.0,
+                            false,
+                            true,
+                            false,
+                        );
+                        draw_btn(&mut hits, Hit::PlayPause, play, 0.0, true, true, false);
+                        draw_btn(&mut hits, Hit::Next, ICON_NEXT, 42.0, false, true, false);
+                        draw_btn(
+                            &mut hits,
+                            Hit::Repeat,
+                            rep_icon,
+                            84.0,
+                            false,
+                            track.can_repeat,
+                            track.repeat != Repeat::None,
+                        );
+                        draw_btn(
+                            &mut hits,
+                            Hit::Output,
+                            ICON_VOLUME,
+                            122.0,
+                            false,
+                            true,
+                            false,
+                        );
+                    } else {
+                        draw_btn(
+                            &mut hits,
+                            Hit::Previous,
+                            ICON_PREVIOUS,
+                            -50.0,
+                            false,
+                            true,
+                            false,
+                        );
+                        draw_btn(&mut hits, Hit::PlayPause, play, 0.0, true, true, false);
+                        draw_btn(&mut hits, Hit::Next, ICON_NEXT, 50.0, false, true, false);
+                        draw_btn(
+                            &mut hits,
+                            Hit::Output,
+                            ICON_VOLUME,
+                            100.0,
+                            false,
+                            true,
+                            false,
+                        );
                     }
                 }
                 None => {
-                    // Tanpa musik: jam, tanggal, baterai.
+                    // Tanpa musik: jam, tanggal, baterai, slider volume.
                     let (time, date) = s.clock;
                     p.text(time, &fonts.large, rect(x + 16.0, y, w * 0.6, 42.0), 1.0);
                     p.text(
@@ -540,17 +770,23 @@ fn content(
                             0.65,
                         );
                     }
+                    p.text(
+                        speaker,
+                        &fonts.icon,
+                        rect(x + 16.0, y + 80.0, 18.0, 18.0),
+                        0.8,
+                    );
+                    let bar = rect(x + 44.0, y + 86.0, w - 60.0, 6.0);
+                    p.slider(bar, shown);
+                    hits.push((Hit::Slider, bar));
                 }
             }
-            p.text(
-                speaker,
-                &fonts.icon,
-                rect(x + 16.0, y + 80.0, 18.0, 18.0),
-                0.8,
-            );
-            let bar = rect(x + 44.0, y + 86.0, w - 60.0, 6.0);
-            p.slider(bar, shown);
-            hits.push((Hit::Slider, bar));
+        }
+    }
+    // Titik privasi di tepi kanan pill saat kamera/mikrofon dipakai.
+    if let Some(col) = s.privacy.color() {
+        if mode.closed() {
+            p.dot(a.x + a.w - 11.0, middle, 3.0, col, 1.0);
         }
     }
     hits

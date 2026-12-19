@@ -136,6 +136,12 @@ pub struct Pill {
     pub notifications: bool,
     /// HUD saat charger dicolok/dicabut dan saat baterai melewati 20/10/5%.
     pub battery: bool,
+    /// HUD saat kecerahan layar berubah.
+    pub brightness: bool,
+    /// HUD saat Caps Lock dinyalakan/dimatikan.
+    pub caps_lock: bool,
+    /// HUD "Copied" saat menyalin ke clipboard (tanpa membaca isi clipboard).
+    pub copied: bool,
     pub style: PillStyle,
     /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
     pub open_on_hover: bool,
@@ -154,6 +160,9 @@ impl Default for Pill {
             volume: true,
             notifications: true,
             battery: true,
+            brightness: true,
+            caps_lock: true,
+            copied: true,
             style: PillStyle::Notch,
             open_on_hover: true,
             color: Rgb(0, 0, 0),
@@ -283,6 +292,8 @@ pub struct Items {
     pub wifi: bool,
     pub search: bool,
     pub control_center: bool,
+    /// Titik privasi saat kamera (hijau) atau mikrofon (oranye) dipakai.
+    pub privacy: bool,
     pub clock: bool,
     /// Judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi.
     pub app_menus: bool,
@@ -310,6 +321,7 @@ impl Default for Items {
             wifi: true,
             search: true,
             control_center: true,
+            privacy: true,
             clock: true,
             app_menus: true,
             input_label: InputLabel::Country,

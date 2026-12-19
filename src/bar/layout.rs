@@ -17,6 +17,7 @@ pub enum Item {
     Wifi,
     Search,
     Control,
+    Privacy,
     Clock,
 }
 
@@ -29,6 +30,8 @@ pub const HIGHLIGHT_EXTRA: f32 = 5.0;
 pub const CLOCK_PAD: f32 = 8.0;
 /// Padding kiri/kanan item status lain.
 pub const STATUS_PAD: f32 = 10.0;
+/// Padding kiri/kanan titik privasi (kecil, duduk di antara Control Center dan jam).
+pub const PRIVACY_PAD: f32 = 5.0;
 /// Jarak minimum dari ruang pill.
 pub const CENTER_GAP: f32 = 8.0;
 /// Nama aplikasi yang lebih sempit dari ini tidak ditampilkan sama sekali.
@@ -53,6 +56,7 @@ impl Slot {
             Item::Brand => 0.0,
             Item::App | Item::Title(_) => APP_PAD,
             Item::Clock => CLOCK_PAD,
+            Item::Privacy => PRIVACY_PAD,
             _ => STATUS_PAD,
         };
         (self.left + pad, self.right - pad)
@@ -122,10 +126,10 @@ pub fn arrange(r: &Request) -> Vec<Slot> {
     let mut x = r.width - r.inset_right;
     let mut right = Vec::new();
     for &(item, inner) in r.right.iter().rev() {
-        let pad = if item == Item::Clock {
-            CLOCK_PAD
-        } else {
-            STATUS_PAD
+        let pad = match item {
+            Item::Clock => CLOCK_PAD,
+            Item::Privacy => PRIVACY_PAD,
+            _ => STATUS_PAD,
         };
         let left = x - inner - 2.0 * pad;
         if left < center_right {

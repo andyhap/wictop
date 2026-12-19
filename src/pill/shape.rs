@@ -222,9 +222,17 @@ impl Sizes {
         self.style == PillStyle::Notch
     }
 
-    /// Bentuk tujuan satu keadaan.
+    /// Bentuk tujuan satu keadaan (tanpa titik privasi).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn target(&self, mode: Mode, hover: bool, bar: Bar) -> Shape {
+        self.target_with_privacy(mode, hover, false, bar)
+    }
+
+    /// Bentuk tujuan satu keadaan. Bila `privacy` aktif: lebar tertutup +16 pt dan gaya
+    /// `Notification` tetap muncul saat diam (spesifikasi 4.1).
+    pub fn target_with_privacy(&self, mode: Mode, hover: bool, privacy: bool, bar: Bar) -> Shape {
         let grow = hover && mode.closed();
+        let priv_w = if privacy && mode.closed() { 16.0 } else { 0.0 };
         let mut s = if self.notched() {
             let n = &self.notch;
             let e = match mode {
@@ -236,7 +244,9 @@ impl Sizes {
                 },
                 Mode::Idle => n.idle,
                 Mode::Media => n.media,
-                Mode::Volume | Mode::Battery => n.hud,
+                Mode::Volume | Mode::Battery | Mode::Brightness | Mode::CapsLock | Mode::Copied => {
+                    n.hud
+                }
                 Mode::Notice => n.notice,
                 Mode::Open => n.open,
             };
@@ -252,7 +262,7 @@ impl Sizes {
             };
             Shape {
                 top: 0.0,
-                width: e.width + gw,
+                width: e.width + gw + priv_w,
                 height: height + gh,
                 ear: e.ear,
                 radius: 0.0,
@@ -269,14 +279,16 @@ impl Sizes {
                     radius: h / 2.0,
                 }
             };
-            // Gaya "notification" tidak terlihat saat diam.
-            let quiet = mode == Mode::Idle && self.style == PillStyle::Notification;
+            // Gaya "notification" tidak terlihat saat diam kecuali ada titik privasi.
+            let quiet = mode == Mode::Idle && self.style == PillStyle::Notification && !privacy;
             let r = match mode {
                 Mode::Hidden => seed(),
                 Mode::Idle if quiet => seed(),
                 Mode::Idle => i.idle,
                 Mode::Media => i.media,
-                Mode::Volume | Mode::Battery => i.hud,
+                Mode::Volume | Mode::Battery | Mode::Brightness | Mode::CapsLock | Mode::Copied => {
+                    i.hud
+                }
                 Mode::Notice => i.notice,
                 Mode::Open => i.open,
             };
@@ -285,7 +297,10 @@ impl Sizes {
             } else {
                 (0.0, 0.0)
             };
-            let (w, h) = (r.width + gw, r.height + gh);
+            let (w, h) = (
+                r.width + gw + if quiet { 0.0 } else { priv_w },
+                r.height + gh,
+            );
             // Panel besar tumbuh ke bawah dari posisi pulau diam.
             let centred = if mode.big() { i.idle.height } else { h };
             Shape {
@@ -308,8 +323,15 @@ impl Sizes {
 
     /// Kotak isi satu keadaan, dari bentuk akhirnya (tanpa sorotan), supaya isi tidak ikut bergeser
     /// selama animasi. Notch besar: isi di bawah strip setinggi bar.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn area(&self, mode: Mode, bar: Bar, cx: f32) -> Area {
-        let o = self.target(mode, false, bar).resolve(cx);
+        self.area_with_privacy(mode, false, bar, cx)
+    }
+
+    pub fn area_with_privacy(&self, mode: Mode, privacy: bool, bar: Bar, cx: f32) -> Area {
+        let o = self
+            .target_with_privacy(mode, false, privacy, bar)
+            .resolve(cx);
         let (l, r) = o.body();
         let header = if self.notched() && mode.big() {
             bar.strip()
@@ -511,6 +533,13 @@ mod tests {
         let (i, n) = (sizes(PillStyle::Island), sizes(PillStyle::Notification));
         let quiet = n.target(Mode::Idle, true, BAR);
         assert_eq!(quiet.alpha, 0.0);
+        // Dengan titik privasi, gaya Notification tetap muncul saat diam dan +16 lebar.
+        let with_priv = n.target_with_privacy(Mode::Idle, false, true, BAR);
+        assert_eq!(with_priv.alpha, 1.0);
+        assert_eq!(
+            with_priv.width,
+            i.target(Mode::Idle, false, BAR).width + 16.0
+        );
         assert!(quiet.width < i.target(Mode::Idle, false, BAR).width);
         assert!(
             quiet.top > 0.0,

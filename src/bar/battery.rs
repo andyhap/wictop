@@ -4,7 +4,7 @@ use windows::core::GUID;
 use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::System::Power::{
     GetSystemPowerStatus, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
-    HPOWERNOTIFY, SYSTEM_POWER_STATUS,
+    HPOWERNOTIFY, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::SystemServices::{
     GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_POWER_SAVING_STATUS,
@@ -13,6 +13,23 @@ use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
 
 /// Penghemat energi Windows 11 (24H2+); belum ada di crate `windows`.
 const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
+/// Kecerahan layar (0..=100) dari power setting notification (event-driven, tanpa polling).
+const GUID_VIDEO_BRIGHTNESS: GUID = GUID::from_u128(0xaded5e82_b909_4619_9949_f5d71dac0bcb);
+
+/// Ekstrak persen kecerahan (0..=100) bila lparam PBT_POWERSETTINGCHANGE adalah GUID_VIDEO_BRIGHTNESS.
+pub fn brightness_from_lparam(lparam: isize) -> Option<u8> {
+    if lparam == 0 {
+        return None;
+    }
+    // SAFETY: lparam dari WM_POWERBROADCAST(PBT_POWERSETTINGCHANGE) menunjuk POWERBROADCAST_SETTING.
+    let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
+    if setting.PowerSetting != GUID_VIDEO_BRIGHTNESS || setting.DataLength < 4 {
+        return None;
+    }
+    // SAFETY: DataLength >= 4 menjamin 4 byte tersedia pada field Data.
+    let val = unsafe { std::ptr::read_unaligned(setting.Data.as_ptr() as *const u32) };
+    Some(val.min(100) as u8)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Status {
@@ -86,6 +103,7 @@ impl Watch {
             GUID_BATTERY_PERCENTAGE_REMAINING,
             GUID_POWER_SAVING_STATUS,
             GUID_ENERGY_SAVER_STATUS,
+            GUID_VIDEO_BRIGHTNESS,
         ];
         let handles = guids
             .iter()
