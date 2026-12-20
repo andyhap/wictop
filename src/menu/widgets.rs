@@ -21,6 +21,8 @@ use crate::config::Rgb;
 use crate::render::{color, font_family};
 use crate::theme::{GlassMaterial, PanelLook};
 
+const WHITE_RGB: Rgb = Rgb(255, 255, 255);
+
 /// Ukuran standar widget (piksel logis, Sequoia).
 pub const TITLE_H: f32 = 20.0;
 pub const SUBTITLE_H: f32 = 18.0;
@@ -41,11 +43,26 @@ pub const CC_SLIDER_TILE_H: f32 = 64.0;
 pub const CC_MEDIA_TILE_H: f32 = 64.0;
 pub const CC_BOTTOM_H: f32 = 40.0;
 pub const CC_CARD_PAIR_H: f32 = 64.0;
+/// Kisi Pusat Kontrol Tahoe/Golden Gate: 2 kolom 138, baris 62, jarak 14.
+pub const CC_GRID_COL: f32 = 138.0;
+pub const CC_GRID_ROW: f32 = 62.0;
+pub const CC_GRID_GAP: f32 = 14.0;
+pub const CC_GRID_H: f32 = 4.0 * CC_GRID_ROW + 3.0 * CC_GRID_GAP;
+pub const CC_EDIT_H: f32 = 22.0;
 pub const BACK_HEADER_H: f32 = 28.0;
 pub const WEATHER_HEADER_H: f32 = 78.0;
 pub const WEATHER_HOURLY_H: f32 = 86.0;
-pub const NOTIF_CARD_H: f32 = 64.0;
-pub const NC_WIDGETS_H: f32 = 116.0;
+/// Kartu notifikasi (nilai Sequoia): tinggi minimum 55, ikon 34 di x 13, teks di x 57,
+/// padding atas 11, baris judul 17, baris isi 16.
+pub const NOTIF_CARD_H: f32 = 55.0;
+const NOTIF_ICON: f32 = 34.0;
+const NOTIF_ICON_X: f32 = 13.0;
+const NOTIF_TEXT_X: f32 = NOTIF_ICON_X + NOTIF_ICON + 10.0;
+const NOTIF_PAD_V: f32 = 11.0;
+const NOTIF_PAD_R: f32 = 14.0;
+/// Widget kecil Notification Center: persegi 164, jarak 16.
+pub const NC_WIDGETS_H: f32 = 164.0;
+const NC_WIDGET_GAP: f32 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeatherHourCell {
@@ -72,6 +89,18 @@ pub struct CcSmallTile {
     pub icon: &'static str,
     pub label: String,
     pub active: bool,
+}
+
+/// Isi Now Playing untuk kisi Tahoe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CcMedia {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub prev_id: u32,
+    pub play_id: u32,
+    pub next_id: u32,
+    pub tint: Option<Rgb>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +149,12 @@ pub enum Widget {
         icon: &'static str,
         active: bool,
     },
+    /// Baris aplikasi tray: ikon asli (snapshot Windows) + nama; klik kiri/kanan diteruskan.
+    TrayRow {
+        id: u32,
+        label: String,
+        icon: Option<crate::system::tray::TrayIcon>,
+    },
     /// Baris aksi yang bisa diklik (mis. "Battery Settings…", "Sound Settings…").
     ActionRow { id: u32, label: String, height: f32 },
     /// Baris atas Pusat Kontrol Sequoia: ubin konektivitas kiri (150x140) + Focus (65) + 2 ubin kecil.
@@ -158,6 +193,18 @@ pub enum Widget {
     },
     /// Baris bawah Pusat Kontrol: tombol edit 40x40 + tombol Screenshot.
     CcBottomRow { edit_id: u32, shot_id: u32 },
+    /// Kisi Pusat Kontrol Tahoe/Golden Gate: kapsul Wi-Fi / Bluetooth / AirDrop di kiri, Now Playing
+    /// persegi di kanan atas, dua tombol bulat di baris 3 kanan dan baris 4 kiri, kapsul Focus.
+    CcGrid {
+        conn: Box<[CcConnRow; 3]>,
+        media: CcMedia,
+        /// [baris 3 kanan ×2, baris 4 kiri ×2].
+        circles: Box<[CcSmallTile; 4]>,
+        focus_id: u32,
+        focus_active: bool,
+    },
+    /// Tombol kapsul kecil di tengah ("Edit Controls").
+    CcEditButton { id: u32, label: String },
     /// Sepasang kartu aksi berdampingan (mis. Dark Mode & Night Shift di halaman Display).
     CcCardPair {
         left: CcSmallTile,
@@ -174,13 +221,16 @@ pub enum Widget {
     },
     /// 5 kolom prakiraan per jam panel Cuaca (spesifikasi 3.12, tinggi 86).
     WeatherHourly { hours: Vec<WeatherHourCell> },
-    /// Kartu notifikasi di Notification Center (tinggi 64 + gap 8; tumpukan > 1 menampilkan bayangan bawah).
+    /// Kartu notifikasi di Notification Center (tinggi 55 + gap 8; tumpukan > 1 menampilkan bayangan bawah).
     NotifCard {
         id: u32,
         close_id: u32,
         app: String,
         title: String,
         body: String,
+        /// Waktu relatif ("now", "5m ago", ...), rata kanan di baris judul.
+        time: String,
+        icon: Option<crate::system::tray::TrayIcon>,
         stack_count: usize,
     },
     /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
@@ -206,13 +256,15 @@ impl Widget {
             Widget::SectionHeader { .. } => HEADER_H,
             Widget::Slider { .. } => SLIDER_H,
             Widget::LabeledSlider { .. } => LABELED_SLIDER_H,
-            Widget::CircleRow { .. } => CIRCLE_ROW_H,
+            Widget::CircleRow { .. } | Widget::TrayRow { .. } => CIRCLE_ROW_H,
             Widget::ActionRow { height, .. } => *height,
             Widget::CcTopRow { .. } => CC_TOP_H + CC_GAP,
             Widget::CcSliderTile { .. } => CC_SLIDER_TILE_H + CC_GAP,
             Widget::CcMediaTile { .. } => CC_MEDIA_TILE_H + CC_GAP,
             Widget::CcBottomRow { .. } => CC_BOTTOM_H,
             Widget::CcCardPair { .. } => CC_CARD_PAIR_H + 8.0,
+            Widget::CcGrid { .. } => CC_GRID_H + CC_GRID_GAP,
+            Widget::CcEditButton { .. } => CC_EDIT_H + 8.0,
             Widget::WeatherHeader { .. } => WEATHER_HEADER_H,
             Widget::WeatherHourly { .. } => WEATHER_HOURLY_H,
             Widget::NotifCard { stack_count, .. } => {
@@ -223,7 +275,13 @@ impl Widget {
     }
 
     pub fn hoverable(&self) -> bool {
-        matches!(self, Widget::CircleRow { .. } | Widget::ActionRow { .. })
+        matches!(
+            self,
+            Widget::CircleRow { .. }
+                | Widget::ActionRow { .. }
+                | Widget::TrayRow { .. }
+                | Widget::NotifCard { .. }
+        )
     }
 }
 
@@ -294,6 +352,47 @@ pub fn cc_slider_track(width: f32, margin: f32, has_action: bool) -> (f32, f32) 
         width - margin - 30.0
     };
     (left, right.max(left + 40.0))
+}
+
+/// Sel kisi Tahoe (x, y, w, h; relatif ke kartu, y dari atas widget).
+pub struct GridCells {
+    pub caps: [[f32; 4]; 3],
+    pub media: [f32; 4],
+    pub circles: [[f32; 4]; 4],
+    pub focus: [f32; 4],
+}
+
+pub fn grid_cells(margin: f32) -> GridCells {
+    let (c, r, g) = (CC_GRID_COL, CC_GRID_ROW, CC_GRID_GAP);
+    let row = |i: f32| i * (r + g);
+    let right = margin + c + g;
+    GridCells {
+        caps: [
+            [margin, row(0.0), c, r],
+            [margin, row(1.0), c, r],
+            [margin, row(2.0), c, r],
+        ],
+        media: [right, 0.0, c, 2.0 * r + g],
+        circles: [
+            [right, row(2.0), r, r],
+            [right + c - r, row(2.0), r, r],
+            [margin, row(3.0), r, r],
+            [margin + c - r, row(3.0), r, r],
+        ],
+        focus: [right, row(3.0), c, r],
+    }
+}
+
+/// Posisi tombol putar/berikutnya di sel Now Playing (pusat x, pusat y; relatif kartu).
+/// Pusat tombol (sebelumnya, putar/jeda, berikutnya) di ubin Now Playing kisi Tahoe.
+fn grid_media_buttons(media: [f32; 4]) -> [(f32, f32); 3] {
+    let cy = media[1] + media[3] - 26.0;
+    let cx = media[0] + media[2] / 2.0;
+    [(cx - 36.0, cy), (cx, cy), (cx + 36.0, cy)]
+}
+
+fn inside(cell: [f32; 4], x: f32, y: f32) -> bool {
+    x >= cell[0] && x <= cell[0] + cell[2] && y >= cell[1] && y <= cell[1] + cell[3]
 }
 
 /// Nilai slider 0..1 dari posisi X di dalam kartu.
@@ -393,7 +492,9 @@ pub fn hit(
             }
             None
         }
-        Widget::CircleRow { id, .. } | Widget::ActionRow { id, .. } => {
+        Widget::CircleRow { id, .. }
+        | Widget::ActionRow { id, .. }
+        | Widget::TrayRow { id, .. } => {
             if *id != 0 {
                 Some((i, Hit::Click(*id)))
             } else {
@@ -447,6 +548,46 @@ pub fn hit(
                 }
             }
             None
+        }
+        Widget::CcGrid {
+            conn,
+            media,
+            circles,
+            focus_id,
+            ..
+        } => {
+            let g = grid_cells(spec.margin);
+            let id = |v: u32| (v != 0).then_some((i, Hit::Click(v)));
+            for (cell, item) in g.caps.iter().zip(conn.iter()) {
+                if inside(*cell, x, ly) {
+                    if x <= cell[0] + 56.0 && item.circle_id != 0 {
+                        return id(item.circle_id);
+                    }
+                    return id(item.detail_id).or(id(item.circle_id));
+                }
+            }
+            if inside(g.media, x, ly) {
+                let ids = [media.prev_id, media.play_id, media.next_id];
+                for ((bx, by), bid) in grid_media_buttons(g.media).into_iter().zip(ids) {
+                    if (x - bx).abs() <= 16.0 && (ly - by).abs() <= 16.0 {
+                        return id(bid);
+                    }
+                }
+                return None;
+            }
+            for (cell, tile) in g.circles.iter().zip(circles.iter()) {
+                if inside(*cell, x, ly) {
+                    return id(tile.id);
+                }
+            }
+            if inside(g.focus, x, ly) {
+                return id(*focus_id);
+            }
+            None
+        }
+        Widget::CcEditButton { id, .. } => {
+            let cx = spec.width / 2.0;
+            ((x - cx).abs() <= 55.0 && ly <= CC_EDIT_H && *id != 0).then_some((i, Hit::Click(*id)))
         }
         Widget::CcSliderTile {
             header_id,
@@ -530,8 +671,9 @@ pub fn hit(
             if ly > NOTIF_CARD_H || x < spec.margin || x > spec.width - spec.margin {
                 return None;
             }
-            let close_x = spec.width - spec.margin - 26.0;
-            if *close_id != 0 && x >= close_x && ly <= 28.0 {
+            // Tombol tutup macOS: lingkaran di sudut kiri atas kartu (tampil saat disorot).
+            let (cx, cy) = notif_close_center(spec.margin);
+            if *close_id != 0 && (x - cx).hypot(ly - cy) <= 11.0 {
                 return Some((i, Hit::Click(*close_id)));
             }
             if *id != 0 {
@@ -552,7 +694,10 @@ pub struct PanelFonts {
     tile_title: IDWriteTextFormat,
     tile_sub: IDWriteTextFormat,
     tile_center: IDWriteTextFormat,
+    tile_center_bold: IDWriteTextFormat,
+    tile_right: IDWriteTextFormat,
     temp_big: IDWriteTextFormat,
+    icon_xs: IDWriteTextFormat,
     icon_sm: IDWriteTextFormat,
     icon_md: IDWriteTextFormat,
     icon_lg: IDWriteTextFormat,
@@ -640,11 +785,29 @@ impl PanelFonts {
                     (base - 2.5).max(9.0),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
+                tile_center_bold: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (base + 3.0).clamp(14.0, 22.0),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                tile_right: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (base - 2.5).max(9.0),
+                    DWRITE_TEXT_ALIGNMENT_TRAILING,
+                )?,
                 temp_big: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     34.0,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                icon_xs: format(
+                    &icons,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    8.0,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 icon_sm: format(
                     &icons,
@@ -739,7 +902,7 @@ impl Pen<'_> {
         unsafe { self.dc.FillEllipse(&e, &self.brush) }
     }
 
-    fn circle_stroke(&self, cx: f32, cy: f32, r: f32, width: f32) {
+    fn ring(&self, cx: f32, cy: f32, r: f32, width: f32) {
         let e = D2D1_ELLIPSE {
             point: Vector2 { X: cx, Y: cy },
             radiusX: r,
@@ -772,6 +935,8 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
             matches!(
                 w,
                 Widget::CcTopRow { .. }
+                    | Widget::CcGrid { .. }
+                    | Widget::CcEditButton { .. }
                     | Widget::CcSliderTile { .. }
                     | Widget::CcMediaTile { .. }
                     | Widget::CcBottomRow { .. }
@@ -856,9 +1021,9 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
         dc.PushAxisAlignedClip(&rect(x0, y0, w, c.view), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
         let track_bg = if look.dark {
-            (Rgb(255, 255, 255), 0.16)
+            (Rgb(255, 255, 255), 0.14)
         } else {
-            (Rgb(0, 0, 0), 0.12)
+            (Rgb(0, 0, 0), 0.09)
         };
         let inactive_circle = if look.dark {
             (Rgb(255, 255, 255), 0.11)
@@ -1005,20 +1170,45 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let r = 13.0; // diameter 26 pt
                     let cx = x0 + spec.margin + r;
                     let cy = y + h / 2.0;
-                    pen.set(if *active {
-                        (look.accent, 1.0)
-                    } else {
-                        inactive_circle
-                    });
+                    pen.set(circle_fill(*active, look, inactive_circle));
                     pen.circle(cx, cy, r);
-                    pen.set(if *active {
-                        (look.accent_text, 1.0)
-                    } else {
-                        look.text
-                    });
+                    pen.set(circle_glyph(*active, look));
                     pen.text(icon, &fonts.icon_md, rect(cx - r, cy - r, r * 2.0, r * 2.0));
 
                     let tx = cx + r + 10.0;
+                    pen.set(look.text);
+                    pen.text(
+                        label,
+                        &fonts.row,
+                        rect(tx, y - 0.5, x0 + w - spec.margin - tx, h),
+                    );
+                }
+                Widget::TrayRow { label, icon, .. } => {
+                    if c.hover == Some(i) {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(
+                            &rounded(
+                                rect(x0 + HOVER_INSET, y, w - 2.0 * HOVER_INSET, h),
+                                HOVER_RADIUS,
+                            ),
+                            &pen.brush,
+                        );
+                    }
+                    let size = 18.0;
+                    let ix = x0 + spec.margin;
+                    let iy = y + (h - size) / 2.0;
+                    let drawn = icon
+                        .as_ref()
+                        .is_some_and(|ic| draw_icon(dc, ic, rect(ix, iy, size, size)).is_ok());
+                    if !drawn {
+                        pen.set(look.secondary);
+                        pen.text(
+                            "\u{E737}",
+                            &fonts.icon_md,
+                            rect(ix - 2.0, iy - 2.0, 22.0, 22.0),
+                        );
+                    }
+                    let tx = ix + size + 10.0;
                     pen.set(look.text);
                     pen.text(
                         label,
@@ -1119,17 +1309,9 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         }
                         let cx = x0 + m + 25.0;
                         let cy = ry + row_h / 2.0;
-                        pen.set(if item.active {
-                            (look.accent, 1.0)
-                        } else {
-                            inactive_circle
-                        });
+                        pen.set(circle_fill(item.active, look, inactive_circle));
                         pen.circle(cx, cy, 15.0);
-                        pen.set(if item.active {
-                            (Rgb(255, 255, 255), 1.0)
-                        } else {
-                            look.text
-                        });
+                        pen.set(circle_glyph(item.active, look));
                         pen.text(
                             item.icon,
                             &fonts.icon_md,
@@ -1159,16 +1341,17 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     );
                     let fcx = right_x + 25.0;
                     let fcy = y + focus_h / 2.0;
-                    pen.set(if *focus_active {
-                        (Rgb(125, 92, 245), 1.0)
-                    } else {
-                        inactive_circle
+                    let purple = Rgb(125, 92, 245);
+                    let liquid = look.glass != GlassMaterial::Classic;
+                    pen.set(match (*focus_active, liquid) {
+                        (false, _) => inactive_circle,
+                        (true, false) => (purple, 1.0),
+                        (true, true) => (WHITE_RGB, 0.97),
                     });
                     pen.circle(fcx, fcy, 15.0);
-                    pen.set(if *focus_active {
-                        (Rgb(255, 255, 255), 1.0)
-                    } else {
-                        look.text
+                    pen.set(match (*focus_active, liquid) {
+                        (true, true) => (purple, 1.0),
+                        (a, _) => circle_glyph(a, look),
                     });
                     pen.text(
                         "\u{E708}",
@@ -1265,29 +1448,51 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let has_action = *action_id != 0;
                     let (tl, tr) = cc_slider_track(w, m, has_action);
                     let mid_y = y + 44.0;
-                    pen.set(if *muted || !*enabled {
-                        look.secondary
-                    } else {
-                        look.text
-                    });
-                    pen.text(
-                        left_icon,
-                        &fonts.icon_sm,
-                        rect(x0 + m + 8.0, mid_y - 10.0, 20.0, 20.0),
-                    );
                     let shown = if *muted || !*enabled { 0.0 } else { *value };
-                    draw_slider_track(
-                        dc,
-                        &pen,
-                        x0 + tl,
-                        x0 + tr,
-                        mid_y,
-                        6.0,
-                        8.5,
-                        shown,
-                        track_bg,
-                        look,
-                    );
+                    if look.glass == GlassMaterial::Classic {
+                        // Sequoia: kapsul tebal 22 pt mulai dari kolom ikon, simbol di dalamnya.
+                        draw_slider_track(
+                            dc,
+                            &pen,
+                            x0 + m + 7.0,
+                            x0 + tr,
+                            mid_y,
+                            22.0,
+                            11.0,
+                            shown,
+                            track_bg,
+                            look,
+                        );
+                        pen.set((Rgb(0, 0, 0), if *muted || !*enabled { 0.30 } else { 0.55 }));
+                        pen.text(
+                            left_icon,
+                            &fonts.icon_sm,
+                            rect(x0 + m + 8.0, mid_y - 10.0, 20.0, 20.0),
+                        );
+                    } else {
+                        pen.set(if *muted || !*enabled {
+                            look.secondary
+                        } else {
+                            look.text
+                        });
+                        pen.text(
+                            left_icon,
+                            &fonts.icon_sm,
+                            rect(x0 + m + 8.0, mid_y - 10.0, 20.0, 20.0),
+                        );
+                        draw_slider_track(
+                            dc,
+                            &pen,
+                            x0 + tl,
+                            x0 + tr,
+                            mid_y,
+                            4.0,
+                            0.0,
+                            shown,
+                            track_bg,
+                            look,
+                        );
+                    }
                     if has_action {
                         let ax = x0 + w - m - 22.0;
                         let a_hover = c.hover_id == Some(*action_id);
@@ -1327,10 +1532,15 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         inactive_circle
                     };
                     pen.set(art_bg);
-                    dc.FillRoundedRectangle(
-                        &rounded(rect(art_x, art_y, 44.0, 44.0), 8.0),
-                        &pen.brush,
-                    );
+                    let art = rounded(rect(art_x, art_y, 44.0, 44.0), 8.0);
+                    dc.FillRoundedRectangle(&art, &pen.brush);
+                    // Garis tipis: sampul terang tetap terlihat di ubin terang (Sequoia light).
+                    pen.set(if look.dark {
+                        (WHITE_RGB, 0.12)
+                    } else {
+                        (Rgb(0, 0, 0), 0.14)
+                    });
+                    dc.DrawRoundedRectangle(&art, &pen.brush, 0.75, None);
                     pen.set(if tint.is_some() {
                         (Rgb(255, 255, 255), 0.95)
                     } else {
@@ -1391,6 +1601,160 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             rect(next_cx - 11.0, btn_y - 11.0, 22.0, 22.0),
                         );
                     }
+                }
+                Widget::CcGrid {
+                    conn,
+                    media,
+                    circles,
+                    focus_id,
+                    focus_active,
+                } => {
+                    let g = grid_cells(spec.margin);
+                    let at = |cell: [f32; 4]| rect(x0 + cell[0], y + cell[1], cell[2], cell[3]);
+                    let pill = |cell: [f32; 4]| {
+                        if look.glass == GlassMaterial::Frosted {
+                            None
+                        } else {
+                            Some(cell[3] / 2.0)
+                        }
+                    };
+                    // Kapsul konektivitas: lingkaran 42 di kiri, judul tebal + status.
+                    for (cell, item) in g.caps.iter().zip(conn.iter()) {
+                        let hovered = c.hover_id.is_some_and(|h| h == item.detail_id);
+                        draw_tile_r(dc, &pen, at(*cell), look, hovered, pill(*cell));
+                        let cx = x0 + cell[0] + 10.0 + 21.0;
+                        let cy = y + cell[1] + cell[3] / 2.0;
+                        pen.set(circle_fill(item.active, look, inactive_circle));
+                        pen.circle(cx, cy, 21.0);
+                        pen.set(circle_glyph(item.active, look));
+                        pen.text(
+                            item.icon,
+                            &fonts.icon_md,
+                            rect(cx - 21.0, cy - 21.0, 42.0, 42.0),
+                        );
+                        let tx = x0 + cell[0] + 60.0;
+                        let tw = cell[2] - 66.0;
+                        pen.set(look.text);
+                        pen.text(
+                            &item.title,
+                            &fonts.tile_title,
+                            rect(tx, cy - 17.0, tw, 18.0),
+                        );
+                        pen.set(look.secondary);
+                        pen.text(
+                            &item.subtitle,
+                            &fonts.tile_sub,
+                            rect(tx, cy + 1.0, tw, 16.0),
+                        );
+                    }
+                    // Now Playing persegi: sampul kiri atas, judul, kontrol di bawah.
+                    draw_tile_r(dc, &pen, at(g.media), look, false, None);
+                    let mx = x0 + g.media[0] + 16.0;
+                    let my = y + g.media[1] + 14.0;
+                    pen.set(media.tint.map_or(inactive_circle, |t| (t, 0.85)));
+                    dc.FillRoundedRectangle(&rounded(rect(mx, my, 46.0, 46.0), 10.0), &pen.brush);
+                    let text_w = g.media[2] - 32.0;
+                    if media.title.is_empty() {
+                        pen.set(look.text);
+                        pen.text(
+                            "Not Playing",
+                            &fonts.tile_title,
+                            rect(mx, my + 54.0, text_w, 18.0),
+                        );
+                    } else {
+                        pen.set(look.text);
+                        pen.text(
+                            &media.title,
+                            &fonts.tile_title,
+                            rect(mx, my + 50.0, text_w, 18.0),
+                        );
+                        pen.set(look.secondary);
+                        pen.text(
+                            &media.artist,
+                            &fonts.tile_sub,
+                            rect(mx, my + 67.0, text_w, 16.0),
+                        );
+                    }
+                    let [(rx, ry), (px, py), (nx, ny)] = grid_media_buttons(g.media);
+                    let dim = if media.title.is_empty() {
+                        look.secondary
+                    } else {
+                        look.text
+                    };
+                    for (bx, by, bid, glyph) in [
+                        (rx, ry, media.prev_id, "\u{E892}"),
+                        (
+                            px,
+                            py,
+                            media.play_id,
+                            if media.playing {
+                                "\u{E769}"
+                            } else {
+                                "\u{E768}"
+                            },
+                        ),
+                        (nx, ny, media.next_id, "\u{E893}"),
+                    ] {
+                        if bid == 0 {
+                            continue;
+                        }
+                        if c.hover_id == Some(bid) {
+                            pen.set(look.hover);
+                            pen.circle(x0 + bx, y + by, 15.0);
+                        }
+                        pen.set(dim);
+                        pen.text(
+                            glyph,
+                            &fonts.icon_md,
+                            rect(x0 + bx - 11.0, y + by - 11.0, 22.0, 22.0),
+                        );
+                    }
+                    // Tombol bulat 62.
+                    for (cell, tile) in g.circles.iter().zip(circles.iter()) {
+                        let hovered = tile.id != 0 && c.hover_id == Some(tile.id);
+                        let r = cell[3] / 2.0;
+                        let (cx, cy) = (x0 + cell[0] + r, y + cell[1] + r);
+                        if tile.active && look.glass != GlassMaterial::Classic {
+                            pen.set((WHITE_RGB, 0.97));
+                            pen.circle(cx, cy, r);
+                        } else {
+                            draw_tile_r(dc, &pen, at(*cell), look, hovered, Some(r));
+                        }
+                        pen.set(circle_glyph(tile.active, look));
+                        pen.text(
+                            tile.icon,
+                            &fonts.icon_lg,
+                            rect(cx - r, cy - r, 2.0 * r, 2.0 * r),
+                        );
+                    }
+                    // Kapsul Focus: bulan + label.
+                    let hovered = *focus_id != 0 && c.hover_id == Some(*focus_id);
+                    draw_tile_r(dc, &pen, at(g.focus), look, hovered, pill(g.focus));
+                    let fy = y + g.focus[1];
+                    pen.set(if *focus_active {
+                        (Rgb(125, 92, 245), 1.0)
+                    } else {
+                        look.text
+                    });
+                    pen.text(
+                        "\u{E708}",
+                        &fonts.icon_lg,
+                        rect(x0 + g.focus[0] + 12.0, fy, 40.0, g.focus[3]),
+                    );
+                    pen.set(look.text);
+                    pen.text(
+                        "Focus",
+                        &fonts.tile_title,
+                        rect(x0 + g.focus[0] + 58.0, fy, g.focus[2] - 64.0, g.focus[3]),
+                    );
+                }
+                Widget::CcEditButton { id, label } => {
+                    let cx = x0 + w / 2.0;
+                    let hovered = *id != 0 && c.hover_id == Some(*id);
+                    let r = rect(cx - 55.0, y, 110.0, CC_EDIT_H);
+                    draw_tile_r(dc, &pen, r, look, hovered, Some(CC_EDIT_H / 2.0));
+                    pen.set(look.text);
+                    pen.text(label, &fonts.tile_center, r);
                 }
                 Widget::CcBottomRow { edit_id, shot_id } => {
                     let m = spec.margin;
@@ -1522,53 +1886,92 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     app,
                     title,
                     body,
+                    time,
+                    icon,
                     stack_count,
                 } => {
                     let m = spec.margin;
                     let tw = w - 2.0 * m;
+                    let radius = notif_radius(look);
                     if *stack_count > 1 {
-                        let peek = rect(x0 + m + 10.0, y + NOTIF_CARD_H - 6.0, tw - 20.0, 12.0);
-                        draw_tile(dc, &pen, peek, look, false);
+                        let peek = rect(x0 + m + 10.0, y + NOTIF_CARD_H - 6.0, tw - 20.0, 13.0);
+                        draw_tile_r(dc, &pen, peek, look, false, Some(radius * 0.6));
                     }
+                    let card_hover = c.hover == Some(i);
                     let hovered = *id != 0 && c.hover_id == Some(*id);
-                    draw_tile(dc, &pen, rect(x0 + m, y, tw, NOTIF_CARD_H), look, hovered);
-                    let icx = x0 + m + 28.0;
-                    let icy = y + NOTIF_CARD_H / 2.0;
-                    pen.set((look.accent, 0.22));
-                    pen.circle(icx, icy, 16.0);
-                    pen.set((look.accent, 1.0));
+                    draw_tile_r(
+                        dc,
+                        &pen,
+                        rect(x0 + m, y, tw, NOTIF_CARD_H),
+                        look,
+                        hovered,
+                        Some(radius),
+                    );
+                    // Ikon aplikasi 34 pt (logo dari Windows; tanpa logo: huruf pertama nama aplikasi).
+                    let ix = x0 + m + NOTIF_ICON_X;
+                    let iy = y + (NOTIF_CARD_H - NOTIF_ICON) / 2.0;
+                    let icon_r = rect(ix, iy, NOTIF_ICON, NOTIF_ICON);
+                    let drawn = icon
+                        .as_ref()
+                        .is_some_and(|ic| draw_icon(dc, ic, icon_r).is_ok());
+                    if !drawn {
+                        pen.set((look.accent, 0.9));
+                        dc.FillRoundedRectangle(&rounded(icon_r, 8.0), &pen.brush);
+                        pen.set((WHITE_RGB, 1.0));
+                        let letter: String = app.chars().take(1).collect::<String>().to_uppercase();
+                        pen.text(&letter, &fonts.tile_center_bold, icon_r);
+                    }
+
+                    let tx = x0 + m + NOTIF_TEXT_X;
+                    let right = x0 + m + tw - NOTIF_PAD_R;
+                    let top = y + NOTIF_PAD_V;
+                    // Waktu rata kanan di baris judul; jumlah tumpukan ikut di sana.
+                    let when = if *stack_count > 1 {
+                        format!("{time}  +{}", stack_count - 1)
+                    } else {
+                        time.clone()
+                    };
+                    let time_w = 70.0;
+                    pen.set(look.secondary);
                     pen.text(
-                        "\u{EA8F}",
-                        &fonts.icon_md,
-                        rect(icx - 11.0, icy - 11.0, 22.0, 22.0),
+                        &when,
+                        &fonts.tile_right,
+                        rect(right - time_w, top, time_w, 17.0),
+                    );
+                    pen.set(look.text);
+                    let title_w = (right - time_w - 6.0 - tx).max(40.0);
+                    pen.text(title, &fonts.tile_title, rect(tx, top, title_w, 17.0));
+                    let line = if body.is_empty() { app } else { body };
+                    pen.text(
+                        line,
+                        &fonts.tile_sub,
+                        rect(tx, top + 17.0, (right - tx).max(40.0), 16.0),
                     );
 
-                    let tx = x0 + m + 54.0;
-                    let text_w = (tw - 84.0).max(40.0);
-                    pen.set(look.secondary);
-                    let app_label = if *stack_count > 1 {
-                        format!("{app}  +{more}", more = stack_count - 1)
-                    } else {
-                        app.clone()
-                    };
-                    pen.text(&app_label, &fonts.tile_sub, rect(tx, y + 7.0, text_w, 14.0));
-                    pen.set(look.text);
-                    pen.text(title, &fonts.tile_title, rect(tx, y + 22.0, text_w, 17.0));
-                    pen.set(look.secondary);
-                    pen.text(body, &fonts.tile_sub, rect(tx, y + 40.0, text_w, 16.0));
-
-                    if *close_id != 0 {
-                        let bx = x0 + m + tw - 16.0;
-                        let by = y + 14.0;
-                        if c.hover_id == Some(*close_id) {
-                            pen.set(look.hover);
-                            pen.circle(bx, by, 10.0);
-                        }
-                        pen.set(look.secondary);
+                    if *close_id != 0 && (card_hover || c.hover_id == Some(*close_id)) {
+                        let (cx, cy) = notif_close_center(m);
+                        let (cx, cy) = (x0 + cx, y + cy);
+                        pen.set(if look.dark {
+                            (Rgb(0x3D, 0x3D, 0x40), 0.98)
+                        } else {
+                            (Rgb(0xFA, 0xFA, 0xFA), 0.98)
+                        });
+                        pen.circle(cx, cy, 9.0);
+                        pen.set(if look.dark {
+                            (Rgb(255, 255, 255), 0.18)
+                        } else {
+                            (Rgb(0, 0, 0), 0.14)
+                        });
+                        pen.ring(cx, cy, 9.0, 0.75);
+                        pen.set(if look.dark {
+                            (WHITE_RGB, 0.85)
+                        } else {
+                            (Rgb(0, 0, 0), 0.62)
+                        });
                         pen.text(
                             "\u{E711}",
-                            &fonts.icon_sm,
-                            rect(bx - 8.0, by - 8.0, 16.0, 16.0),
+                            &fonts.icon_xs,
+                            rect(cx - 6.0, cy - 6.0, 12.0, 12.0),
                         );
                     }
                 }
@@ -1581,7 +1984,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 } => {
                     let m = spec.margin;
                     let total = w - 2.0 * m;
-                    let gap = 12.0;
+                    let gap = NC_WIDGET_GAP;
                     let half = (total - gap) / 2.0;
                     let cal_r = rect(x0 + m, y, half, NC_WIDGETS_H);
                     draw_tile(dc, &pen, cal_r, look, false);
@@ -1601,7 +2004,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     pen.text(
                         cal_month,
                         &fonts.tile_sub,
-                        rect(cal_r.left + 12.0, cal_r.top + 84.0, half - 24.0, 18.0),
+                        rect(cal_r.left + 12.0, cal_r.bottom - 30.0, half - 24.0, 18.0),
                     );
 
                     let clk_r = rect(x0 + m + half + gap, y, half, NC_WIDGETS_H);
@@ -1622,7 +2025,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     pen.text(
                         clock_date,
                         &fonts.tile_sub,
-                        rect(clk_r.left + 12.0, clk_r.top + 84.0, half - 24.0, 18.0),
+                        rect(clk_r.left + 12.0, clk_r.bottom - 30.0, half - 24.0, 18.0),
                     );
                 }
             }
@@ -1686,6 +2089,26 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
     Ok(())
 }
 
+/// Lingkaran tombol: Sequoia aktif = biru aksen + simbol putih; Tahoe/Golden Gate aktif = putih 97%
+/// + simbol biru; tidak aktif = lingkaran redup + simbol warna teks.
+fn circle_fill(active: bool, look: &PanelLook, inactive: (Rgb, f32)) -> (Rgb, f32) {
+    match (active, look.glass) {
+        (false, _) => inactive,
+        (true, GlassMaterial::Classic) => (look.accent, 1.0),
+        (true, _) => (WHITE_RGB, 0.97),
+    }
+}
+
+fn circle_glyph(active: bool, look: &PanelLook) -> (Rgb, f32) {
+    match (active, look.glass) {
+        (false, _) => look.text,
+        (true, GlassMaterial::Classic) => (look.accent_text, 1.0),
+        (true, _) => (look.accent, 1.0),
+    }
+}
+
+/// Slider per tema: Sequoia = kapsul tebal (tinggi = diameter kenop) dengan isi putih
+/// dan kenop putih di ujung isi; Tahoe/Golden Gate = garis tipis 4 pt, isi putih, tanpa kenop.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_slider_track(
     dc: &ID2D1DeviceContext,
@@ -1701,26 +2124,70 @@ unsafe fn draw_slider_track(
 ) {
     let v = value.clamp(0.0, 1.0);
     let track_w = (right - left).max(1.0);
-    let r = thickness / 2.0;
+    if look.glass != GlassMaterial::Classic {
+        let r = 2.0;
+        let top = mid_y - r;
+        pen.set(if look.dark || look.floating {
+            (Rgb(0x23, 0x23, 0x23), 1.0)
+        } else {
+            (Rgb(0xE8, 0xE8, 0xE8), 1.0)
+        });
+        dc.FillRoundedRectangle(&rounded(rect(left, top, track_w, 2.0 * r), r), &pen.brush);
+        // Tahoe (Liquid): kenop kapsul putih 20x16 berbayang yang selalu tampak, sehingga nilai
+        // tetap terbaca walau trilho terang dan isi putih nyaris sewarna (mode terang).
+        // Golden Gate (Frosted): kenop hanya tampil saat disorot; sorotan belum ada.
+        let knob = look.glass == GlassMaterial::Liquid;
+        let (kw, kh) = (20.0_f32, 16.0_f32);
+        let kx = if knob {
+            left + kw / 2.0 + v * (track_w - kw).max(0.0)
+        } else {
+            left + (track_w * v).max(2.0 * r)
+        };
+        pen.set((WHITE_RGB, 1.0));
+        dc.FillRoundedRectangle(
+            &rounded(rect(left, top, (kx - left).max(2.0 * r), 2.0 * r), r),
+            &pen.brush,
+        );
+        if knob {
+            let kr = kh / 2.0;
+            for i in (1..=3).rev() {
+                let g = i as f32 * 1.1;
+                pen.set((Rgb(0, 0, 0), 0.12 / (i + 1) as f32));
+                dc.FillRoundedRectangle(
+                    &rounded(
+                        rect(
+                            kx - kw / 2.0 - g,
+                            mid_y - kr - g + 1.5,
+                            kw + 2.0 * g,
+                            kh + 2.0 * g,
+                        ),
+                        kr + g,
+                    ),
+                    &pen.brush,
+                );
+            }
+            pen.set((WHITE_RGB, 1.0));
+            dc.FillRoundedRectangle(
+                &rounded(rect(kx - kw / 2.0, mid_y - kr, kw, kh), kr),
+                &pen.brush,
+            );
+        }
+        return;
+    }
+    let _ = thickness;
+    let h = 2.0 * knob_r;
+    let r = knob_r;
     let top = mid_y - r;
     pen.set(track_bg);
-    dc.FillRoundedRectangle(&rounded(rect(left, top, track_w, thickness), r), &pen.brush);
-
-    let fill_w = (track_w * v).max(if v > 0.001 { thickness } else { 0.0 });
-    if fill_w > 0.0 {
-        pen.set((look.accent, 1.0));
-        dc.FillRoundedRectangle(&rounded(rect(left, top, fill_w, thickness), r), &pen.brush);
-    }
-
-    let kx = left + track_w * v;
-    // Bayangan tipis di bawah kenop.
-    pen.set((Rgb(0, 0, 0), if look.dark { 0.30 } else { 0.18 }));
-    pen.circle(kx, mid_y + 1.0, knob_r + 0.5);
-    // Kenop putih bulat.
-    pen.set((Rgb(255, 255, 255), 1.0));
-    pen.circle(kx, mid_y, knob_r);
-    pen.set((Rgb(0, 0, 0), if look.dark { 0.18 } else { 0.22 }));
-    pen.circle_stroke(kx, mid_y, knob_r, 0.75);
+    dc.FillRoundedRectangle(&rounded(rect(left, top, track_w, h), r), &pen.brush);
+    // Isi sampai kenop: kenop menutup ujung isi (pada 0 kenop duduk di ujung kiri).
+    let x = left + h + v * (track_w - h).max(0.0);
+    pen.set((WHITE_RGB, if look.dark { 0.95 } else { 1.0 }));
+    dc.FillRoundedRectangle(&rounded(rect(left, top, x - left, h), r), &pen.brush);
+    pen.set((Rgb(0, 0, 0), 0.18));
+    pen.circle(x - r, mid_y + 0.5, r + 0.6);
+    pen.set((WHITE_RGB, 1.0));
+    pen.circle(x - r, mid_y, r);
 }
 
 unsafe fn draw_toggle(
@@ -1755,10 +2222,22 @@ unsafe fn draw_tile(
     look: &PanelLook,
     hovered: bool,
 ) {
+    draw_tile_r(dc, pen, r, look, hovered, None)
+}
+
+/// `draw_tile` dengan radius tetap (lingkaran, kapsul penuh); None = radius modul tema.
+unsafe fn draw_tile_r(
+    dc: &ID2D1DeviceContext,
+    pen: &Pen<'_>,
+    r: D2D_RECT_F,
+    look: &PanelLook,
+    hovered: bool,
+    radius: Option<f32>,
+) {
     let glass = TILE_GLASS.with(|t| {
         t.borrow_mut().as_mut().map(|g| {
             let (w, h) = (r.right - r.left, r.bottom - r.top);
-            let radius = tile_radius(w, h, g.golden);
+            let radius = radius.unwrap_or_else(|| tile_radius(w, h, g.golden));
             g.pieces.push([r.left, r.top, w, h, radius]);
             (radius, g.dark, g.scale)
         })
@@ -1803,7 +2282,7 @@ unsafe fn draw_tile(
     } else {
         (Rgb(0, 0, 0), 0.08)
     };
-    let rr = rounded(r, CC_TILE_RADIUS);
+    let rr = rounded(r, radius.unwrap_or(CC_TILE_RADIUS));
     pen.set(fill);
     dc.FillRoundedRectangle(&rr, &pen.brush);
     pen.set(border);
@@ -1824,38 +2303,138 @@ unsafe fn draw_small_tile(
     let hovered = tile.id != 0 && hover_id == Some(tile.id);
     draw_tile(dc, pen, r, look, hovered);
     let cx = (r.left + r.right) / 2.0;
-    let cy = r.top + 23.0;
-    pen.set(if tile.active {
-        (look.accent, 1.0)
-    } else {
-        inactive_circle
-    });
+    let cy = r.top + 21.0;
+    pen.set(circle_fill(tile.active, look, inactive_circle));
     pen.circle(cx, cy, 13.0);
-    pen.set(if tile.active {
-        (Rgb(255, 255, 255), 1.0)
-    } else {
-        look.text
-    });
+    pen.set(circle_glyph(tile.active, look));
     pen.text(
         tile.icon,
         &fonts.icon_sm,
         rect(cx - 10.0, cy - 10.0, 20.0, 20.0),
     );
     pen.set(look.text);
-    pen.text(
-        &tile.label,
-        &fonts.tile_center,
-        rect(
-            r.left + 4.0,
-            r.top + 38.0,
-            (r.right - r.left - 8.0).max(16.0),
-            22.0,
-        ),
+    // Label dua kata ("Stage Manager", "Screen Mirroring") dipecah dua baris seperti macOS,
+    // bukan dipotong "Stage Ma…". Tiap baris di rect sendiri: DirectWrite membuang baris yang
+    // tidak muat penuh di satu rect.
+    let label = two_line_label(&tile.label);
+    let w = (r.right - r.left - 6.0).max(16.0);
+    let lines: Vec<&str> = label.lines().collect();
+    let line_h = 14.0;
+    let top = if lines.len() > 1 {
+        r.top + 36.0
+    } else {
+        r.top + 40.0
+    };
+    for (k, line) in lines.iter().enumerate() {
+        pen.text(
+            line,
+            &fonts.tile_center,
+            rect(r.left + 3.0, top + k as f32 * line_h, w, line_h + 2.0),
+        );
+    }
+}
+
+/// Pecah label ubin kecil pada spasi pertama bila lebih dari satu kata.
+fn two_line_label(label: &str) -> std::borrow::Cow<'_, str> {
+    match label.split_once(' ') {
+        Some((a, b)) if label.chars().count() > 9 => format!("{a}\n{b}").into(),
+        _ => label.into(),
+    }
+}
+
+/// Radius kartu notifikasi per tema: Sequoia 17, Tahoe 22, Golden Gate 18.
+fn notif_radius(look: &PanelLook) -> f32 {
+    match look.glass {
+        GlassMaterial::Classic => 17.0,
+        GlassMaterial::Liquid => 22.0,
+        GlassMaterial::Frosted => 18.0,
+    }
+}
+
+/// Pusat tombol tutup kartu notifikasi relatif terhadap baris (x dari tepi kiri panel).
+fn notif_close_center(margin: f32) -> (f32, f32) {
+    (margin + 4.0, 4.0)
+}
+
+/// Gambar ikon PBGRA ke `dst` (bitmap dibuat per gambar; panel hanya digambar ulang saat berubah).
+unsafe fn draw_icon(
+    dc: &ID2D1DeviceContext,
+    icon: &crate::system::tray::TrayIcon,
+    dst: D2D_RECT_F,
+) -> Result<()> {
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
+        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+        colorContext: std::mem::ManuallyDrop::new(None),
+    };
+    let size = D2D_SIZE_U {
+        width: icon.size,
+        height: icon.size,
+    };
+    let bitmap = dc.CreateBitmap(
+        size,
+        Some(icon.pixels.as_ptr().cast()),
+        icon.size * 4,
+        &props,
+    )?;
+    dc.DrawBitmap(
+        &bitmap,
+        Some(&dst),
+        1.0,
+        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+        None,
+        None,
     );
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn small_tile_labels_wrap_on_two_lines() {
+        assert_eq!(super::two_line_label("Stage Manager"), "Stage\nManager");
+        assert_eq!(
+            super::two_line_label("Screen Mirroring"),
+            "Screen\nMirroring"
+        );
+        assert_eq!(super::two_line_label("AirDrop"), "AirDrop");
+    }
+
+    #[test]
+    fn cc_grid_fits_and_does_not_overlap() {
+        let g = grid_cells(10.0);
+        let mut all: Vec<[f32; 4]> = g.caps.to_vec();
+        all.push(g.media);
+        all.extend(g.circles);
+        all.push(g.focus);
+        for c in &all {
+            assert!(c[0] >= 10.0 && c[0] + c[2] <= 300.0 + 1e-3, "{c:?}");
+            assert!(c[1] >= 0.0 && c[1] + c[3] <= CC_GRID_H + 1e-3, "{c:?}");
+        }
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                let apart = a[0] + a[2] <= b[0]
+                    || b[0] + b[2] <= a[0]
+                    || a[1] + a[3] <= b[1]
+                    || b[1] + b[3] <= a[1];
+                assert!(apart, "{a:?} {b:?}");
+            }
+        }
+    }
+
     use super::*;
 
     fn battery_sample() -> PanelSpec {

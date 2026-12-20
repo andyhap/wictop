@@ -409,7 +409,15 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         tint,
         text: (ink, if dark { 0.92 } else { 0.88 }),
         disabled: (ink, 0.30),
-        secondary: (ink, 0.40),
+        // Kaca Tahoe lebih bening (P2): teks sekunder terang sedikit dipertebal agar terbaca.
+        secondary: (
+            ink,
+            if !dark && mat == GlassMaterial::Liquid {
+                0.55
+            } else {
+                0.40
+            },
+        ),
         separator,
         border: separator,
         highlight,
@@ -494,7 +502,14 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         glass: mat,
         tint,
         text: (ink, if dark { 0.92 } else { 0.86 }),
-        secondary: (ink, if dark { 0.48 } else { 0.45 }),
+        secondary: (
+            ink,
+            match (dark, mat) {
+                (true, _) => 0.48,
+                (false, GlassMaterial::Liquid) => 0.58,
+                (false, _) => 0.45,
+            },
+        ),
         separator: (ink, if dark { 0.12 } else { 0.10 }),
         hover: (ink, if dark { 0.10 } else { 0.07 }),
         accent,

@@ -167,6 +167,15 @@ pub enum PillStyle {
     Notification,
 }
 
+/// Tempat jam: di notch (bawaan) atau di bar kanan seperti biasa.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ClockPlace {
+    #[default]
+    Notch,
+    Bar,
+}
+
 #[derive(Deserialize, Clone, Copy)]
 #[serde(default, deny_unknown_fields)]
 pub struct Pill {
@@ -197,6 +206,8 @@ pub struct Pill {
     /// Sembunyikan popup banner toast bawaan Windows selama wictop berjalan (notifikasi tetap masuk ke wictop).
     pub hide_windows_toasts: bool,
     pub style: PillStyle,
+    /// Jam di notch: hanya berlaku untuk gaya "notch" yang aktif; selain itu jam tetap di bar.
+    pub clock: ClockPlace,
     /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
     pub open_on_hover: bool,
     pub color: Rgb,
@@ -204,6 +215,13 @@ pub struct Pill {
     pub rim_opacity: f32,
     pub island: Island,
     pub notch: Notch,
+}
+
+impl Pill {
+    /// Jam benar-benar tampil di notch (bar utama menyembunyikan jamnya).
+    pub fn clock_in_notch(&self) -> bool {
+        self.enabled && self.style == PillStyle::Notch && self.clock == ClockPlace::Notch
+    }
 }
 
 impl Default for Pill {
@@ -225,6 +243,7 @@ impl Default for Pill {
             hide_windows_osd: true,
             hide_windows_toasts: true,
             style: PillStyle::Notch,
+            clock: ClockPlace::Notch,
             open_on_hover: true,
             color: Rgb(0, 0, 0),
             opacity: 1.0,
@@ -382,8 +401,8 @@ pub struct Items {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum TrayMode {
-    #[default]
     Hidden,
+    #[default]
     Grouped,
 }
 
@@ -418,7 +437,7 @@ impl Default for Items {
             focus: FocusVisibility::WhenActive,
             weather: false,
             lyrics: false,
-            tray_icons: TrayMode::Hidden,
+            tray_icons: TrayMode::Grouped,
             search: true,
             control_center: true,
             privacy: true,
@@ -714,6 +733,35 @@ mod tests {
         assert_eq!(c.pill.rim_opacity, d.rim_opacity);
         assert_eq!(c.pill.island, d.island);
         assert_eq!(c.pill.notch, d.notch);
+    }
+
+    #[test]
+    fn clock_goes_to_notch_only_for_visible_notch() {
+        // Config lama tanpa kunci `clock` tetap terbaca: bawaan notch.
+        let c = Config::parse("[pill]\nstyle = \"notch\"").unwrap();
+        assert_eq!(c.pill.clock, ClockPlace::Notch);
+        assert!(c.pill.clock_in_notch());
+        assert!(!Config::parse("[pill]\nclock = \"bar\"")
+            .unwrap()
+            .pill
+            .clock_in_notch());
+        assert!(!Config::parse("[pill]\nstyle = \"island\"")
+            .unwrap()
+            .pill
+            .clock_in_notch());
+        assert!(!Config::parse("[pill]\nstyle = \"notification\"")
+            .unwrap()
+            .pill
+            .clock_in_notch());
+        assert!(!Config::parse("[pill]\nenabled = false")
+            .unwrap()
+            .pill
+            .clock_in_notch());
+        assert!(Config::parse("[pill]\nclock = \"wall\"").is_err());
+        assert_eq!(
+            Config::parse(DEFAULT).unwrap().pill.clock,
+            ClockPlace::Notch
+        );
     }
 
     #[test]

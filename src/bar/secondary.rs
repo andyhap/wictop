@@ -240,7 +240,7 @@ impl SecondaryBar {
         let (w, h, scale) = (rect.right as u32, rect.bottom as u32, self.scale());
         let (width, height) = (w as f32 / scale, h as f32 / scale);
         // Monitor sekunder tidak memiliki pill di tengah.
-        let slots = paint::arrange(fonts, config, view, order, width, 0.0);
+        let slots = paint::arrange(fonts, config, view, order, width, 0.0, false);
         let frame = Frame {
             config,
             look,

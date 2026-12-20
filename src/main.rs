@@ -39,7 +39,49 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        // Diagnosis D (tanpa jendela, tanpa kunci instance): hasil ke %TEMP%\wictop-tray-probe.log.
+        ["--tray-probe", "list"] => probe_log(&format!("{:?}", system::trayui::visible_names())),
+        ["--tray-guard", pid, prev] => {
+            if let (Ok(pid), Ok(prev)) = (pid.parse::<u32>(), prev.parse::<isize>()) {
+                system::trayui::guard(pid, windows::Win32::Foundation::HWND(prev as *mut _));
+            }
+        }
+        ["--tray-probe", "apps"] => {
+            for app in system::tray::running_tray_apps() {
+                probe_log(&format!(
+                    "{} | {} | {:?}",
+                    app.name,
+                    app.exe_path,
+                    app.hints()
+                ));
+            }
+        }
+        ["--tray-probe", hint, act @ ("left" | "right")] => {
+            let action = if *act == "left" {
+                system::trayui::Action::Left
+            } else {
+                system::trayui::Action::Right
+            };
+            let t = std::time::Instant::now();
+            let out = system::trayui::perform(&[hint.to_string()], action);
+            probe_log(&format!(
+                "{hint} {act}: {out:?} in {} ms",
+                t.elapsed().as_millis()
+            ));
+        }
         _ => system::error_box("Pemakaian: wictop [--quit | --autostart on|off]"),
+    }
+}
+
+fn probe_log(line: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("wictop-tray-probe.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
     }
 }
 
@@ -52,6 +94,8 @@ fn start() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         appbar::release();
+        system::suppress::restore_moved();
+        system::trayui::restore_overflow();
         previous(info);
     }));
 

@@ -305,6 +305,8 @@ pub fn run(config: Config) -> Result<bool> {
             Ok(pill) => bar.pill.set(pill),
             Err(e) => error_box(&format!("pill gagal dibuat: {}", e.message())),
         }
+        // Jam di notch: pill baru ada setelah apply(), kirim teks jam pertama sekarang.
+        bar.tick_clock();
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -725,7 +727,15 @@ impl Bar {
             0.0
         };
         let order = self.order.borrow();
-        let slots = paint::arrange(fonts, &config, &view, &order, width, center);
+        let slots = paint::arrange(
+            fonts,
+            &config,
+            &view,
+            &order,
+            width,
+            center,
+            config.pill.clock_in_notch(),
+        );
         let look = self.look.get();
         let frame = Frame {
             config: &config,
@@ -836,8 +846,12 @@ impl Bar {
         if self.focus_state.get().expired(now_tick) {
             self.sync_focus(panels::FocusState::default());
         }
-        let pattern = self.config.borrow().clock.format.clone();
+        let (pattern, in_notch) = {
+            let c = self.config.borrow();
+            (c.clock.format.clone(), c.pill.clock_in_notch())
+        };
         let text = clock::text(&pattern);
+        pill::set_bar_clock(in_notch.then(|| text.clone()));
         self.change(|v| v.clock = text);
         let delay = clock::until_next(&clock::now().0, clock::shows_seconds(&pattern));
         // SAFETY: timer pada jendela sendiri; id yang sama menggantikan jadwal lama.
@@ -1354,9 +1368,12 @@ impl Bar {
         let Some((bar, scale, slots)) = self.anchor_geometry() else {
             return;
         };
-        let Some(slot) = slots.iter().find(|s| s.item == item) else {
+        // Pusat Kontrol dan Notification Center menempel di tepi kanan bar, jadi tidak butuh slot
+        // (jam bisa pindah ke notch: slot Clock tidak ada, NC tetap harus bisa dibuka).
+        let slot = slots.iter().find(|s| s.item == item);
+        if slot.is_none() && !matches!(item, Item::Control | Item::Clock) {
             return;
-        };
+        }
         let (anchor_left, y) = if item == Item::Control {
             (
                 bar.right - ((320.0 + 8.0) * scale).round() as i32,
@@ -1367,12 +1384,14 @@ impl Bar {
                 bar.right - ((364.0 + 8.0) * scale).round() as i32,
                 bar.bottom + (6.0 * scale).round() as i32,
             )
-        } else {
+        } else if let Some(slot) = slot {
             let (left, _) = layout::highlight(slot);
             (
                 bar.left + (left * scale).round() as i32,
                 bar.bottom + (1.0 * scale).round() as i32,
             )
+        } else {
+            return;
         };
         let config = self.config.borrow();
         let mut look = theme::panel_look(
@@ -1446,6 +1465,7 @@ impl Bar {
                     open_settings,
                     tag,
                 )));
+                state.borrow_mut().set_liquid(look.floating);
                 let spec = state.borrow().spec();
                 *self.cc_panel.borrow_mut() = Some(state.clone());
                 system::brightness::probe_async(self.hwnd, WM_BRIGHTNESS_READY);
@@ -2363,6 +2383,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.change(|v| v.lyric = line);
             LRESULT(0)
         }
+        pill::WM_OPEN_NC => {
+            // Jam di notch diklik: Notification Center di bar utama (sama seperti klik jam bar).
+            // Klik kedua menutup NC. Pill tidak mengaktifkan diri (WS_EX_NOACTIVATE), jadi panel tidak
+            // tertutup sendiri oleh klik itu: cek tag panel yang sedang terbuka.
+            let tag = tag_of(Item::Clock);
+            if tag.is_some() && menu::panel::open_tag() == tag {
+                menu::panel::close();
+            } else if !tag.is_some_and(menu::panel::recently_closed) {
+                bar.anchor_hwnd.set(bar.hwnd);
+                bar.open_panel(Item::Clock);
+            }
+            LRESULT(0)
+        }
         pill::WM_OPEN_SETTINGS => {
             let cfg = bar.config.borrow();
             crate::settings::open(bar.hwnd, WM_RELOAD_CONFIG, &bar.gpu, &cfg);
@@ -2520,6 +2553,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         // Logoff/shutdown: proses bisa dimatikan tanpa WM_DESTROY.
         WM_ENDSESSION if wparam.0 != 0 => {
+            system::suppress::stop();
+            system::trayui::restore_overflow();
             bar.secondaries.borrow_mut().clear();
             bar.appbar.remove();
             appbar::release();
@@ -2532,6 +2567,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.kill(TIMER_STATS);
             bar.kill(TIMER_WEATHER);
             system::suppress::stop();
+            system::trayui::restore_overflow();
             crate::settings::close();
             bar.kill(TIMER_REVEAL);
             bar.kill(TIMER_HIDE_POLL);

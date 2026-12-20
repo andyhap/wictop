@@ -45,6 +45,7 @@ lyrics = false        # lirik tersinkron di pemutar pill (bawaan mati)
 hide_windows_osd = true     # sembunyikan OSD volume & kecerahan bawaan Windows selama wictop jalan
 hide_windows_toasts = true  # sembunyikan popup toast bawaan Windows (semua notifikasi tetap masuk wictop)
 style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
+clock = "notch"       # "notch" = jam di notch (hanya gaya "notch"; monitor lain tetap di bar) | "bar"
 open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
 color = "#000000"
 opacity = 1.0
@@ -89,7 +90,7 @@ bluetooth = false     # ikon & panel Bluetooth di bar (bawaan mati)
 focus = "when_active" # ikon Focus di bar: "always" | "when_active" (bawaan) | "off"
 weather = false       # ikon & panel Cuaca (memakai internet Open-Meteo; bawaan mati)
 lyrics = false        # baris lirik di bar saat lagu diputar (bawaan mati)
-tray_icons = "hidden" # ikon tray aplikasi: "hidden" (klik kanan Control Center) | "grouped" (tombol » di bar)
+tray_icons = "grouped" # aplikasi latar (tray): "grouped" (tombol di bar, klik = dropdown) | "hidden" (klik kanan Control Center)
 search = true
 control_center = true
 privacy = true        # titik hijau (kamera) / oranye (mikrofon) saat dipakai

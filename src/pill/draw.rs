@@ -40,6 +40,7 @@ use crate::bar::battery::Status;
 use crate::bar::privacy::Privacy;
 use crate::config::{Rgb, Text};
 use crate::render::{color, font_family};
+use crate::system::tray::TrayIcon;
 
 const ICON_VOLUME: &str = "\u{E767}";
 const ICON_MUTE: &str = "\u{E74F}";
@@ -94,10 +95,13 @@ pub enum Hit {
     TimerAdd,
     ClipRow(usize),
     ShelfItem(usize),
+    /// Jam (notch tertutup atau beranda panel): buka Notification Center.
+    Clock,
 }
 
 pub struct Fonts {
     title: IDWriteTextFormat,
+    title_center: IDWriteTextFormat,
     body: IDWriteTextFormat,
     body_center: IDWriteTextFormat,
     small: IDWriteTextFormat,
@@ -149,6 +153,7 @@ impl Fonts {
             let center = DWRITE_TEXT_ALIGNMENT_CENTER;
             Ok(Self {
                 title: format(&family, semi, 12.5, leading)?,
+                title_center: format(&family, semi, 12.5, center)?,
                 body: format(&family, normal, 11.5, leading)?,
                 body_center: format(&family, normal, 11.5, center)?,
                 small: format(&family, normal, 10.5, leading)?,
@@ -165,6 +170,11 @@ impl Fonts {
             })
         }
     }
+}
+
+/// Rentang x jam di notch saat Media: di antara sampul (kiri) dan equalizer (kanan).
+pub fn clock_span(x: f32, cw: f32) -> (f32, f32) {
+    (x + 30.0, (x + cw - 30.0).max(x + 30.0))
 }
 
 /// Isi satu keadaan dalam peralihan (lama atau baru).
@@ -219,12 +229,16 @@ pub struct Scene<'a> {
     pub sysmon: &'a SysMon,
     pub lyrics_on: bool,
     pub lyric: Option<&'a str>,
+    /// Jam bar yang dipindah ke notch: (lengkap untuk Idle, pendek untuk Media).
+    pub bar_clock: Option<&'a (String, String)>,
 }
 
 /// Sampul album sebagai brush, dibuat sekali per lagu.
 #[derive(Default)]
 pub struct Cache {
     art: Option<(usize, ID2D1BitmapBrush)>,
+    /// Logo aplikasi banner notifikasi terakhir (kunci = alamat piksel).
+    logo: Option<(usize, ID2D1BitmapBrush)>,
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
@@ -483,6 +497,34 @@ impl Painter<'_> {
     }
 
     /// Sampul album bersudut bulat, atau kotak bernot kalau tidak ada.
+    /// Logo aplikasi (PBGRA persegi) di `r` dengan sudut membulat; false bila gagal.
+    fn logo(&self, cache: &mut Cache, icon: &TrayIcon, r: D2D_RECT_F, radius: f32) -> bool {
+        let key = Arc::as_ptr(&icon.pixels) as *const u8 as usize;
+        if cache.logo.as_ref().map(|c| c.0) != Some(key) {
+            cache.logo = bitmap_brush(self.dc, &icon.pixels, icon.size)
+                .ok()
+                .map(|b| (key, b));
+        }
+        let Some((_, brush)) = &cache.logo else {
+            return false;
+        };
+        let s = (r.right - r.left) / icon.size as f32;
+        // SAFETY: brush dibuat dari perangkat yang sama dengan dc.
+        unsafe {
+            brush.SetTransform(&Matrix3x2 {
+                M11: s,
+                M12: 0.0,
+                M21: 0.0,
+                M22: s,
+                M31: r.left,
+                M32: r.top,
+            });
+            brush.SetOpacity(self.fade);
+            self.dc.FillRoundedRectangle(&round(r, radius), brush);
+        }
+        true
+    }
+
     fn art(&self, cache: &mut Cache, track: Option<&Track>, r: D2D_RECT_F, radius: f32) {
         if let Some(pixels) = track.and_then(|t| t.art.as_ref()) {
             let key = Arc::as_ptr(pixels) as usize;
@@ -572,6 +614,10 @@ impl Painter<'_> {
 }
 
 fn art_brush(dc: &ID2D1DeviceContext, pixels: &[u8]) -> Result<ID2D1BitmapBrush> {
+    bitmap_brush(dc, pixels, ART)
+}
+
+fn bitmap_brush(dc: &ID2D1DeviceContext, pixels: &[u8], side: u32) -> Result<ID2D1BitmapBrush> {
     let properties = D2D1_BITMAP_PROPERTIES {
         pixelFormat: D2D1_PIXEL_FORMAT {
             format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -581,14 +627,14 @@ fn art_brush(dc: &ID2D1DeviceContext, pixels: &[u8]) -> Result<ID2D1BitmapBrush>
         dpiY: 96.0,
     };
     let size = D2D_SIZE_U {
-        width: ART,
-        height: ART,
+        width: side,
+        height: side,
     };
-    // SAFETY: buffer seukuran ART×ART×4.
+    // SAFETY: buffer seukuran side×side×4.
     unsafe {
         let target = dc.cast::<ID2D1RenderTarget>()?;
         let bitmap =
-            target.CreateBitmap(size, Some(pixels.as_ptr().cast()), ART * 4, &properties)?;
+            target.CreateBitmap(size, Some(pixels.as_ptr().cast()), side * 4, &properties)?;
         target.CreateBitmapBrush(&bitmap, None, None)
     }
 }
@@ -695,7 +741,16 @@ fn content(
     let cw = (a.w - priv_pad).max(0.0);
     match mode {
         Mode::Hidden => {}
-        Mode::Idle => {}
+        Mode::Idle => {
+            if let Some((full, _)) = s.bar_clock {
+                p.text(
+                    full,
+                    &fonts.title_center,
+                    rect(a.x + 6.0, a.y, (cw - 12.0).max(0.0), a.h),
+                    0.95,
+                );
+            }
+        }
         Mode::Timer => {
             let prog = s.timer.progress(s.now_ms);
             p.ring(a.x + 15.0, middle, 6.0, 2.0, prog, ORANGE);
@@ -716,6 +771,11 @@ fn content(
                 4.0,
             );
             p.equalizer(a.x + cw - 22.5, middle, 12.0, s.bars, s.tint);
+            // Jam tetap terlihat saat musik diputar: di antara sampul dan equalizer.
+            if let Some((_, short)) = s.bar_clock {
+                let (l, r) = clock_span(a.x, cw);
+                p.text(short, &fonts.title_center, rect(l, a.y, r - l, a.h), 0.95);
+            }
         }
         Mode::Volume => {
             p.text(speaker, &fonts.icon, rect(a.x + 10.0, a.y, 18.0, a.h), 1.0);
@@ -794,10 +854,35 @@ fn content(
             );
         }
         Mode::Notice => {
+            // Notch: strip setinggi bar di atas isi jangan kosong (permintaan pengguna): jadikan
+            // kepala banner seperti macOS/iOS: nama aplikasi kiri, "now" kanan.
+            if let Some(h) = s.notch_header {
+                let head = rect(a.x + 16.0, h.y, (a.w - 32.0).max(0.0), h.h);
+                let app = if s.notice.app.is_empty() {
+                    "Notification"
+                } else {
+                    s.notice.app.as_str()
+                };
+                p.text(
+                    app,
+                    &fonts.small,
+                    rect(head.left, head.top, (a.w - 80.0).max(0.0), h.h),
+                    0.6,
+                );
+                p.text("now", &fonts.small_right, head, 0.5);
+            }
             let y = a.y + ((a.h - 54.0) / 2.0).max(0.0);
             let icon = rect(a.x + 12.0, y + 11.0, 32.0, 32.0);
-            p.fill(icon, 16.0, fonts.color, 0.14);
-            p.text(ICON_BELL, &fonts.icon, icon, 1.0);
+            // Logo aplikasi pengirim bila Windows menyediakannya; selain itu lonceng.
+            let drawn = s
+                .notice
+                .icon
+                .as_ref()
+                .is_some_and(|ic| p.logo(cache, ic, icon, 7.5));
+            if !drawn {
+                p.fill(icon, 16.0, fonts.color, 0.14);
+                p.text(ICON_BELL, &fonts.icon, icon, 1.0);
+            }
             let w = a.w - 66.0;
             p.text(
                 &s.notice.title,
@@ -1081,6 +1166,7 @@ fn draw_home(
         }
         None => {
             let (time, date) = s.clock;
+            hits.push((Hit::Clock, rect(x + 16.0, y, w * 0.6, 58.0)));
             p.text(time, &fonts.large, rect(x + 16.0, y, w * 0.6, 42.0), 1.0);
             p.text(
                 date,

@@ -2,7 +2,7 @@
 //! paket MSIX) dan mengambil daftarnya lewat RPC cukup mahal, jadi yang dicek tiap detik hanya penghitung
 //! perubahan SQLite milik database notifikasi (48 byte); daftar diambil kalau penghitung itu berubah.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows::core::Result;
+use windows::core::{Interface, Result};
+use windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
+
+use crate::system::tray::TrayIcon;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::UI::Notifications::Management::{
     UserNotificationListener as Listener, UserNotificationListenerAccessStatus as Access,
@@ -34,6 +37,64 @@ pub struct NoticeItem {
     pub title: String,
     pub body: String,
     pub time: i64,
+    /// Logo aplikasi pengirim (dari Windows, di-cache per aplikasi).
+    pub icon: Option<TrayIcon>,
+}
+
+/// Ukuran logo aplikasi hasil decode (ikon kartu 34 pt hingga skala 150%).
+pub const LOGO_PX: u32 = 56;
+
+/// Logo per aplikasi (kunci AppUserModelId/nama); `None` = sudah dicoba dan tidak ada.
+static LOGOS: Mutex<Option<HashMap<String, Option<TrayIcon>>>> = Mutex::new(None);
+/// Logo daftar notifikasi baru dimuat setelah Notification Center pertama kali dibuka: memuat ikon
+/// shell menarik DLL shell/codec (~5 MB privat) yang tidak perlu selama NC belum pernah dilihat.
+static WANT_LOGOS: AtomicBool = AtomicBool::new(false);
+/// Minta pembaca membaca ulang daftar segera (tanpa menunggu perubahan database).
+static FORCE_READ: AtomicBool = AtomicBool::new(false);
+
+/// Dipanggil saat Notification Center dibuka.
+pub fn want_logos() {
+    if !WANT_LOGOS.swap(true, Ordering::Relaxed) {
+        FORCE_READ.store(true, Ordering::Relaxed);
+    }
+}
+
+fn logo(n: &UserNotification, fallback_key: &str) -> Option<TrayIcon> {
+    let info = n.AppInfo().ok()?;
+    let key = info
+        .AppUserModelId()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|_| fallback_key.to_string());
+    if let Some(hit) = LOGOS
+        .lock()
+        .ok()?
+        .get_or_insert_with(HashMap::new)
+        .get(&key)
+    {
+        return hit.clone();
+    }
+    let size = windows::Foundation::Size {
+        Width: LOGO_PX as f32,
+        Height: LOGO_PX as f32,
+    };
+    // Ikon shell dulu (berlaku juga untuk aplikasi Win32 seperti Discord/PowerShell yang tidak
+    // punya logo paket), lalu logo paket sebagai cadangan.
+    let icon = crate::system::tray::shell_app_icon(&key, LOGO_PX).or_else(|| {
+        info.DisplayInfo()
+            .and_then(|d| d.GetLogo(size))
+            .and_then(|r| r.OpenReadAsync()?.get())
+            .ok()
+            .and_then(|s| {
+                let s: windows::Storage::Streams::IRandomAccessStream = s.cast().ok()?;
+                // SAFETY: COM sudah aktif di thread pembaca notifikasi.
+                let stream = unsafe { CreateStreamOverRandomAccessStream(&s) }.ok()?;
+                crate::system::tray::decode_istream(&stream, LOGO_PX)
+            })
+    });
+    if let Ok(mut g) = LOGOS.lock() {
+        g.get_or_insert_with(HashMap::new).insert(key, icon.clone());
+    }
+    icon
 }
 
 #[derive(Clone, Debug, Default)]
@@ -98,6 +159,10 @@ const BLIND_TICKS: u32 = 3;
 pub struct Notice {
     pub title: String,
     pub body: String,
+    /// Nama aplikasi pengirim (kosong kalau tidak diketahui).
+    pub app: String,
+    /// Logo aplikasi pengirim.
+    pub icon: Option<TrayIcon>,
 }
 
 pub struct Notices {
@@ -141,7 +206,11 @@ impl Notices {
                     BLIND_TICKS
                 };
                 ticks += 1;
-                if now == last && ticks < due && seen.is_some() {
+                if now == last
+                    && ticks < due
+                    && seen.is_some()
+                    && !FORCE_READ.swap(false, Ordering::Relaxed)
+                {
                     std::thread::sleep(TICK);
                     continue;
                 }
@@ -153,7 +222,10 @@ impl Notices {
                     .and_then(|op| op.get())
                 {
                     let all: Vec<UserNotification> = list.into_iter().collect();
-                    let mut items: Vec<NoticeItem> = all.iter().filter_map(read_item).collect();
+                    let mut items: Vec<NoticeItem> = all
+                        .iter()
+                        .filter_map(|n| read_item(n, WANT_LOGOS.load(Ordering::Relaxed)))
+                        .collect();
                     items.sort_by_key(|a| std::cmp::Reverse(a.time));
                     if let Ok(mut g) = SNAPSHOT.lock() {
                         g.access = NoticeAccess::Allowed;
@@ -209,18 +281,21 @@ fn access() -> Result<Listener> {
 
 /// Teks pertama jadi judul, sisanya isi. Tanpa teks: nama aplikasinya.
 fn read(n: &UserNotification) -> Result<Notice> {
-    let item = read_item(n).ok_or_else(windows::core::Error::empty)?;
+    // Banner notch selalu memakai logo.
+    let item = read_item(n, true).ok_or_else(windows::core::Error::empty)?;
     Ok(Notice {
         title: item.title,
         body: if item.body.is_empty() {
-            item.app
+            item.app.clone()
         } else {
             item.body
         },
+        app: item.app,
+        icon: item.icon,
     })
 }
 
-fn read_item(n: &UserNotification) -> Option<NoticeItem> {
+fn read_item(n: &UserNotification, with_logo: bool) -> Option<NoticeItem> {
     let id = n.Id().ok()?;
     let time = n.CreationTime().map(|t| t.UniversalTime).unwrap_or(0);
     let app = n
@@ -245,11 +320,13 @@ fn read_item(n: &UserNotification) -> Option<NoticeItem> {
         Some((title, rest)) => (title.clone(), rest.join(" ")),
         None => (app.clone(), String::new()),
     };
+    let icon = if with_logo { logo(n, &app) } else { None };
     Some(NoticeItem {
         id,
         app,
         title,
         body,
         time,
+        icon,
     })
 }

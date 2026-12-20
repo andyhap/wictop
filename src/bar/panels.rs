@@ -8,13 +8,14 @@ use windows::Devices::Radios::RadioKind;
 use super::{app, battery, clock, volume};
 use crate::config::{TempUnit, Weather as WeatherCfg};
 use crate::menu::panel::{Event, Outcome};
-use crate::menu::widgets::{CcConnRow, CcSmallTile, PanelSpec, WeatherHourCell, Widget};
+use crate::menu::widgets::{CcConnRow, CcMedia, CcSmallTile, PanelSpec, WeatherHourCell, Widget};
 use crate::pill::notices::{self, NoticeAccess, NoticeSnapshot};
 use crate::pill::{self, MediaSummary};
 use crate::system::audio::{AppSession, OutputDevice, Volume};
 use crate::system::brightness::{self, MonitorBrightness};
 use crate::system::radios::{self, BtState, RadioPower, WifiState};
 use crate::system::tray::{self, TrayApp};
+use crate::system::trayui;
 use crate::system::weather::{self, WeatherData};
 use crate::system::{self, Notify};
 
@@ -51,7 +52,8 @@ const ICON_BT: &str = "\u{E702}";
 const ICON_AIRDROP: &str = "\u{E704}";
 const ICON_STAGE: &str = "\u{E737}";
 const ICON_MIRROR: &str = "\u{E7F4}";
-const ICON_DARK_MODE: &str = "\u{E708}";
+const ICON_DARK_MODE: &str = "\u{E7A1}";
+const ICON_SCREENSHOT: &str = "\u{E722}";
 const ICON_NIGHT_SHIFT: &str = "\u{E793}";
 const ICON_FOCUS_DND: &str = "\u{E708}";
 const ICON_FOCUS_WORK: &str = "\u{E821}";
@@ -81,6 +83,7 @@ const ID_CC_DARK_MODE: u32 = 1019;
 const ID_CC_NIGHT_SHIFT: u32 = 1020;
 const ID_CC_DISPLAY_SETTINGS: u32 = 1021;
 const ID_CC_FOCUS_SETTINGS: u32 = 1022;
+const ID_CC_MEDIA_PREV: u32 = 1023;
 const ID_CC_FOCUS_DND: u32 = 1030;
 const ID_CC_FOCUS_WORK: u32 = 1031;
 const ID_CC_FOCUS_SLEEP: u32 = 1032;
@@ -680,6 +683,8 @@ pub struct ControlCenterPanel {
     notify: Notify,
     open_settings: Notify,
     tag: usize,
+    /// Tahoe/Golden Gate: halaman utama memakai kisi modul kaca (`CcGrid`).
+    liquid: bool,
 }
 
 impl ControlCenterPanel {
@@ -705,7 +710,13 @@ impl ControlCenterPanel {
             notify,
             open_settings,
             tag,
+            liquid: false,
         }
+    }
+
+    /// Pakai tata letak Tahoe/Golden Gate untuk halaman utama.
+    pub fn set_liquid(&mut self, liquid: bool) {
+        self.liquid = liquid;
     }
 
     pub fn focus(&self) -> FocusMode {
@@ -813,6 +824,15 @@ impl ControlCenterPanel {
     }
 
     fn main_spec(&self) -> PanelSpec {
+        let spec = self.sequoia_main_spec();
+        if self.liquid {
+            liquid_main_spec(spec, self.dark_mode)
+        } else {
+            spec
+        }
+    }
+
+    fn sequoia_main_spec(&self) -> PanelSpec {
         let (bright_val, bright_status, bright_enabled) = self.primary_brightness();
         let (vol, muted) = self
             .volume
@@ -875,13 +895,13 @@ impl ControlCenterPanel {
                     left_small: CcSmallTile {
                         id: ID_CC_STAGE,
                         icon: ICON_STAGE,
-                        label: "Stage".into(),
+                        label: "Stage Manager".into(),
                         active: false,
                     },
                     right_small: CcSmallTile {
                         id: ID_CC_MIRROR,
                         icon: ICON_MIRROR,
-                        label: "Mirror".into(),
+                        label: "Screen Mirroring".into(),
                         active: false,
                     },
                 },
@@ -1314,6 +1334,10 @@ impl ControlCenterPanel {
                 pill::media_next();
                 Outcome::Keep
             }
+            Event::Click(ID_CC_MEDIA_PREV) => {
+                pill::media_previous();
+                Outcome::Keep
+            }
             Event::Click(ID_CC_EDIT) => {
                 self.open_settings.post(0);
                 Outcome::Close
@@ -1673,6 +1697,7 @@ pub struct NotificationCenterPanel {
 
 impl NotificationCenterPanel {
     pub fn new() -> Self {
+        notices::want_logos();
         let mut s = Self {
             snap: notices::snapshot(),
             expanded_app: None,
@@ -1760,6 +1785,8 @@ impl NotificationCenterPanel {
                         app: n.app.clone(),
                         title: n.title.clone(),
                         body: n.body.clone(),
+                        time: relative_time(n.time, unix_now()),
+                        icon: n.icon.clone(),
                         stack_count: 1,
                     });
                 }
@@ -1789,6 +1816,8 @@ impl NotificationCenterPanel {
                         app: n.app.clone(),
                         title: n.title.clone(),
                         body: n.body.clone(),
+                        time: relative_time(n.time, unix_now()),
+                        icon: n.icon.clone(),
                         stack_count: count,
                     });
                 }
@@ -1867,6 +1896,29 @@ impl NotificationCenterPanel {
     }
 }
 
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Waktu notifikasi gaya macOS: "now", "5m ago", "3h ago", lalu "Yesterday" / jumlah hari.
+/// `ticks` = UniversalTime WinRT (100 ns sejak 1601), `now` = detik Unix.
+fn relative_time(ticks: i64, now: i64) -> String {
+    if ticks <= 0 {
+        return String::new();
+    }
+    let secs = ticks / 10_000_000 - 11_644_473_600;
+    let age = (now - secs).max(0);
+    match age {
+        0..60 => "now".into(),
+        60..3_600 => format!("{}m ago", age / 60),
+        3_600..86_400 => format!("{}h ago", age / 3_600),
+        86_400..172_800 => "Yesterday".into(),
+        _ => format!("{}d ago", age / 86_400),
+    }
+}
+
 /// Panel overflow ikon tray (`»` di bar saat `[items] tray_icons = "grouped"`).
 pub struct TrayPanel {
     apps: Vec<TrayApp>,
@@ -1889,13 +1941,29 @@ impl TrayPanel {
                 system::open("ms-settings:taskbar", None);
                 Outcome::Close
             }
-            Event::Click(id) if id >= ID_TRAY_APP_BASE => {
+            Event::Click(id) | Event::RightClick(id) if id >= ID_TRAY_APP_BASE => {
                 let idx = (id - ID_TRAY_APP_BASE) as usize;
-                if let Some(app) = self.apps.get(idx) {
-                    tray::activate(app);
-                    return Outcome::Close;
-                }
-                Outcome::Keep
+                let Some(app) = self.apps.get(idx).cloned() else {
+                    return Outcome::Keep;
+                };
+                let action = if matches!(ev, Event::RightClick(_)) {
+                    trayui::Action::Right
+                } else {
+                    trayui::Action::Left
+                };
+                // UIA memblokir hingga ~1 s dan butuh loop pesan sendiri: jalankan di thread pekerja
+                // setelah dropdown tertutup (menu konteks aplikasi butuh fokus).
+                let _ = std::thread::Builder::new()
+                    .name("wictop-tray-action".into())
+                    .spawn(move || {
+                        let out = trayui::perform(&app.hints(), action);
+                        // Ikon tidak terjangkau lewat area notifikasi: klik kiri tetap membuka
+                        // jendela/exe aplikasi; klik kanan tidak punya padanan yang jujur.
+                        if out == trayui::Outcome::NotFound && action == trayui::Action::Left {
+                            tray::activate(&app);
+                        }
+                    });
+                Outcome::Close
             }
             _ => Outcome::Keep,
         }
@@ -1904,7 +1972,7 @@ impl TrayPanel {
 
 pub fn tray_spec(apps: &[TrayApp]) -> PanelSpec {
     let mut widgets = vec![Widget::Title {
-        label: "Tray Apps".into(),
+        label: "Background Apps".into(),
         right: if apps.is_empty() {
             String::new()
         } else {
@@ -1917,12 +1985,11 @@ pub fn tray_spec(apps: &[TrayApp]) -> PanelSpec {
             text: "No background tray apps".into(),
         });
     } else {
-        for (i, app) in apps.iter().take(12).enumerate() {
-            widgets.push(Widget::CircleRow {
+        for (i, app) in apps.iter().take(16).enumerate() {
+            widgets.push(Widget::TrayRow {
                 id: ID_TRAY_APP_BASE + i as u32,
                 label: app.name.clone(),
-                icon: "\u{E737}",
-                active: false,
+                icon: app.icon.clone(),
             });
         }
     }
@@ -1940,6 +2007,106 @@ pub fn tray_spec(apps: &[TrayApp]) -> PanelSpec {
         bottom_pad: 6.0,
         widgets,
         enter_id: None,
+    }
+}
+
+/// Tata letak Pusat Kontrol Tahoe/Golden Gate dari isi Sequoia yang sama: kisi
+/// kapsul + Now Playing persegi + tombol bulat + Focus, lalu Display, Sound, dan "Edit Controls".
+fn liquid_main_spec(spec: PanelSpec, dark_mode: bool) -> PanelSpec {
+    let mut grid = None;
+    let mut media = None;
+    let mut sliders = Vec::new();
+    for w in spec.widgets {
+        match w {
+            Widget::CcTopRow {
+                conn,
+                focus_id,
+                focus_active,
+                left_small,
+                right_small,
+                ..
+            } => grid = Some((conn, focus_id, focus_active, left_small, right_small)),
+            Widget::CcMediaTile {
+                title,
+                artist,
+                playing,
+                play_id,
+                next_id,
+                tint,
+            } => {
+                media = Some(CcMedia {
+                    title,
+                    artist,
+                    playing,
+                    prev_id: if play_id != 0 { ID_CC_MEDIA_PREV } else { 0 },
+                    play_id,
+                    next_id,
+                    tint,
+                })
+            }
+            Widget::CcSliderTile { .. } => sliders.push(w),
+            _ => {}
+        }
+    }
+    let mut widgets = Vec::new();
+    if let Some((conn, focus_id, focus_active, stage, mirror)) = grid {
+        widgets.push(Widget::CcGrid {
+            conn,
+            media: media.unwrap_or(CcMedia {
+                title: String::new(),
+                artist: String::new(),
+                playing: false,
+                prev_id: 0,
+                play_id: 0,
+                next_id: 0,
+                tint: None,
+            }),
+            circles: Box::new([
+                stage,
+                mirror,
+                CcSmallTile {
+                    id: ID_CC_DARK_MODE,
+                    icon: ICON_DARK_MODE,
+                    label: "Dark Mode".into(),
+                    active: dark_mode,
+                },
+                CcSmallTile {
+                    id: ID_CC_SCREENSHOT,
+                    icon: ICON_SCREENSHOT,
+                    label: "Screenshot".into(),
+                    active: false,
+                },
+            ]),
+            focus_id,
+            focus_active,
+        });
+    }
+    widgets.extend(sliders);
+    widgets.push(Widget::CcEditButton {
+        id: ID_CC_EDIT,
+        label: "Edit Controls".into(),
+    });
+    PanelSpec {
+        width: 310.0,
+        widgets,
+        ..spec
+    }
+}
+
+#[cfg(test)]
+mod relative_time_tests {
+    use super::relative_time;
+
+    #[test]
+    fn notification_ages_read_like_macos() {
+        let now = 1_766_300_000; // detik Unix
+        let at = |age: i64| (now - age + 11_644_473_600) * 10_000_000;
+        assert_eq!(relative_time(at(5), now), "now");
+        assert_eq!(relative_time(at(5 * 60), now), "5m ago");
+        assert_eq!(relative_time(at(3 * 3600), now), "3h ago");
+        assert_eq!(relative_time(at(30 * 3600), now), "Yesterday");
+        assert_eq!(relative_time(at(4 * 86_400), now), "4d ago");
+        assert_eq!(relative_time(0, now), "");
     }
 }
 

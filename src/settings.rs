@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -29,11 +29,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_numerics::Vector2;
 
 use crate::autostart;
 use crate::config::{
-    Backdrop, Config, FocusVisibility, LookStyle, PillStyle, Rgb, TempUnit, Theme as CfgTheme,
-    TrayMode,
+    Backdrop, ClockPlace, Config, FocusVisibility, LookStyle, PillStyle, Rgb, TempUnit,
+    Theme as CfgTheme, TrayMode,
 };
 use crate::frame;
 use crate::pill::spring::Spring;
@@ -49,6 +50,15 @@ const PAD: f32 = 20.0;
 const GROUP_RADIUS: f32 = 8.0;
 const GROUP_GAP: f32 = 11.0;
 const ROW_H: f32 = 42.0;
+/// Baris pemilih gaya: judul + tiga kartu pratinjau dengan label.
+const PICKER_ROW_H: f32 = 168.0;
+const PICKER_GAP: f32 = 12.0;
+const PREVIEW_RADIUS: f32 = 8.0;
+const LOOKS: [(LookStyle, &str); 3] = [
+    (LookStyle::Sequoia, "Sequoia"),
+    (LookStyle::Tahoe, "Tahoe"),
+    (LookStyle::GoldenGate, "Golden Gate"),
+];
 const TOGGLE_W: f32 = 38.0;
 const TOGGLE_H: f32 = 22.0;
 
@@ -84,6 +94,10 @@ enum Control {
         on: bool,
     },
     OpenConfig,
+    /// Tiga kartu pratinjau gaya visual; klik kartu memilih gaya itu.
+    LookPicker {
+        current: LookStyle,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +224,9 @@ struct State {
     dark: bool,
     accent: Rgb,
     config: Config,
+    /// Baris halaman aktif; dibangun ulang hanya saat halaman, config, atau autostart berubah
+    /// (bukan tiap frame animasi: halaman General membaca registry autostart).
+    groups: Vec<SettingGroup>,
     /// Animasi halus: posisi pil sidebar, fade+slide halaman, posisi tiap sakelar, pulse tombol cycle.
     sidebar_y: Spring,
     page_anim: f32,
@@ -320,6 +337,7 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
         dark,
         accent: sys_theme.accent,
         config: fresh,
+        groups: Vec::new(),
         sidebar_y: Spring::at(70.0),
         page_anim: 1.0,
         toggles: HashMap::new(),
@@ -328,6 +346,7 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
         last_tick: 0.0,
     }));
     WINDOW.with(|w| *w.borrow_mut() = Some(state.clone()));
+    state.borrow_mut().refresh_groups();
     state.borrow_mut().paint();
 }
 
@@ -365,7 +384,11 @@ impl State {
         (pw as f32 / s, ph as f32 / s, pw, ph)
     }
 
-    fn groups(&self) -> Vec<SettingGroup> {
+    fn refresh_groups(&mut self) {
+        self.groups = self.build_groups();
+    }
+
+    fn build_groups(&self) -> Vec<SettingGroup> {
         let c = &self.config;
         match self.page {
             Page::Bar => vec![
@@ -574,6 +597,24 @@ impl State {
                                 },
                             },
                         },
+                        SettingRow {
+                            title: "Clock Position",
+                            subtitle: "Show the clock in the notch (Notch style only) or the bar",
+                            control: match c.pill.clock {
+                                ClockPlace::Notch => Control::Cycle {
+                                    label: "Notch",
+                                    next_toml: "\"bar\"",
+                                    section: "pill",
+                                    key: "clock",
+                                },
+                                ClockPlace::Bar => Control::Cycle {
+                                    label: "Bar",
+                                    next_toml: "\"notch\"",
+                                    section: "pill",
+                                    key: "clock",
+                                },
+                            },
+                        },
                         toggle_row(
                             "Open on Hover",
                             "Expand panel after hovering 200 ms",
@@ -698,25 +739,8 @@ impl State {
                     SettingRow {
                         title: "Visual Style",
                         subtitle: "Sequoia, Tahoe (clear Liquid Glass) or Golden Gate (frosted)",
-                        control: match c.appearance.look {
-                            LookStyle::Sequoia => Control::Cycle {
-                                label: "Sequoia",
-                                next_toml: "\"tahoe\"",
-                                section: "appearance",
-                                key: "look",
-                            },
-                            LookStyle::Tahoe => Control::Cycle {
-                                label: "Tahoe",
-                                next_toml: "\"golden_gate\"",
-                                section: "appearance",
-                                key: "look",
-                            },
-                            LookStyle::GoldenGate => Control::Cycle {
-                                label: "Golden Gate",
-                                next_toml: "\"sequoia\"",
-                                section: "appearance",
-                                key: "look",
-                            },
+                        control: Control::LookPicker {
+                            current: c.appearance.look,
                         },
                     },
                     SettingRow {
@@ -900,8 +924,7 @@ impl State {
         }
 
         // 4. Animasi posisi sakelar (0 <-> 1 dalam ~165 ms).
-        let groups = self.groups();
-        for g in &groups {
+        for g in &self.groups {
             for row in &g.rows {
                 if let Some((key, on)) = toggle_key_state(&row.control) {
                     let target = if on { 1.0 } else { 0.0 };
@@ -933,9 +956,11 @@ impl State {
             }
         });
 
+        trace::tick();
         if !busy {
             self.animating = false;
             frame::stop(self.hwnd);
+            trace::flush();
         }
         self.paint();
     }
@@ -964,8 +989,16 @@ impl State {
                     .entry("autostart".into())
                     .or_insert(if on { 1.0 } else { 0.0 });
                 let _ = autostart::set(!on);
+                self.refresh_groups();
                 self.start_anim();
                 self.paint();
+            }
+            Control::LookPicker { current } => {
+                if current != self.config.appearance.look {
+                    self.pulses.insert("appearance.look".into(), 1.0);
+                    self.write_and_reload("appearance", "look", look_toml(current));
+                    self.start_anim();
+                }
             }
             Control::OpenConfig => {
                 self.pulses.insert("open_config".into(), 1.0);
@@ -987,6 +1020,7 @@ impl State {
                 let sys_theme = theme::read(fresh.appearance.theme);
                 self.dark = sys_theme.dark;
                 self.config = fresh;
+                self.refresh_groups();
                 // SAFETY: jendela milik kita.
                 unsafe {
                     let dm = BOOL::from(self.dark);
@@ -1004,13 +1038,18 @@ impl State {
     }
 
     fn paint(&mut self) {
+        let t0 = std::time::Instant::now();
+        self.paint_inner();
+        trace::paint(t0.elapsed());
+    }
+
+    fn paint_inner(&mut self) {
         let (w, h, pw, ph) = self.client_size();
         let scale = self.scale();
         if self.canvas.is_none() {
             self.canvas = Canvas::new(&self.gpu, self.hwnd).ok();
         }
-        let groups = self.groups();
-        for g in &groups {
+        for g in &self.groups {
             for row in &g.rows {
                 if let Some((key, on)) = toggle_key_state(&row.control) {
                     self.toggles
@@ -1049,7 +1088,7 @@ impl State {
                         page_anim,
                         toggles,
                         pulses,
-                        &groups,
+                        &self.groups,
                         &mut hits,
                         &mut total_h,
                     )
@@ -1089,6 +1128,7 @@ impl State {
             HitKind::Page(p) => {
                 if self.page != p {
                     self.page = p;
+                    self.refresh_groups();
                     self.scroll = 0.0;
                     self.scroll_target = 0.0;
                     self.page_anim = 0.0;
@@ -1129,6 +1169,78 @@ fn toggle_key_state(ctrl: &Control) -> Option<(String, bool)> {
         Control::Toggle { on, section, key } => Some((format!("{section}.{key}"), *on)),
         Control::Autostart { on } => Some(("autostart".into(), *on)),
         _ => None,
+    }
+}
+
+/// Ukur biaya paint Settings (`WICTOP_SETTINGS_TRACE=1` → `%TEMP%\\wictop-settings-trace.log`):
+/// jumlah tick animasi, jumlah paint, rata-rata dan maksimum durasi paint per sesi animasi.
+mod trace {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    static TICKS: AtomicU64 = AtomicU64::new(0);
+    static PAINTS: AtomicU64 = AtomicU64::new(0);
+    static TOTAL_US: AtomicU64 = AtomicU64::new(0);
+    static MAX_US: AtomicU64 = AtomicU64::new(0);
+
+    fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("WICTOP_SETTINGS_TRACE").is_some())
+    }
+
+    pub fn tick() {
+        if on() {
+            TICKS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn paint(d: Duration) {
+        if on() {
+            let us = d.as_micros() as u64;
+            PAINTS.fetch_add(1, Ordering::Relaxed);
+            TOTAL_US.fetch_add(us, Ordering::Relaxed);
+            MAX_US.fetch_max(us, Ordering::Relaxed);
+        }
+    }
+
+    pub fn flush() {
+        use std::io::Write;
+        if !on() {
+            return;
+        }
+        let ticks = TICKS.swap(0, Ordering::Relaxed);
+        let paints = PAINTS.swap(0, Ordering::Relaxed);
+        let total = TOTAL_US.swap(0, Ordering::Relaxed);
+        let max = MAX_US.swap(0, Ordering::Relaxed);
+        let path = std::env::temp_dir().join("wictop-settings-trace.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(
+                f,
+                "ticks={ticks} paints={paints} avg={}us max={max}us total={}ms",
+                total / paints.max(1),
+                total / 1000
+            );
+        }
+    }
+}
+
+fn row_height(ctrl: &Control) -> f32 {
+    match ctrl {
+        Control::LookPicker { .. } => PICKER_ROW_H,
+        _ => ROW_H,
+    }
+}
+
+fn look_toml(look: LookStyle) -> &'static str {
+    match look {
+        LookStyle::Sequoia => "\"sequoia\"",
+        LookStyle::Tahoe => "\"tahoe\"",
+        LookStyle::GoldenGate => "\"golden_gate\"",
     }
 }
 
@@ -1312,22 +1424,105 @@ fn draw_ui(
             );
             y += 22.0;
 
-            let gh = group.rows.len() as f32 * ROW_H;
+            let gh: f32 = group.rows.iter().map(|r| row_height(&r.control)).sum();
             let gr = rect(cx, y, cw, gh);
             brush.SetColor(&color(card_bg.0, card_bg.1 * page_ease));
             dc.FillRoundedRectangle(&rounded(gr, GROUP_RADIUS), &brush);
             brush.SetColor(&color(border.0, border.1 * page_ease));
             dc.DrawRoundedRectangle(&rounded(gr, GROUP_RADIUS), &brush, 1.0, None);
 
+            let mut ry = y;
             for (ri, row) in group.rows.iter().enumerate() {
-                let ry = y + ri as f32 * ROW_H;
                 if ri > 0 {
+                    ry += row_height(&group.rows[ri - 1].control);
                     brush.SetColor(&color(border.0, border.1 * page_ease));
                     dc.FillRectangle(&rect(cx + 14.0, ry, cw - 28.0, 1.0), &brush);
                 }
+                if let Control::LookPicker { current } = row.control {
+                    draw_text(
+                        dc,
+                        &brush,
+                        row.title,
+                        &fonts.row,
+                        rect(cx + 14.0, ry + 4.0, cw - 28.0, 18.0),
+                        text_a,
+                    );
+                    draw_text(
+                        dc,
+                        &brush,
+                        row.subtitle,
+                        &fonts.sub,
+                        rect(cx + 14.0, ry + 22.0, cw - 28.0, 15.0),
+                        muted_a,
+                    );
+                    let card_w = (cw - 28.0 - 2.0 * PICKER_GAP) / 3.0;
+                    let card_h = (card_w * 0.62).min(PICKER_ROW_H - 78.0);
+                    let pulse = pulses.get("appearance.look").copied().unwrap_or(0.0);
+                    for (k, (look, name)) in LOOKS.iter().enumerate() {
+                        let r = rect(
+                            cx + 14.0 + k as f32 * (card_w + PICKER_GAP),
+                            ry + 46.0,
+                            card_w,
+                            card_h,
+                        );
+                        let idx = hits.len();
+                        hits.push(HitItem {
+                            rect: rect(r.left - 4.0, r.top - 4.0, card_w + 8.0, card_h + 30.0),
+                            kind: HitKind::Control(Control::LookPicker { current: *look }),
+                        });
+                        let selected = *look == current;
+                        let hovered = hover_idx == Some(idx);
+                        // Kartu terpilih sedikit "membal" saat baru dipilih.
+                        let grow = if selected { pulse * 2.0 } else { 0.0 };
+                        let pr = rect(
+                            r.left - grow,
+                            r.top - grow,
+                            card_w + 2.0 * grow,
+                            card_h + 2.0 * grow,
+                        );
+                        draw_look_preview(dc, &brush, pr, *look, dark, accent, page_ease);
+                        if selected || hovered {
+                            let (c, a, wdt) = if selected {
+                                (accent, 1.0, 2.5)
+                            } else {
+                                (border.0, 0.35, 1.5)
+                            };
+                            brush.SetColor(&color(c, a * page_ease));
+                            dc.DrawRoundedRectangle(
+                                &rounded(
+                                    rect(
+                                        pr.left - 3.0,
+                                        pr.top - 3.0,
+                                        card_w + 2.0 * grow + 6.0,
+                                        card_h + 2.0 * grow + 6.0,
+                                    ),
+                                    PREVIEW_RADIUS + 3.0,
+                                ),
+                                &brush,
+                                wdt,
+                                None,
+                            );
+                        }
+                        draw_text(
+                            dc,
+                            &brush,
+                            name,
+                            &fonts.pill,
+                            rect(r.left, r.top + card_h + 6.0, card_w, 18.0),
+                            if selected {
+                                (accent, page_ease)
+                            } else {
+                                text_a
+                            },
+                        );
+                    }
+                    continue;
+                }
                 let ctrl_w = match &row.control {
                     Control::Toggle { .. } | Control::Autostart { .. } => TOGGLE_W,
-                    Control::Cycle { .. } | Control::OpenConfig => 112.0,
+                    Control::Cycle { .. } | Control::OpenConfig | Control::LookPicker { .. } => {
+                        112.0
+                    }
                 };
                 let ctrl_r = rect(
                     cx + cw - 14.0 - ctrl_w,
@@ -1418,6 +1613,7 @@ fn draw_ui(
                         }
                         draw_text(dc, &brush, label, &fonts.pill, pr, text_a);
                     }
+                    Control::LookPicker { .. } => {}
                     Control::OpenConfig => {
                         let pulse = pulses.get("open_config").copied().unwrap_or(0.0);
                         let shrink = pulse * 1.5;
@@ -1446,6 +1642,176 @@ fn draw_ui(
         dc.PopAxisAlignedClip();
     }
     Ok(())
+}
+
+/// Pratinjau mini satu gaya visual: desktop, bar, notch, dan panel Pusat Kontrol dengan material
+/// khas gaya itu (Sequoia: bar dan panel buram; Tahoe: bar tanpa latar dan ubin kaca bening yang
+/// melayang; Golden Gate: kaca frosted terang). Bentuk sederhana saja, tanpa gradien atau bitmap,
+/// supaya murah digambar tiap frame.
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_look_preview(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    r: D2D_RECT_F,
+    look: LookStyle,
+    dark: bool,
+    accent: Rgb,
+    ease: f32,
+) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let fill = |c: Rgb, a: f32, rr: D2D_RECT_F, rad: f32| {
+        brush.SetColor(&color(c, a * ease));
+        dc.FillRoundedRectangle(&rounded(rr, rad), brush);
+    };
+    let blob = |c: Rgb, a: f32, fx: f32, fy: f32, rx: f32, ry: f32| {
+        brush.SetColor(&color(c, a * ease));
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: Vector2 {
+                    X: r.left + fx * w,
+                    Y: r.top + fy * h,
+                },
+                radiusX: rx * w,
+                radiusY: ry * h,
+            },
+            brush,
+        );
+    };
+
+    // Desktop: warna dasar + dua bercak lembut (tetap di dalam kartu).
+    let white = Rgb(255, 255, 255);
+    let black = Rgb(0, 0, 0);
+    if dark {
+        fill(Rgb(28, 34, 58), 1.0, r, PREVIEW_RADIUS);
+        blob(Rgb(98, 70, 160), 0.55, 0.30, 0.62, 0.26, 0.30);
+        blob(Rgb(30, 120, 140), 0.45, 0.74, 0.70, 0.22, 0.24);
+    } else {
+        fill(Rgb(168, 196, 232), 1.0, r, PREVIEW_RADIUS);
+        blob(Rgb(236, 180, 200), 0.60, 0.30, 0.62, 0.26, 0.30);
+        blob(Rgb(150, 220, 210), 0.55, 0.74, 0.70, 0.22, 0.24);
+    }
+
+    // Bar menu.
+    let bar_h = (h * 0.11).max(7.0);
+    let bar = rect(r.left, r.top, w, bar_h);
+    let fg = if dark { white } else { black };
+    match look {
+        LookStyle::Sequoia => {
+            dc.PushAxisAlignedClip(&bar, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            if dark {
+                fill(black, 0.30, r, PREVIEW_RADIUS);
+            } else {
+                fill(white, 0.32, r, PREVIEW_RADIUS);
+            }
+            dc.PopAxisAlignedClip();
+        }
+        LookStyle::GoldenGate => {
+            dc.PushAxisAlignedClip(&bar, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            if dark {
+                fill(Rgb(64, 64, 70), 0.88, r, PREVIEW_RADIUS);
+            } else {
+                fill(white, 0.88, r, PREVIEW_RADIUS);
+            }
+            dc.PopAxisAlignedClip();
+        }
+        // Tahoe: bar tanpa latar, hanya isi.
+        LookStyle::Tahoe => {}
+    }
+    let cy = r.top + bar_h / 2.0;
+    let dot = bar_h * 0.36;
+    for (i, len) in [1.0f32, 2.2, 1.8, 1.6].iter().enumerate() {
+        let x = r.left + 6.0 + i as f32 * (dot * 3.2);
+        let lw = if i == 0 { dot } else { dot * len };
+        fill(fg, 0.75, rect(x, cy - dot / 2.0, lw, dot), dot / 2.0);
+    }
+    for i in 0..3 {
+        let x = r.right - 6.0 - (i as f32 + 1.0) * dot * 2.0;
+        fill(fg, 0.70, rect(x, cy - dot / 2.0, dot, dot), dot / 2.0);
+    }
+    // Notch (Dynamic Island) di tengah atas.
+    let nw = w * 0.24;
+    fill(
+        black,
+        1.0,
+        rect(r.left + (w - nw) / 2.0, r.top + 1.5, nw, bar_h - 1.0),
+        (bar_h - 1.0) / 2.0,
+    );
+
+    // Panel Pusat Kontrol di kanan atas.
+    let pw = w * 0.44;
+    let ph = h * 0.58;
+    let px = r.right - pw - 5.0;
+    let py = r.top + bar_h + 4.0;
+    let gap = 3.0;
+    let tw = (pw - 3.0 * gap) / 2.0;
+    let th = (ph - 3.0 * gap) / 3.0;
+    let tile = |k: usize| {
+        let (col, row) = (k % 2, k / 2);
+        rect(
+            px + gap + col as f32 * (tw + gap),
+            py + gap + row as f32 * (th + gap),
+            tw,
+            th,
+        )
+    };
+    let rim = |rr: D2D_RECT_F, rad: f32, a: f32| {
+        brush.SetColor(&color(white, a * ease));
+        dc.DrawRoundedRectangle(&rounded(rr, rad), brush, 0.8, None);
+    };
+    let panel = rect(px, py, pw, ph);
+    match look {
+        LookStyle::Sequoia => {
+            let (c, a) = if dark {
+                (Rgb(40, 40, 44), 0.92)
+            } else {
+                (Rgb(244, 244, 246), 0.92)
+            };
+            fill(c, a, panel, 6.0);
+            for k in 0..6 {
+                let (tc, ta) = if dark { (white, 0.10) } else { (black, 0.06) };
+                fill(tc, ta, tile(k), 3.5);
+            }
+        }
+        LookStyle::Tahoe => {
+            // Ubin kaca bening melayang tanpa wadah, dengan tepi terang.
+            for k in 0..6 {
+                let t = tile(k);
+                fill(white, if dark { 0.10 } else { 0.28 }, t, 5.0);
+                rim(t, 5.0, if dark { 0.40 } else { 0.75 });
+            }
+        }
+        LookStyle::GoldenGate => {
+            let (c, a) = if dark {
+                (Rgb(70, 70, 76), 0.72)
+            } else {
+                (white, 0.68)
+            };
+            fill(c, a, panel, 7.0);
+            for k in 0..6 {
+                let (tc, ta) = if dark { (white, 0.12) } else { (white, 0.75) };
+                fill(tc, ta, tile(k), 4.0);
+            }
+        }
+    }
+    // Satu sakelar aktif berwarna aksen di ubin pertama.
+    let t0 = tile(0);
+    let d = th * 0.55;
+    brush.SetColor(&color(accent, ease));
+    dc.FillEllipse(
+        &D2D1_ELLIPSE {
+            point: Vector2 {
+                X: t0.left + 3.0 + d / 2.0,
+                Y: (t0.top + t0.bottom) / 2.0,
+            },
+            radiusX: d / 2.0,
+            radiusY: d / 2.0,
+        },
+        brush,
+    );
+
+    // Garis tepi kartu.
+    brush.SetColor(&color(if dark { white } else { black }, 0.12 * ease));
+    dc.DrawRoundedRectangle(&rounded(r, PREVIEW_RADIUS), brush, 1.0, None);
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
@@ -1660,6 +2026,163 @@ fn join_lines(lines: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Gambar ke bitmap WIC lalu simpan PNG di %TEMP% (untuk diperiksa mata).
+    fn render_png(name: &str, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceContext)) {
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Direct2D::Common::{
+            D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
+        };
+        use windows::Win32::Graphics::Direct2D::{
+            D2D1CreateFactory, ID2D1Factory1, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+            D2D1_RENDER_TARGET_PROPERTIES,
+        };
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+        use windows::Win32::Graphics::Imaging::{
+            CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA,
+            IWICImagingFactory, WICBitmapCacheOnLoad, WICBitmapEncoderNoCache,
+        };
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        };
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).unwrap();
+            let bmp = wic
+                .CreateBitmap(w, h, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)
+                .unwrap();
+            let factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).unwrap();
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                ..Default::default()
+            };
+            let rt = factory.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
+            let dc: ID2D1DeviceContext = rt.cast().unwrap();
+            dc.BeginDraw();
+            draw(&dc);
+            dc.EndDraw(None, None).unwrap();
+            let path = std::env::temp_dir().join(name);
+            let stream = wic.CreateStream().unwrap();
+            stream
+                .InitializeFromFilename(
+                    &windows::core::HSTRING::from(path.to_string_lossy().as_ref()),
+                    0x4000_0000, // GENERIC_WRITE
+                )
+                .unwrap();
+            let enc = wic
+                .CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())
+                .unwrap();
+            enc.Initialize(&stream, WICBitmapEncoderNoCache).unwrap();
+            let mut frame = None;
+            enc.CreateNewFrame(&mut frame, std::ptr::null_mut())
+                .unwrap();
+            let frame = frame.unwrap();
+            frame.Initialize(None).unwrap();
+            frame.WriteSource(&bmp, std::ptr::null()).unwrap();
+            frame.Commit().unwrap();
+            enc.Commit().unwrap();
+            println!("{}", path.display());
+        }
+    }
+
+    /// `./build.sh test --release -- --ignored render_ --nocapture`
+    #[test]
+    #[ignore]
+    fn render_look_previews() {
+        render_png("wictop-look-previews.png", 500, 260, |dc| unsafe {
+            let brush = dc
+                .CreateSolidColorBrush(&color(Rgb(0, 0, 0), 1.0), None)
+                .unwrap();
+            for (row, dark) in [false, true].into_iter().enumerate() {
+                let bg = if dark {
+                    Rgb(28, 28, 30)
+                } else {
+                    Rgb(245, 245, 247)
+                };
+                brush.SetColor(&color(bg, 1.0));
+                dc.FillRectangle(&rect(0.0, row as f32 * 130.0, 500.0, 130.0), &brush);
+                for (k, (look, _)) in LOOKS.iter().enumerate() {
+                    let r = rect(
+                        16.0 + k as f32 * 160.0,
+                        16.0 + row as f32 * 130.0,
+                        141.0,
+                        87.0,
+                    );
+                    draw_look_preview(dc, &brush, r, *look, dark, Rgb(10, 132, 255), 1.0);
+                }
+            }
+        });
+    }
+
+    #[test]
+    #[ignore]
+    fn render_appearance_page() {
+        let fonts = Fonts::new("Segoe UI").unwrap();
+        let groups = vec![SettingGroup {
+            header: "STYLE & GLASS",
+            rows: vec![
+                SettingRow {
+                    title: "Visual Style",
+                    subtitle: "Sequoia, Tahoe (clear Liquid Glass) or Golden Gate (frosted)",
+                    control: Control::LookPicker {
+                        current: LookStyle::Tahoe,
+                    },
+                },
+                SettingRow {
+                    title: "Theme",
+                    subtitle: "Follow Windows or lock light/dark",
+                    control: Control::Cycle {
+                        label: "Auto",
+                        next_toml: "\"dark\"",
+                        section: "appearance",
+                        key: "theme",
+                    },
+                },
+                toggle_row(
+                    "Menu Blur",
+                    "Composition backdrop blur",
+                    true,
+                    "menu",
+                    "blur",
+                ),
+            ],
+        }];
+        for dark in [false, true] {
+            let name = format!(
+                "wictop-settings-{}.png",
+                if dark { "dark" } else { "light" }
+            );
+            render_png(&name, 715, 420, |dc| {
+                let mut hits = Vec::new();
+                let mut total_h = 0.0;
+                draw_ui(
+                    dc,
+                    &fonts,
+                    715.0,
+                    420.0,
+                    dark,
+                    Rgb(10, 132, 255),
+                    Page::Appearance,
+                    0.0,
+                    // Sorot kartu Golden Gate (indeks: 4 halaman, lalu kartu 0..3).
+                    Some(6),
+                    70.0 + 2.0 * 38.0,
+                    1.0,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                    &groups,
+                    &mut hits,
+                    &mut total_h,
+                )
+                .unwrap();
+            });
+        }
+    }
 
     #[test]
     fn updates_existing_and_missing_toml_keys_preserving_comments() {

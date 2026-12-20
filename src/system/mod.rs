@@ -8,6 +8,7 @@ pub mod radios;
 pub mod session;
 pub mod suppress;
 pub mod tray;
+pub mod trayui;
 pub mod weather;
 
 use windows::core::{w, HSTRING};

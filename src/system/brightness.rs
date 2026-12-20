@@ -251,6 +251,19 @@ fn read_wmi_brightness() -> Option<MonitorBrightness> {
     result
 }
 
+/// Catat kegagalan WMI ke `%TEMP%\\wictop-brightness.log` (jarang; hanya saat gagal).
+fn log_failure(step: &str, e: &windows::core::Error) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("wictop-brightness.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{step}: {:#010x} {}", e.code().0, e.message());
+    }
+}
+
 fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
     let Some((svc, init_ok)) = connect_wmi() else {
         return false;
@@ -276,18 +289,23 @@ fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
             {
                 if let Some(in_def) = in_def {
                     if let Ok(in_params) = in_def.SpawnInstance(0) {
-                        let timeout = VARIANT::from(0u32);
+                        // WMI memetakan CIM uint32 ke VT_I4 (VT_UI4 ditolak: type mismatch) dan
+                        // uint8 ke VT_UI1. Kegagalan Put dulu diabaikan sehingga kecerahan tak berubah.
+                        let timeout = VARIANT::from(0i32);
                         let bright = VARIANT::from(percent);
-                        let _ = in_params.Put(w!("Timeout"), 0, &timeout, 0);
-                        let _ = in_params.Put(w!("Brightness"), 0, &bright, 0);
-                        let path = if instance.is_empty() {
-                            wmi_first_method_path(&svc)
-                        } else {
-                            let escaped = instance.replace('\\', "\\\\");
-                            Some(format!(
-                                "WmiMonitorBrightnessMethods.InstanceName='{escaped}'"
-                            ))
-                        };
+                        if let Err(e) = in_params.Put(w!("Timeout"), 0, &timeout, 0) {
+                            log_failure("Put Timeout", &e);
+                        }
+                        if let Err(e) = in_params.Put(w!("Brightness"), 0, &bright, 0) {
+                            log_failure("Put Brightness", &e);
+                        }
+                        let path = wmi_method_path(&svc, instance);
+                        if path.is_none() {
+                            log_failure(
+                                "WmiMonitorBrightnessMethods path",
+                                &windows::core::Error::empty(),
+                            );
+                        }
                         if let Some(p) = path {
                             svc.ExecMethod(
                                 &BSTR::from(p),
@@ -298,6 +316,7 @@ fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
                                 None,
                                 None,
                             )
+                            .inspect_err(|e| log_failure("ExecMethod WmiSetBrightness", e))
                             .is_ok()
                         } else {
                             false
@@ -322,30 +341,47 @@ fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
     ok
 }
 
-fn wmi_first_method_path(svc: &IWbemServices) -> Option<String> {
+/// `__RELPATH` asli dari WMI untuk instance `WmiMonitorBrightnessMethods` yang cocok dengan
+/// `instance` (atau yang pertama bila kosong/tidak ada yang cocok). Path susunan sendiri ditolak
+/// WMI (0x80041002 WBEM_E_NOT_FOUND) di sebagian mesin, jadi selalu pakai path dari WMI.
+fn wmi_method_path(svc: &IWbemServices, instance: &str) -> Option<String> {
     unsafe {
         let enumerator = svc
             .ExecQuery(
                 &BSTR::from("WQL"),
-                &BSTR::from("SELECT __RELPATH FROM WmiMonitorBrightnessMethods"),
+                &BSTR::from("SELECT __RELPATH, InstanceName FROM WmiMonitorBrightnessMethods"),
                 WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
                 None,
             )
             .ok()?;
-        let mut objs: [Option<IWbemClassObject>; 1] = [None];
-        let mut returned = 0u32;
-        if enumerator
-            .Next(WBEM_INFINITE, &mut objs, &mut returned)
-            .is_err()
-            || returned == 0
-        {
-            return None;
+        let mut first = None;
+        loop {
+            let mut objs: [Option<IWbemClassObject>; 1] = [None];
+            let mut returned = 0u32;
+            if enumerator
+                .Next(WBEM_INFINITE, &mut objs, &mut returned)
+                .is_err()
+                || returned == 0
+            {
+                break;
+            }
+            let Some(obj) = objs[0].as_ref() else { break };
+            let mut rel = VARIANT::default();
+            if obj.Get(w!("__RELPATH"), 0, &mut rel, None, None).is_err() {
+                continue;
+            }
+            let path = rel.to_string();
+            if path.is_empty() {
+                continue;
+            }
+            let mut name = VARIANT::default();
+            let _ = obj.Get(w!("InstanceName"), 0, &mut name, None, None);
+            if !instance.is_empty() && name.to_string().eq_ignore_ascii_case(instance) {
+                return Some(path);
+            }
+            first.get_or_insert(path);
         }
-        let obj = objs[0].as_ref()?;
-        let mut rel = VARIANT::default();
-        obj.Get(w!("__RELPATH"), 0, &mut rel, None, None).ok()?;
-        let s = rel.to_string();
-        (!s.is_empty()).then_some(s)
+        first
     }
 }
 

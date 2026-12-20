@@ -69,6 +69,8 @@ pub const WM_OPEN_SOUND: u32 = WM_APP + 46;
 pub const WM_LYRICS_CHANGED: u32 = WM_APP + 47;
 /// Pesan dari pill ke bar: buka jendela Settings (dari tombol gear di header pill).
 pub const WM_OPEN_SETTINGS: u32 = WM_APP + 48;
+/// Pill -> bar: jam di notch diklik, buka Notification Center.
+pub const WM_OPEN_NC: u32 = WM_APP + 49;
 
 const WM_MEDIA: u32 = WM_APP + 10;
 const WM_VOLUME: u32 = WM_APP + 11;
@@ -167,6 +169,8 @@ struct Pill {
     drop_on: bool,
     notice: Notice,
     clock: (String, String),
+    /// Jam bar yang ditampilkan di notch (None = jam tetap di bar).
+    bar_clock: Option<(String, String)>,
     tab: Tab,
     countdown: Countdown,
     countdown_running: bool,
@@ -292,6 +296,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             drop_on: false,
             notice: Notice::default(),
             clock: (String::new(), String::new()),
+            bar_clock: None,
             tab: Tab::Home,
             countdown: Countdown::default(),
             countdown_running: false,
@@ -395,6 +400,24 @@ pub fn set_focus_active(pill: HWND, active: bool) {
     post(pill, WM_FOCUS, active as usize);
 }
 
+/// Jam bar dipindah ke notch (`Some(teks lengkap)`) atau dikembalikan ke bar (`None`).
+/// Dipanggil bar utama setiap jam berganti; pill menggambar ulang hanya bila berubah.
+pub fn set_bar_clock(text: Option<String>) {
+    let value = text.map(|full| (full, clock::text("%H:%M")));
+    PILL.with(|slot| {
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            if let Some(p) = slot.as_mut() {
+                if p.bar_clock != value {
+                    p.bar_clock = value;
+                    if !p.animating {
+                        p.paint();
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// Baris lirik aktif saat ini untuk ditampilkan di bar.
 pub fn current_lyric() -> String {
     PILL.with(|slot| {
@@ -451,6 +474,17 @@ pub fn media_play_pause() {
         if let Ok(slot) = slot.try_borrow() {
             if let Some(m) = slot.as_ref().and_then(|p| p.media.as_ref()) {
                 m.command(Command::PlayPause);
+            }
+        }
+    });
+}
+
+/// Kirim perintah lagu sebelumnya ke sesi media aktif.
+pub fn media_previous() {
+    PILL.with(|slot| {
+        if let Ok(slot) = slot.try_borrow() {
+            if let Some(m) = slot.as_ref().and_then(|p| p.media.as_ref()) {
+                m.command(Command::Previous);
             }
         }
     });
@@ -1027,6 +1061,7 @@ impl Pill {
             sysmon: &self.sysmon,
             lyrics_on: self.lyrics_on,
             lyric: current_lyric,
+            bar_clock: self.bar_clock.as_ref(),
         };
         let (w, h) = (
             (self.window.0 * scale).round() as u32,
@@ -1146,6 +1181,23 @@ impl Pill {
         }
     }
 
+    /// Klik pada jam notch saat tertutup (Idle: seluruh lebar isi; Media: di antara sampul dan equalizer).
+    fn on_closed_clock(&self, x: f32) -> bool {
+        if self.bar_clock.is_none() || !matches!(self.mode, Mode::Idle | Mode::Media) {
+            return false;
+        }
+        let priv_on = self.effective_privacy() != Privacy::None;
+        let a = self
+            .sizes
+            .area_with_privacy(self.mode, priv_on, self.bar, self.cx());
+        let cw = (a.w - if priv_on { 16.0 } else { 0.0 }).max(0.0);
+        let (l, r) = match self.mode {
+            Mode::Media => draw::clock_span(a.x, cw),
+            _ => (a.x, a.x + cw),
+        };
+        x >= l && x < r
+    }
+
     fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
         self.hits
             .iter()
@@ -1158,10 +1210,21 @@ impl Pill {
 
     fn click(&mut self, lparam: LPARAM) {
         if self.mode != Mode::Open {
+            let (x, _) = self.point(lparam);
+            if self.on_closed_clock(x) {
+                self.send(Event::OutsideClick);
+                post(self.owner, WM_OPEN_NC, 0);
+                return;
+            }
             return self.send(Event::Click { empty: true });
         }
         let (x, y) = self.point(lparam);
         let command = match self.hit_at(x, y) {
+            Some(Hit::Clock) => {
+                self.send(Event::OutsideClick);
+                post(self.owner, WM_OPEN_NC, 0);
+                return;
+            }
             Some(Hit::Tab(tab)) => {
                 if self.tab_enabled(tab) && self.tab != tab {
                     self.tab = tab;
@@ -1369,6 +1432,8 @@ impl Pill {
                     self.notice = Notice {
                         title: "Timer done".into(),
                         body: "Your countdown has finished.".into(),
+                        app: "Timer".into(),
+                        icon: None,
                     };
                     self.send(Event::Timer(false));
                     self.send(Event::NoticeFor(6000));

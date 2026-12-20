@@ -43,6 +43,8 @@ const REOPEN_GUARD: Duration = Duration::from_millis(300);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     Click(u32),
+    /// Klik kanan pada baris yang bisa diklik (mis. aplikasi tray: menu konteks aslinya).
+    RightClick(u32),
     Toggle(u32),
     Slide(u32, f32),
     WheelSlider(u32, i32, bool),
@@ -586,6 +588,14 @@ impl Session {
         }
     }
 
+    fn right_up(&mut self, lparam: LPARAM) -> bool {
+        let (cx, cy) = self.card_point(lparam);
+        match widgets::hit(&self.spec, &self.layout, cx, cy, self.offset) {
+            Some((_, Hit::Click(id))) => self.emit(Event::RightClick(id)),
+            _ => false,
+        }
+    }
+
     fn wheel(&mut self, wparam: WPARAM, lparam: LPARAM) -> bool {
         let mut p = POINT {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
@@ -715,6 +725,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_LBUTTONDOWN => s.button_down(lparam),
             WM_LBUTTONUP => s.button_up(lparam),
+            WM_RBUTTONUP => s.right_up(lparam),
             WM_MOUSEWHEEL => s.wheel(wparam, lparam),
             WM_KEYDOWN | WM_SYSKEYDOWN => s.key(wparam.0 as u16),
             WM_TIMER if wparam.0 == TIMER_REFRESH => s.emit(Event::Refresh),

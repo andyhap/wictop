@@ -172,6 +172,7 @@ pub fn arrange(
     order: &[Item],
     width: f32,
     center: f32,
+    clock_in_notch: bool,
 ) -> Vec<Slot> {
     let on = &config.items;
     let mut right = Vec::new();
@@ -248,7 +249,7 @@ pub fn arrange(
         let w = 17.0 + 3.0 + fonts.measure(temp_txt, &fonts.small);
         right.push((Item::Weather, w));
     }
-    if on.clock {
+    if on.clock && !clock_in_notch {
         right.push((Item::Clock, fonts.measure(&view.clock, &fonts.clock)));
     }
     let app = (on.app_name && !view.app.is_empty()).then(|| fonts.measure(&view.app, &fonts.app));
