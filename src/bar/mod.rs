@@ -10,7 +10,7 @@ mod keyboard;
 mod layout;
 mod menus;
 pub(crate) mod network;
-mod paint;
+pub(crate) mod paint;
 mod panels;
 pub(crate) mod privacy;
 mod secondary;
@@ -330,9 +330,9 @@ impl Bar {
         if config.items.privacy {
             privacy::start(Notify::new(self.hwnd, WM_PRIVACY));
         }
-        let none = config.appearance.backdrop == Backdrop::None;
+        let reads_wallpaper = config.appearance.effective_backdrop() == Backdrop::None;
         drop(config);
-        if none && self.wallpaper.get().is_none() {
+        if reads_wallpaper && self.wallpaper.get().is_none() {
             wallpaper::measure(Notify::new(self.hwnd, WM_WALLPAPER));
         }
         self.restyle();
@@ -348,13 +348,14 @@ impl Bar {
         self.sync_monitors();
         self.sync_stats_timer();
         self.sync_weather_timer();
+        self.sync_suppress();
     }
 
     /// Baca ulang tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) dan warnai bar.
     fn restyle(&self) {
         let config = self.config.borrow();
         let theme = theme::read(config.appearance.theme);
-        let wallpaper = (config.appearance.backdrop == Backdrop::None)
+        let wallpaper = (config.appearance.effective_backdrop() == Backdrop::None)
             .then(|| self.wallpaper.get())
             .flatten();
         let look = theme::bar_look(
@@ -473,6 +474,7 @@ impl Bar {
         }
         self.sync_stats_timer();
         self.sync_weather_timer();
+        self.sync_suppress();
     }
 
     /// Tampilkan bar sementara saat kursor diam 120 ms di tepi atas (tanpa reservasi AppBar).
@@ -495,6 +497,7 @@ impl Bar {
         pill::follow(self.pill.get(), true);
         self.sync_stats_timer();
         self.sync_weather_timer();
+        self.sync_suppress();
     }
 
     /// Cek apakah kursor sudah pergi di bawah bar + 12 pt (hanya berjalan saat bar tampil sementara).
@@ -548,6 +551,7 @@ impl Bar {
         }
         self.sync_stats_timer();
         self.sync_weather_timer();
+        self.sync_suppress();
     }
 
     /// Selaraskan bar sekunder dengan monitor yang terpasang saat ini.
@@ -632,6 +636,13 @@ impl Bar {
         let active = state.active();
         self.change(|v| v.focus_active = active);
         pill::set_focus_active(self.pill.get(), active);
+    }
+
+    fn sync_suppress(&self) {
+        let p = &self.config.borrow().pill;
+        let hide_osd = p.enabled && p.hide_windows_osd && (p.volume || p.brightness);
+        let hide_toasts = p.enabled && p.hide_windows_toasts && p.notifications;
+        system::suppress::configure(hide_osd, hide_toasts);
     }
 
     fn sync_weather_timer(&self) {
@@ -1364,15 +1375,16 @@ impl Bar {
             )
         };
         let config = self.config.borrow();
-        let look = theme::panel_look(
+        let mut look = theme::panel_look(
             &self.theme.get(),
             &config.appearance,
             &config.menu,
             self.saver(),
         );
+        look.floating = item == Item::Control && look.glass != theme::GlassMaterial::Classic;
         let font = config.text.font.clone();
         let font_size = config.menu.font_size;
-        let tahoe = config.appearance.look == crate::config::LookStyle::Tahoe;
+        let look_style = config.appearance.look;
         drop(config);
         let tag = tag_of(item).unwrap_or(0);
         let (mut spec, refresh_ms, on_event): (
@@ -1489,7 +1501,7 @@ impl Bar {
             }
             _ => return,
         };
-        if tahoe && spec.radius < 14.0 {
+        if look_style != crate::config::LookStyle::Sequoia && spec.radius < 14.0 {
             spec.radius = 14.0;
         }
         let req = menu::panel::Request {
@@ -1914,7 +1926,7 @@ impl Bar {
         };
         let action = SYSTEM_PARAMETERS_INFO_ACTION(wparam.0 as u32);
         if action == SPI_SETDESKWALLPAPER
-            && self.config.borrow().appearance.backdrop == Backdrop::None
+            && self.config.borrow().appearance.effective_backdrop() == Backdrop::None
         {
             wallpaper::measure(Notify::new(self.hwnd, WM_WALLPAPER));
         }
@@ -1990,29 +2002,73 @@ fn tag_of(item: Item) -> Option<usize> {
     }
 }
 
-/// Ukuran menu dari config (nilai Sequoia sebagai bawaan; Tahoe memperbesar radius & baris).
+/// Ukuran menu dari config. Bawaan = nilai Sequoia; Tahoe dan Golden Gate memakai ukuran menu
+/// konteks yang lebih ringkas (baris 24, pemisah 11) selama row_height/radius masih bawaan.
 fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
+    use crate::config::LookStyle;
     let d = Metrics::default();
-    let tahoe = look == crate::config::LookStyle::Tahoe;
-    let row = if tahoe && (m.row_height - 22.0).abs() < 0.01 {
-        24.0
-    } else {
-        m.row_height.clamp(16.0, 40.0)
-    };
+    let default_row = (m.row_height - d.row).abs() < 0.01;
+    let default_radius = (m.radius - d.radius).abs() < 0.01;
     let font = m.font_size.clamp(9.0, 20.0);
-    let radius = if tahoe && (m.radius - 6.0).abs() < 0.01 {
-        12.0
-    } else {
-        m.radius.clamp(0.0, 16.0)
+    // (baris, radius kartu, radius sorotan, jarak sorotan, pad atas/bawah, x teks)
+    let (row, radius, highlight_radius, highlight_inset, pad, text_x) = match look {
+        LookStyle::Sequoia => (
+            m.row_height.clamp(16.0, 40.0),
+            m.radius.clamp(0.0, 16.0),
+            d.highlight_radius,
+            d.highlight_inset,
+            d.pad,
+            d.text_x,
+        ),
+        LookStyle::Tahoe => (
+            if default_row {
+                24.0
+            } else {
+                m.row_height.clamp(16.0, 40.0)
+            },
+            if default_radius {
+                12.0
+            } else {
+                m.radius.clamp(0.0, 16.0)
+            },
+            8.0,
+            5.0,
+            5.0,
+            14.0,
+        ),
+        LookStyle::GoldenGate => (
+            if default_row {
+                24.0
+            } else {
+                m.row_height.clamp(16.0, 40.0)
+            },
+            if default_radius {
+                11.0
+            } else {
+                m.radius.clamp(0.0, 16.0)
+            },
+            7.0,
+            5.5,
+            5.5,
+            16.0,
+        ),
     };
-    let highlight_radius = if tahoe { 8.0 } else { d.highlight_radius }.min(radius);
     Metrics {
         row,
         header: (d.header * row / d.row).round(),
         font,
         header_font: (d.header_font * font / d.font).round(),
         radius,
-        highlight_radius,
+        highlight_radius: highlight_radius.min(radius),
+        highlight_inset,
+        pad,
+        text_x,
+        // Margin kanan teks 14 di Tahoe.
+        right_pad: if look == LookStyle::Tahoe {
+            14.0
+        } else {
+            d.right_pad
+        },
         ..d
     }
 }
@@ -2475,6 +2531,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.kill(TIMER_DELIVER);
             bar.kill(TIMER_STATS);
             bar.kill(TIMER_WEATHER);
+            system::suppress::stop();
             crate::settings::close();
             bar.kill(TIMER_REVEAL);
             bar.kill(TIMER_HIDE_POLL);

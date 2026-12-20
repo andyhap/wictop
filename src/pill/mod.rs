@@ -58,6 +58,7 @@ use self::timer::Timer as Countdown;
 use crate::bar::privacy::Privacy;
 use crate::bar::{battery, clock};
 use crate::config::{self, Config, PillStyle, Rgb};
+use crate::frame;
 use crate::render::{Canvas, Gpu};
 use crate::system;
 use crate::system::audio::Volume;
@@ -81,7 +82,6 @@ const WM_PRIVACY: u32 = WM_APP + 18;
 const WM_LYRICS_READY: u32 = WM_APP + 19;
 const WM_FOCUS: u32 = WM_APP + 20;
 
-const TIMER_FRAME: usize = 1;
 const TIMER_EQUALIZER: usize = 2;
 /// Klik di luar panel: cek tombol mouse dan jendela di bawah kursor, hanya selama panel terbuka.
 const TIMER_OUTSIDE: usize = 3;
@@ -105,7 +105,6 @@ enum Drag {
     Shelf(usize, f32, f32),
 }
 
-const FRAME_MS: u32 = 15;
 const EQUALIZER_MS: u32 = 33;
 const OUTSIDE_MS: u32 = 50;
 
@@ -188,7 +187,7 @@ struct Pill {
     drag: Option<Drag>,
     seek_hover: bool,
     animating: bool,
-    last_frame: u64,
+    last_frame: f64,
     tracking_mouse: bool,
     outside_running: bool,
     buttons_down: bool,
@@ -312,7 +311,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             drag: None,
             seek_hover: false,
             animating: false,
-            last_frame: 0,
+            last_frame: 0.0,
             tracking_mouse: false,
             outside_running: false,
             buttons_down: false,
@@ -788,25 +787,19 @@ impl Pill {
     fn animate(&mut self) {
         if !self.animating {
             self.animating = true;
-            self.last_frame = now();
-            // SAFETY: timer pada jendela sendiri.
-            unsafe {
-                SetTimer(Some(self.hwnd), TIMER_FRAME, FRAME_MS, None);
-            }
+            self.last_frame = frame::now_ms();
+            // Detak per vblank layar (180/165 Hz), bukan timer 15 ms.
+            frame::start(self.hwnd, "pill");
         }
     }
 
     fn frame(&mut self) {
         let t = now();
-        let dt = (t - self.last_frame).clamp(1, 50) as f32;
-        self.last_frame = t;
+        let dt = frame::step(&mut self.last_frame);
         let moving = self.morph.step(dt, self.motion);
         if !moving && self.fade.done(t) {
             self.animating = false;
-            // SAFETY: timer pada jendela sendiri.
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), TIMER_FRAME);
-            }
+            frame::stop(self.hwnd);
         }
         self.paint();
     }
@@ -1351,7 +1344,6 @@ impl Pill {
 
     fn timer(&mut self, id: usize) {
         match id {
-            TIMER_FRAME => self.frame(),
             TIMER_EQUALIZER => self.equalize(),
             TIMER_OUTSIDE => self.poll_outside(),
             TIMER_CLOCK => {
@@ -1416,6 +1408,12 @@ impl Pill {
     }
 
     fn message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+        if msg == frame::message() {
+            if self.animating {
+                self.frame();
+            }
+            return Some(LRESULT(0));
+        }
         match msg {
             WM_LAYOUT | WM_DPICHANGED => self.layout(),
             WM_TIMER => self.timer(wparam.0),
@@ -1596,11 +1594,16 @@ fn buttons_down() -> bool {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == frame::message() {
+        // Sebelum borrow: frame berikutnya boleh dikirim walau pesan ini tidak tertangani.
+        frame::ack(hwnd);
+    }
     // Pesan yang datang bersarang (dari SetWindowPos, ReleaseCapture, dll.) diteruskan ke bawaan.
     let handled = PILL.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
         match msg {
             WM_DESTROY => {
+                frame::stop(hwnd);
                 if let Some(p) = slot.as_mut() {
                     if p.clipboard_on {
                         // SAFETY: hwnd milik kita.

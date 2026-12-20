@@ -4,12 +4,13 @@
 use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
-    D2D_RECT_F,
+    D2D1_GRADIENT_STOP, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    CLSID_D2D1Shadow, ID2D1DeviceContext, ID2D1Image, ID2D1SolidColorBrush,
+    CLSID_D2D1Shadow, ID2D1DeviceContext, ID2D1Image, ID2D1RenderTarget, ID2D1SolidColorBrush,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LINE_JOIN_ROUND, D2D1_PRIMITIVE_BLEND_COPY,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_LINEAR,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_PRIMITIVE_BLEND_COPY,
     D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_PROPERTY_TYPE_FLOAT, D2D1_PROPERTY_TYPE_VECTOR4,
     D2D1_ROUNDED_RECT, D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, D2D1_SHADOW_PROP_COLOR,
     D2D1_STROKE_STYLE_PROPERTIES,
@@ -27,7 +28,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::model::{Font, Kind, Layout, Menu, Metrics};
 use crate::config::Rgb;
 use crate::render::{color, font_family};
-use crate::theme::MenuLook;
+use crate::theme::{GlassMaterial, MenuLook};
 
 const ICON_CHECK: &str = "\u{E73E}";
 
@@ -413,22 +414,135 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
             }
         }
 
-        pen.set(look.border);
-        let inner = 0.5 / c.scale;
-        dc.DrawRoundedRectangle(
-            &rounded(
-                rect(
-                    x0 + inner,
-                    y0 + inner,
-                    w - 2.0 * inner,
-                    c.view - 2.0 * inner,
+        if look.glass == GlassMaterial::Classic {
+            pen.set(look.border);
+            let inner = 0.5 / c.scale;
+            dc.DrawRoundedRectangle(
+                &rounded(
+                    rect(
+                        x0 + inner,
+                        y0 + inner,
+                        w - 2.0 * inner,
+                        c.view - 2.0 * inner,
+                    ),
+                    m.radius - inner,
                 ),
-                m.radius - inner,
-            ),
-            &pen.brush,
-            1.0 / c.scale,
-            None,
-        );
+                &pen.brush,
+                1.0 / c.scale,
+                None,
+            );
+        } else {
+            draw_glass_rim(
+                dc,
+                rect(x0, y0, w, c.view),
+                m.radius,
+                c.scale,
+                look.dark,
+                1.0,
+                false,
+                1.0,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Tepi kaca Liquid Glass (Tahoe & Golden Gate):
+/// - kaca "regular" (menu): garis gelap sangat tipis di luar memisahkan kaca dari latar;
+/// - kaca "clear" (modul Pusat Kontrol): tanpa garis gelap, benang putih lebih terang;
+/// - kilau spekular: cahaya dari kiri-atas (lebih kuat) dan pantulan kanan-bawah (lebih lemah),
+///   memudar ke tengah sisi; `spec` = 0 mematikan kilau sudut (hanya benang tipis keliling);
+/// - `k` = kekuatan keseluruhan.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_glass_rim(
+    dc: &ID2D1DeviceContext,
+    r: D2D_RECT_F,
+    radius: f32,
+    scale: f32,
+    dark: bool,
+    k: f32,
+    clear: bool,
+    spec: f32,
+) -> Result<()> {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w < 4.0 || h < 4.0 {
+        return Ok(());
+    }
+    let px = 1.0 / scale.max(1.0);
+    let inset = |ins: f32| {
+        rounded(
+            D2D_RECT_F {
+                left: r.left + ins,
+                top: r.top + ins,
+                right: r.right - ins,
+                bottom: r.bottom - ins,
+            },
+            (radius - ins).max(0.0),
+        )
+    };
+    let white = Rgb(255, 255, 255);
+    // SAFETY: di antara BeginDraw dan EndDraw.
+    unsafe {
+        if !clear {
+            let line = dc.CreateSolidColorBrush(
+                &color(Rgb(0, 0, 0), (if dark { 0.30 } else { 0.10 }) * k),
+                None,
+            )?;
+            dc.DrawRoundedRectangle(&inset(0.5 * px), &line, px, None);
+        }
+        if spec > 0.001 {
+            let span = w.min(h) * 0.5 + w.max(h) * 0.18;
+            let d = span * std::f32::consts::FRAC_1_SQRT_2;
+            let gain = (if dark { 0.75 } else { 0.95 }) * k * spec;
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: color(white, 1.0),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.45,
+                    color: color(white, 0.28),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: color(white, 0.0),
+                },
+            ];
+            let col = ID2D1RenderTarget::CreateGradientStopCollection(
+                dc,
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let corner = |x0: f32, y0: f32, dx: f32, dy: f32| {
+                dc.CreateLinearGradientBrush(
+                    &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: point(x0, y0),
+                        endPoint: point(x0 + dx, y0 + dy),
+                    },
+                    None,
+                    &col,
+                )
+            };
+            let lit = corner(r.left, r.top, d, d)?;
+            let back = corner(r.right, r.bottom, -d, -d)?;
+            // Dua cincin 1 px dari luar ke dalam: benang tajam, lalu sisa kilau yang sangat lemah.
+            for (i, a) in [(0.0f32, 0.85f32), (1.0, 0.10)] {
+                let rr = inset((1.0 + i) * px);
+                lit.SetOpacity((a * 0.42 * gain).min(1.0));
+                dc.DrawRoundedRectangle(&rr, &lit, px, None);
+                back.SetOpacity((a * 0.20 * gain).min(1.0));
+                dc.DrawRoundedRectangle(&rr, &back, px, None);
+            }
+        }
+        let ambient = match (clear, dark) {
+            (true, true) => 0.24,
+            (true, false) => 0.42,
+            (false, true) => 0.16,
+            (false, false) => 0.22,
+        };
+        let amb = dc.CreateSolidColorBrush(&color(white, ambient * k), None)?;
+        dc.DrawRoundedRectangle(&inset(px), &amb, px, None);
     }
     Ok(())
 }

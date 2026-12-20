@@ -19,7 +19,7 @@ use windows_numerics::Vector2;
 
 use crate::config::Rgb;
 use crate::render::{color, font_family};
-use crate::theme::PanelLook;
+use crate::theme::{GlassMaterial, PanelLook};
 
 /// Ukuran standar widget (piksel logis, Sequoia).
 pub const TITLE_H: f32 = 20.0;
@@ -763,8 +763,81 @@ pub struct PanelCard<'a> {
 }
 
 /// Gambar kartu panel: lapisan warna, widget, tepi ganda Sequoia (luar gelap + dalam terang).
+/// Pusat Kontrol Tahoe/Golden Gate: halaman yang hanya berisi ubin digambar sebagai modul kaca
+/// terpisah tanpa wadah (seperti macOS 26/27). Halaman detail tetap memakai kartu biasa.
+pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
+    look.floating
+        && !spec.widgets.is_empty()
+        && spec.widgets.iter().all(|w| {
+            matches!(
+                w,
+                Widget::CcTopRow { .. }
+                    | Widget::CcSliderTile { .. }
+                    | Widget::CcMediaTile { .. }
+                    | Widget::CcBottomRow { .. }
+            )
+        })
+}
+
+/// Modul kaca yang digambar sejak `draw_panel` terakhir (x, y, w, h, radius; piksel logis
+/// termasuk margin). `None` = bukan mode modul.
+#[derive(Default)]
+struct TileGlass {
+    pieces: Vec<[f32; 5]>,
+    /// Gelap/terang sistem (teks modul selalu putih, tapi tint mengikuti tema).
+    dark: bool,
+    golden: bool,
+    scale: f32,
+}
+
+thread_local! {
+    static TILE_GLASS: std::cell::RefCell<Option<TileGlass>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Ambil potongan kaca dari gambar terakhir (kosong bila panel tidak dalam mode modul).
+pub fn take_pieces() -> Vec<[f32; 5]> {
+    TILE_GLASS.with(|t| t.borrow_mut().take().map(|g| g.pieces).unwrap_or_default())
+}
+
+/// Radius modul kaca: Tahoe kapsul sampai 24; Golden Gate 18 untuk ubin lebar,
+/// 28 untuk ubin tinggi, selain itu kapsul sampai 27.
+fn tile_radius(w: f32, h: f32, golden: bool) -> f32 {
+    if !golden {
+        (h / 2.0).min(24.0)
+    } else if w > 200.0 {
+        18.0
+    } else if h > 100.0 {
+        28.0
+    } else {
+        (h / 2.0).min(27.0)
+    }
+}
+
+/// Warna untuk halaman modul: teks & simbol putih di atas kaca (Tahoe).
+fn floating_look(look: &PanelLook) -> PanelLook {
+    let white = Rgb(255, 255, 255);
+    PanelLook {
+        dark: true,
+        text: (white, 0.96),
+        secondary: (white, 0.72),
+        separator: (white, 0.18),
+        hover: (white, 0.10),
+        ..*look
+    }
+}
+
 pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) -> Result<()> {
-    let look = c.look;
+    let floating = floats(c.spec, c.look);
+    let float_look = floating_look(c.look);
+    TILE_GLASS.with(|t| {
+        *t.borrow_mut() = floating.then(|| TileGlass {
+            pieces: Vec::new(),
+            dark: c.look.dark,
+            golden: c.look.glass == GlassMaterial::Frosted,
+            scale: c.scale,
+        })
+    });
+    let look = if floating { &float_look } else { c.look };
     let spec = c.spec;
     let (x0, y0) = (c.margin, c.margin);
     let w = c.layout.width;
@@ -776,7 +849,9 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
             brush: dc.CreateSolidColorBrush(&paint(look.tint), None)?,
         };
         let body = rounded(rect(x0, y0, w, c.view), spec.radius);
-        dc.FillRoundedRectangle(&body, &pen.brush);
+        if !floating {
+            dc.FillRoundedRectangle(&body, &pen.brush);
+        }
 
         dc.PushAxisAlignedClip(&rect(x0, y0, w, c.view), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 
@@ -1555,6 +1630,22 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
 
         dc.PopAxisAlignedClip();
 
+        if floating {
+            return Ok(());
+        }
+        if look.glass != GlassMaterial::Classic {
+            // Tahoe / Golden Gate: tepi kaca "regular" (garis gelap tipis + kilau spekular).
+            return super::draw::draw_glass_rim(
+                dc,
+                rect(x0, y0, w, c.view),
+                spec.radius,
+                c.scale,
+                look.dark,
+                1.0,
+                false,
+                1.0,
+            );
+        }
         // Tepi ganda Sequoia: luar gelap + dalam terang tipis (1 px fisik).
         let px = 1.0 / c.scale;
         if look.border_inner.1 > 0.0 {
@@ -1664,6 +1755,42 @@ unsafe fn draw_tile(
     look: &PanelLook,
     hovered: bool,
 ) {
+    let glass = TILE_GLASS.with(|t| {
+        t.borrow_mut().as_mut().map(|g| {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            let radius = tile_radius(w, h, g.golden);
+            g.pieces.push([r.left, r.top, w, h, radius]);
+            (radius, g.dark, g.scale)
+        })
+    });
+    if let Some((radius, dark, scale)) = glass {
+        // Modul kaca "clear": sedikit tint abu-abu (31-33%) agar teks putih terbaca, kilau tipis,
+        // lalu benang tepi putih; kilau sudut hanya menyala saat disorot.
+        let rr = rounded(r, radius);
+        pen.set(if dark {
+            (Rgb(74, 74, 77), 0.31)
+        } else {
+            (Rgb(69, 69, 71), 0.33)
+        });
+        dc.FillRoundedRectangle(&rr, &pen.brush);
+        pen.set((Rgb(255, 255, 255), if dark { 0.03 } else { 0.06 }));
+        dc.FillRoundedRectangle(&rr, &pen.brush);
+        if hovered {
+            pen.set(look.hover);
+            dc.FillRoundedRectangle(&rr, &pen.brush);
+        }
+        let _ = super::draw::draw_glass_rim(
+            dc,
+            r,
+            radius,
+            scale,
+            dark,
+            1.0,
+            true,
+            if hovered { 1.0 } else { 0.0 },
+        );
+        return;
+    }
     let fill = if hovered {
         look.hover
     } else if look.dark {

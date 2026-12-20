@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
-use crate::config::{self, Appearance, Backdrop, Highlight, Paint, Rgb};
+use crate::config::{self, Appearance, Backdrop, Highlight, LookStyle, Paint, Rgb};
 
 /// Keadaan Windows yang memengaruhi warna.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -167,10 +167,37 @@ pub struct BarLook {
     pub border: (Rgb, f32),
     /// Opasitas sorotan item terbuka (warna = warna teks).
     pub highlight: f32,
+    /// Tahoe/Golden Gate: item terbuka disorot kapsul kaca putih (bukan kotak warna teks).
+    pub capsule: bool,
 }
 
 const WHITE: Rgb = Rgb(255, 255, 255);
 const BLACK: Rgb = Rgb(0, 0, 0);
+
+/// Resep material kaca untuk permukaan popup (menu dropdown, panel, Control Center).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum GlassMaterial {
+    /// Sequoia: HostBackdropBrush DWM polos + tepi ganda tipis.
+    #[default]
+    Classic,
+    /// Tahoe (Liquid Glass): blur + saturasi tinggi, tint bening, rim spekular diagonal + sheen.
+    Liquid,
+    /// Golden Gate (macOS 27): blur lebih dalam + saturasi lembut, tint kaca buram, rim spekular halus.
+    Frosted,
+}
+
+impl GlassMaterial {
+    pub fn from_look(look: LookStyle, reduce: bool) -> Self {
+        if reduce {
+            return GlassMaterial::Classic;
+        }
+        match look {
+            LookStyle::Sequoia => GlassMaterial::Classic,
+            LookStyle::Tahoe => GlassMaterial::Liquid,
+            LookStyle::GoldenGate => GlassMaterial::Frosted,
+        }
+    }
+}
 
 /// Warna bar. `wallpaper` = luminans wallpaper di bawah bar (hanya untuk latar "none").
 pub fn bar_look(
@@ -185,7 +212,10 @@ pub fn bar_look(
         Paint::Auto if dark => (WHITE, text.opacity.unwrap_or(0.92)),
         Paint::Auto => (BLACK, text.opacity.unwrap_or(0.85)),
     };
-    let border = |text: Rgb| match look.border_color {
+    let liquid = look.look != LookStyle::Sequoia;
+    // Tahoe/Golden Gate dengan latar (acrylic/mica dipaksa): hanya benang putih tipis di bawah.
+    let border = |text: Rgb, dark: bool| match look.border_color {
+        _ if look.border_opacity <= 0.0 && liquid => (WHITE, if dark { 0.08 } else { 0.18 }),
         Paint::Fixed(c) => (c, look.border_opacity),
         Paint::Auto => (text, look.border_opacity),
     };
@@ -208,19 +238,36 @@ pub fn bar_look(
             text: (hc.text, 1.0),
             border: (hc.text, 1.0),
             highlight: 0.25,
+            capsule: false,
         };
     }
-    if look.backdrop == Backdrop::None {
+    if look.effective_backdrop() == Backdrop::None {
         // Tanpa latar: teks putih kalau wallpaper di bawah bar cukup gelap (< 0.72).
         let dark = wallpaper.map_or(theme.dark, |l| l < 0.72);
-        let text = text_for(dark);
+        // Liquid Glass tanpa latar: putih 96% / hitam 90% (lebih tegas).
+        let text = match text.color {
+            Paint::Auto if liquid && text.opacity.is_none() => {
+                if dark {
+                    (WHITE, 0.96)
+                } else {
+                    (BLACK, 0.90)
+                }
+            }
+            _ => text_for(dark),
+        };
         return BarLook {
             material: Material::Clear,
             dark,
             fill: (BLACK, 0.0),
             text,
-            border: border(text.0),
+            // Tanpa latar: tidak ada garis bawah (kecuali diminta lewat border_opacity).
+            border: if liquid && look.border_opacity <= 0.0 {
+                (WHITE, 0.0)
+            } else {
+                border(text.0, dark)
+            },
             highlight: highlight(dark),
+            capsule: liquid,
         };
     }
     let dark = match fixed {
@@ -239,25 +286,35 @@ pub fn bar_look(
             dark,
             fill: (solid, 1.0),
             text,
-            border: border(text.0),
+            border: border(text.0, dark),
             highlight: highlight(dark),
+            capsule: liquid,
         };
     }
-    let veil = match (fixed, dark) {
-        (Some(_), _) => (BLACK, 0.0),
-        (None, true) => (Rgb(15, 15, 18), 0.18),
-        (None, false) => (WHITE, 0.26),
-    };
     let alpha = |a: f32| glass_alpha(a, look.transparency, look.reduce_transparency);
-    let (material, fill) = match look.backdrop {
-        Backdrop::Mica => (Material::Mica, fixed.map_or(veil, |(c, a)| (c, alpha(a)))),
+    let (material, fill) = match look.effective_backdrop() {
+        Backdrop::Mica => {
+            let veil = if dark {
+                (Rgb(15, 15, 18), 0.18)
+            } else {
+                (WHITE, 0.26)
+            };
+            (Material::Mica, fixed.map_or(veil, |(c, a)| (c, alpha(a))))
+        }
         _ => {
+            // Acrylic: #141414 25% / #F4F4F4 33% langsung sebagai warna acrylic, tanpa
+            // selubung (diukur: bar ≈ 0.7 × latar). Tema liquid dengan latar dipaksa: separuhnya.
             let (tint, a) = fixed.unwrap_or(if dark {
                 (Rgb(0x14, 0x14, 0x14), 0x40 as f32 / 255.0)
             } else {
                 (Rgb(0xF4, 0xF4, 0xF4), 0x55 as f32 / 255.0)
             });
-            (Material::Acrylic(tint, alpha(a)), veil)
+            let a = if liquid && fixed.is_none() {
+                a * 0.5
+            } else {
+                a
+            };
+            (Material::Acrylic(tint, alpha(a)), (BLACK, 0.0))
         }
     };
     BarLook {
@@ -265,8 +322,9 @@ pub fn bar_look(
         dark,
         fill,
         text,
-        border: border(text.0),
+        border: border(text.0, dark),
         highlight: highlight(dark),
+        capsule: liquid,
     }
 }
 
@@ -276,6 +334,7 @@ pub struct MenuLook {
     pub dark: bool,
     /// Blur DWM di belakang lapisan warna.
     pub blur: bool,
+    pub glass: GlassMaterial,
     pub tint: (Rgb, f32),
     pub text: (Rgb, f32),
     pub disabled: (Rgb, f32),
@@ -294,6 +353,7 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         return MenuLook {
             dark: luminance(hc.window) < 0.5,
             blur: false,
+            glass: GlassMaterial::Classic,
             tint: (hc.window, 1.0),
             text: (hc.text, 1.0),
             disabled: (hc.disabled, 1.0),
@@ -307,20 +367,30 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
     }
     let dark = theme.dark;
     let ink = if dark { WHITE } else { BLACK };
-    let glass = theme.transparency && !saver;
-    let tahoe = look.look == crate::config::LookStyle::Tahoe;
-    let tint = match (glass, dark, tahoe) {
-        (true, true, true) => (Rgb(42, 42, 44), 0.85),
-        (true, false, true) => (Rgb(245, 245, 246), 0.77),
-        (true, true, false) => (Rgb(43, 43, 46), 0.80),
-        (true, false, false) => (Rgb(246, 246, 246), 0.80),
+    let glass_on = theme.transparency && !saver;
+    let mat = if glass_on {
+        GlassMaterial::from_look(look.look, look.reduce_transparency)
+    } else {
+        GlassMaterial::Classic
+    };
+    // Angka menu konteks: Sequoia 80%, Tahoe kaca "regular" 85%/77%, Golden Gate kaca leitoso 88%/84%.
+    let tint = match (glass_on, dark, mat) {
+        (true, true, GlassMaterial::Liquid) => (Rgb(42, 42, 44), 0.85),
+        (true, false, GlassMaterial::Liquid) => (Rgb(245, 245, 246), 0.77),
+        (true, true, GlassMaterial::Frosted) => (Rgb(43, 42, 42), 0.88),
+        (true, false, GlassMaterial::Frosted) => (Rgb(242, 241, 240), 0.84),
+        (true, true, GlassMaterial::Classic) => (Rgb(43, 43, 46), 0.80),
+        (true, false, GlassMaterial::Classic) => (Rgb(246, 246, 246), 0.80),
         (false, true, _) => (Rgb(36, 36, 38), 1.0),
         (false, false, _) => (Rgb(235, 235, 237), 1.0),
     };
-    let tint = (
-        tint.0,
-        glass_alpha(tint.1, look.transparency, look.reduce_transparency),
-    );
+    let mut alpha = glass_alpha(tint.1, look.transparency, look.reduce_transparency);
+    // Liquid Glass "Clear" (bawaan): tinta menu 72% dari nilai Tahoe-nya
+    // (0.85 -> ~0.61 gelap, 0.77 -> ~0.55 terang); Golden Gate tetap fosco.
+    if mat == GlassMaterial::Liquid && !look.reduce_transparency {
+        alpha *= 0.72;
+    }
+    let tint = (tint.0, alpha);
     let blue = if dark {
         (Rgb(0, 122, 255), 0.72)
     } else {
@@ -334,7 +404,8 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
     let separator = (ink, if dark { 0.12 } else { 0.10 });
     MenuLook {
         dark,
-        blur: glass && menu.blur && tint.1 < 1.0,
+        blur: glass_on && menu.blur && tint.1 < 1.0,
+        glass: mat,
         tint,
         text: (ink, if dark { 0.92 } else { 0.88 }),
         disabled: (ink, 0.30),
@@ -353,6 +424,7 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
 pub struct PanelLook {
     pub dark: bool,
     pub blur: bool,
+    pub glass: GlassMaterial,
     pub tint: (Rgb, f32),
     pub text: (Rgb, f32),
     pub secondary: (Rgb, f32),
@@ -365,6 +437,8 @@ pub struct PanelLook {
     pub border_outer: (Rgb, f32),
     pub border_inner: (Rgb, f32),
     pub shadow: f32,
+    /// Pusat Kontrol Tahoe/Golden Gate: modul kaca terpisah tanpa wadah (diatur oleh bar).
+    pub floating: bool,
 }
 
 pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: bool) -> PanelLook {
@@ -373,6 +447,7 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         return PanelLook {
             dark: luminance(hc.window) < 0.5,
             blur: false,
+            glass: GlassMaterial::Classic,
             tint: (hc.window, 1.0),
             text: (hc.text, 1.0),
             secondary: (hc.disabled, 1.0),
@@ -383,17 +458,24 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
             border_outer: (hc.text, 1.0),
             border_inner: (hc.text, 0.0),
             shadow,
+            floating: false,
         };
     }
     let dark = theme.dark;
     let ink = if dark { WHITE } else { BLACK };
-    let glass = theme.transparency && !saver;
-    let tahoe = look.look == crate::config::LookStyle::Tahoe;
-    let tint = match (glass, dark, tahoe) {
-        (true, true, true) => (Rgb(33, 33, 36), 0.62),
-        (true, false, true) => (Rgb(255, 255, 255), 0.62),
-        (true, true, false) => (Rgb(43, 43, 46), 0.80),
-        (true, false, false) => (Rgb(246, 246, 246), 0.80),
+    let glass_on = theme.transparency && !saver;
+    let mat = if glass_on {
+        GlassMaterial::from_look(look.look, look.reduce_transparency)
+    } else {
+        GlassMaterial::Classic
+    };
+    let tint = match (glass_on, dark, mat) {
+        (true, true, GlassMaterial::Liquid) => (Rgb(33, 33, 36), 0.62),
+        (true, false, GlassMaterial::Liquid) => (Rgb(255, 255, 255), 0.62),
+        (true, true, GlassMaterial::Frosted) => (Rgb(43, 42, 42), 0.80),
+        (true, false, GlassMaterial::Frosted) => (Rgb(242, 241, 240), 0.78),
+        (true, true, GlassMaterial::Classic) => (Rgb(43, 43, 46), 0.80),
+        (true, false, GlassMaterial::Classic) => (Rgb(246, 246, 246), 0.80),
         (false, true, _) => (Rgb(36, 36, 38), 1.0),
         (false, false, _) => (Rgb(235, 235, 237), 1.0),
     };
@@ -408,7 +490,8 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
     };
     PanelLook {
         dark,
-        blur: glass && menu.blur && tint.1 < 1.0,
+        blur: glass_on && menu.blur && tint.1 < 1.0,
+        glass: mat,
         tint,
         text: (ink, if dark { 0.92 } else { 0.86 }),
         secondary: (ink, if dark { 0.48 } else { 0.45 }),
@@ -419,14 +502,15 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         border_outer: (BLACK, if dark { 0.45 } else { 0.12 }),
         border_inner: (
             WHITE,
-            match (dark, tahoe) {
-                (true, true) => 0.24,
-                (false, true) => 0.72,
-                (true, false) => 0.14,
-                (false, false) => 0.50,
+            match (dark, mat) {
+                (true, GlassMaterial::Classic) => 0.14,
+                (false, GlassMaterial::Classic) => 0.50,
+                (true, _) => 0.24,
+                (false, _) => 0.72,
             },
         ),
         shadow,
+        floating: false,
     }
 }
 
@@ -461,7 +545,7 @@ mod tests {
             b.material,
             Material::Acrylic(Rgb(0x14, 0x14, 0x14), 64.0 / 255.0)
         );
-        assert_eq!(b.fill, (Rgb(15, 15, 18), 0.18));
+        assert_eq!(b.fill.1, 0.0);
         assert_eq!(b.text, (WHITE, 0.92));
         assert_eq!((b.highlight, b.border.1), (0.20, 0.0));
 
@@ -474,9 +558,37 @@ mod tests {
             b.material,
             Material::Acrylic(Rgb(0xF4, 0xF4, 0xF4), 85.0 / 255.0)
         );
-        assert_eq!(b.fill, (WHITE, 0.26));
+        assert_eq!(b.fill.1, 0.0);
         assert_eq!(b.text, (BLACK, 0.85));
         assert_eq!(b.highlight, 0.10);
+    }
+
+    #[test]
+    fn bar_glass_follows_transparency() {
+        let text = config::Text::default();
+        let at = |t: f32| {
+            let a = Appearance {
+                transparency: t,
+                ..appearance()
+            };
+            match bar_look(&Theme::default(), &a, &text, false, None).material {
+                Material::Acrylic(_, a) => a,
+                m => panic!("{m:?}"),
+            }
+        };
+        assert!(at(0.0) < at(0.5) && at(0.5) < at(1.0));
+        assert!(close(at(0.5), 64.0 / 255.0));
+        // Tahoe dengan latar dipaksa: acrylic separuh lebih bening.
+        let tahoe = Appearance {
+            look: LookStyle::Tahoe,
+            backdrop: Backdrop::Acrylic,
+            ..appearance()
+        };
+        let b = bar_look(&Theme::default(), &tahoe, &text, false, None);
+        assert_eq!(
+            b.material,
+            Material::Acrylic(Rgb(0x14, 0x14, 0x14), 32.0 / 255.0)
+        );
     }
 
     #[test]

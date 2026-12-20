@@ -4,6 +4,7 @@
 //! secara langsung ke bar & pill lewat pesan `WM_RELOAD_CONFIG`.
 
 use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::fs;
 use std::rc::Rc;
 
@@ -12,7 +13,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -28,13 +29,14 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_numerics::Vector2;
 
 use crate::autostart;
 use crate::config::{
     Backdrop, Config, FocusVisibility, LookStyle, PillStyle, Rgb, TempUnit, Theme as CfgTheme,
     TrayMode,
 };
+use crate::frame;
+use crate::pill::spring::Spring;
 use crate::render::{color, font_family, Canvas, Gpu};
 use crate::system;
 use crate::theme;
@@ -201,12 +203,20 @@ struct State {
     fonts: Fonts,
     page: Page,
     scroll: f32,
+    scroll_target: f32,
     content_h: f32,
     hits: Vec<HitItem>,
     hover_idx: Option<usize>,
     dark: bool,
     accent: Rgb,
     config: Config,
+    /// Animasi halus: posisi pil sidebar, fade+slide halaman, posisi tiap sakelar, pulse tombol cycle.
+    sidebar_y: Spring,
+    page_anim: f32,
+    toggles: HashMap<String, f32>,
+    pulses: HashMap<String, f32>,
+    animating: bool,
+    last_tick: f64,
 }
 
 thread_local! {
@@ -220,10 +230,16 @@ fn register() {
             let Ok(module) = GetModuleHandleW(None) else {
                 return;
             };
+            let icon = LoadIconW(
+                Some(module.into()),
+                PCWSTR::from_raw(std::ptr::without_provenance(1)),
+            )
+            .unwrap_or_default();
             let class = WNDCLASSW {
                 lpfnWndProc: Some(wndproc),
                 hInstance: module.into(),
                 lpszClassName: CLASS,
+                hIcon: icon,
                 hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 ..Default::default()
             };
@@ -297,12 +313,19 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
         fonts,
         page: Page::Bar,
         scroll: 0.0,
+        scroll_target: 0.0,
         content_h: 0.0,
         hits: Vec::new(),
         hover_idx: None,
         dark,
         accent: sys_theme.accent,
         config: fresh,
+        sidebar_y: Spring::at(70.0),
+        page_anim: 1.0,
+        toggles: HashMap::new(),
+        pulses: HashMap::new(),
+        animating: false,
+        last_tick: 0.0,
     }));
     WINDOW.with(|w| *w.borrow_mut() = Some(state.clone()));
     state.borrow_mut().paint();
@@ -612,6 +635,20 @@ impl State {
                             "pill",
                             "copied",
                         ),
+                        toggle_row(
+                            "Hide Windows Volume/Brightness OSD",
+                            "Suppress built-in Windows volume & brightness popups",
+                            c.pill.hide_windows_osd,
+                            "pill",
+                            "hide_windows_osd",
+                        ),
+                        toggle_row(
+                            "Hide Windows Notification Banners",
+                            "Handle toast popups directly in wictop instead",
+                            c.pill.hide_windows_toasts,
+                            "pill",
+                            "hide_windows_toasts",
+                        ),
                     ],
                 },
                 SettingGroup {
@@ -660,7 +697,7 @@ impl State {
                 rows: vec![
                     SettingRow {
                         title: "Visual Style",
-                        subtitle: "Sequoia (classic) or Tahoe (larger radii & bright rim)",
+                        subtitle: "Sequoia, Tahoe (clear Liquid Glass) or Golden Gate (frosted)",
                         control: match c.appearance.look {
                             LookStyle::Sequoia => Control::Cycle {
                                 label: "Sequoia",
@@ -670,6 +707,12 @@ impl State {
                             },
                             LookStyle::Tahoe => Control::Cycle {
                                 label: "Tahoe",
+                                next_toml: "\"golden_gate\"",
+                                section: "appearance",
+                                key: "look",
+                            },
+                            LookStyle::GoldenGate => Control::Cycle {
+                                label: "Golden Gate",
                                 next_toml: "\"sequoia\"",
                                 section: "appearance",
                                 key: "look",
@@ -704,6 +747,12 @@ impl State {
                         title: "Bar Backdrop",
                         subtitle: "Windows DWM material behind the bar",
                         control: match c.appearance.backdrop {
+                            Backdrop::Auto => Control::Cycle {
+                                label: "Auto",
+                                next_toml: "\"acrylic\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
                             Backdrop::Acrylic => Control::Cycle {
                                 label: "Acrylic",
                                 next_toml: "\"mica\"",
@@ -718,7 +767,7 @@ impl State {
                             },
                             Backdrop::None => Control::Cycle {
                                 label: "None",
-                                next_toml: "\"acrylic\"",
+                                next_toml: "\"auto\"",
                                 section: "appearance",
                                 key: "backdrop",
                             },
@@ -806,11 +855,99 @@ impl State {
         }
     }
 
+    fn start_anim(&mut self) {
+        if !self.animating {
+            self.animating = true;
+            // Detak per vblank layar (mengikuti refresh rate), berhenti begitu animasi selesai.
+            self.last_tick = frame::now_ms();
+            frame::start(self.hwnd, "settings");
+        }
+    }
+
+    fn tick_anim(&mut self) {
+        let dt_ms = frame::step(&mut self.last_tick);
+        let dt = dt_ms / 1000.0;
+        let mut busy = false;
+
+        // 1. Pegas pil sidebar.
+        let target_y = 70.0
+            + PAGES
+                .iter()
+                .position(|(p, _, _)| *p == self.page)
+                .unwrap_or(0) as f32
+                * 38.0;
+        self.sidebar_y.target = target_y;
+        if self.sidebar_y.step(dt_ms, 0.22, 0.85) {
+            busy = true;
+        }
+
+        // 2. Transisi konten halaman (0 -> 1 dalam ~200 ms).
+        if self.page_anim < 1.0 {
+            self.page_anim = (self.page_anim + dt / 0.20).min(1.0);
+            if self.page_anim < 1.0 {
+                busy = true;
+            }
+        }
+
+        // 3. Gulir halus.
+        let scroll_diff = self.scroll_target - self.scroll;
+        if scroll_diff.abs() > 0.3 {
+            let k = 1.0 - (-dt * 18.0).exp();
+            self.scroll += scroll_diff * k;
+            busy = true;
+        } else {
+            self.scroll = self.scroll_target;
+        }
+
+        // 4. Animasi posisi sakelar (0 <-> 1 dalam ~165 ms).
+        let groups = self.groups();
+        for g in &groups {
+            for row in &g.rows {
+                if let Some((key, on)) = toggle_key_state(&row.control) {
+                    let target = if on { 1.0 } else { 0.0 };
+                    let cur = self.toggles.entry(key).or_insert(target);
+                    let diff = target - *cur;
+                    if diff.abs() > 0.004 {
+                        let k = 1.0 - (-dt * 20.0).exp();
+                        *cur = (*cur + diff * k).clamp(0.0, 1.0);
+                        if (target - *cur).abs() <= 0.004 {
+                            *cur = target;
+                        } else {
+                            busy = true;
+                        }
+                    } else {
+                        *cur = target;
+                    }
+                }
+            }
+        }
+
+        // 5. Pulse tombol cycle / Open File (1 -> 0 dalam ~180 ms).
+        self.pulses.retain(|_, v| {
+            *v = (*v - dt / 0.18).max(0.0);
+            if *v > 0.005 {
+                busy = true;
+                true
+            } else {
+                false
+            }
+        });
+
+        if !busy {
+            self.animating = false;
+            frame::stop(self.hwnd);
+        }
+        self.paint();
+    }
+
     fn apply_control(&mut self, ctrl: Control) {
         match ctrl {
             Control::Toggle { on, section, key } => {
+                let id = format!("{section}.{key}");
+                self.toggles.entry(id).or_insert(if on { 1.0 } else { 0.0 });
                 let next = if on { "false" } else { "true" };
                 self.write_and_reload(section, key, next);
+                self.start_anim();
             }
             Control::Cycle {
                 next_toml,
@@ -818,13 +955,21 @@ impl State {
                 key,
                 ..
             } => {
+                self.pulses.insert(format!("{section}.{key}"), 1.0);
                 self.write_and_reload(section, key, next_toml);
+                self.start_anim();
             }
             Control::Autostart { on } => {
+                self.toggles
+                    .entry("autostart".into())
+                    .or_insert(if on { 1.0 } else { 0.0 });
                 let _ = autostart::set(!on);
+                self.start_anim();
                 self.paint();
             }
             Control::OpenConfig => {
+                self.pulses.insert("open_config".into(), 1.0);
+                self.start_anim();
                 let path = Config::path();
                 if let Some(s) = path.to_str() {
                     system::open(s, None);
@@ -865,6 +1010,15 @@ impl State {
             self.canvas = Canvas::new(&self.gpu, self.hwnd).ok();
         }
         let groups = self.groups();
+        for g in &groups {
+            for row in &g.rows {
+                if let Some((key, on)) = toggle_key_state(&row.control) {
+                    self.toggles
+                        .entry(key)
+                        .or_insert(if on { 1.0 } else { 0.0 });
+                }
+            }
+        }
         let mut hits = Vec::new();
         let mut total_h = 0.0f32;
         let dark = self.dark;
@@ -872,6 +1026,10 @@ impl State {
         let active_page = self.page;
         let scroll = self.scroll;
         let hover_idx = self.hover_idx;
+        let sidebar_y = self.sidebar_y.x;
+        let page_anim = self.page_anim;
+        let toggles = &self.toggles;
+        let pulses = &self.pulses;
         let fonts = &self.fonts;
 
         let ok = if let Some(canvas) = self.canvas.as_mut() {
@@ -887,6 +1045,10 @@ impl State {
                         active_page,
                         scroll,
                         hover_idx,
+                        sidebar_y,
+                        page_anim,
+                        toggles,
+                        pulses,
                         &groups,
                         &mut hits,
                         &mut total_h,
@@ -904,6 +1066,9 @@ impl State {
         let max_scroll = (self.content_h - h + 24.0).max(0.0);
         if self.scroll > max_scroll {
             self.scroll = max_scroll;
+        }
+        if self.scroll_target > max_scroll {
+            self.scroll_target = max_scroll;
         }
     }
 
@@ -925,7 +1090,10 @@ impl State {
                 if self.page != p {
                     self.page = p;
                     self.scroll = 0.0;
+                    self.scroll_target = 0.0;
+                    self.page_anim = 0.0;
                     self.hover_idx = None;
+                    self.start_anim();
                     self.paint();
                 }
             }
@@ -948,11 +1116,19 @@ impl State {
         let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
         let (_, h, _, _) = self.client_size();
         let max_scroll = (self.content_h - h + 24.0).max(0.0);
-        let next = (self.scroll - (delta / 120.0) * 44.0).clamp(0.0, max_scroll);
-        if (next - self.scroll).abs() > 0.5 {
-            self.scroll = next;
-            self.paint();
+        let next = (self.scroll_target - (delta / 120.0) * 60.0).clamp(0.0, max_scroll);
+        if (next - self.scroll_target).abs() > 0.5 {
+            self.scroll_target = next;
+            self.start_anim();
         }
+    }
+}
+
+fn toggle_key_state(ctrl: &Control) -> Option<(String, bool)> {
+    match ctrl {
+        Control::Toggle { on, section, key } => Some((format!("{section}.{key}"), *on)),
+        Control::Autostart { on } => Some(("autostart".into(), *on)),
+        _ => None,
     }
 }
 
@@ -981,6 +1157,10 @@ fn draw_ui(
     active_page: Page,
     scroll: f32,
     hover_idx: Option<usize>,
+    sidebar_y: f32,
+    page_anim: f32,
+    toggles: &HashMap<String, f32>,
+    pulses: &HashMap<String, f32>,
     groups: &[SettingGroup],
     hits: &mut Vec<HitItem>,
     total_h: &mut f32,
@@ -1031,12 +1211,13 @@ fn draw_ui(
         brush.SetColor(&color(border.0, border.1));
         dc.FillRectangle(&rect(SIDEBAR_W - 1.0, 0.0, 1.0, h), &brush);
 
+        let _ = crate::bar::paint::draw_logo(dc, 30.0, 34.0, 26.0);
         draw_text(
             dc,
             &brush,
             "wictop",
             &fonts.app,
-            rect(18.0, 16.0, SIDEBAR_W - 36.0, 24.0),
+            rect(50.0, 16.0, SIDEBAR_W - 62.0, 22.0),
             text,
         );
         draw_text(
@@ -1044,8 +1225,15 @@ fn draw_ui(
             &brush,
             "Settings",
             &fonts.sub,
-            rect(18.0, 38.0, SIDEBAR_W - 36.0, 16.0),
+            rect(50.0, 36.0, SIDEBAR_W - 62.0, 16.0),
             muted,
+        );
+
+        // Pil indikator halaman aktif yang meluncur mulus dengan pegas.
+        brush.SetColor(&color(accent, 0.95));
+        dc.FillRoundedRectangle(
+            &rounded(rect(10.0, sidebar_y, SIDEBAR_W - 20.0, 34.0), 7.0),
+            &brush,
         );
 
         let mut sy = 70.0;
@@ -1057,10 +1245,7 @@ fn draw_ui(
                 kind: HitKind::Page(page),
             });
             let selected = page == active_page;
-            if selected {
-                brush.SetColor(&color(accent, 0.95));
-                dc.FillRoundedRectangle(&rounded(r, 7.0), &brush);
-            } else if hover_idx == Some(idx) {
+            if !selected && hover_idx == Some(idx) {
                 brush.SetColor(&color(hover_bg.0, hover_bg.1));
                 dc.FillRoundedRectangle(&rounded(r, 7.0), &brush);
             }
@@ -1088,7 +1273,11 @@ fn draw_ui(
             sy += 38.0;
         }
 
-        // Area konten kanan (dapat digulir).
+        // Area konten kanan (dapat digulir, fade+slide halus saat pindah halaman).
+        let page_ease = 1.0 - (1.0 - page_anim.clamp(0.0, 1.0)).powi(3);
+        let page_slide = (1.0 - page_ease) * 12.0;
+        let text_a = (text.0, text.1 * page_ease);
+        let muted_a = (muted.0, muted.1 * page_ease);
         let cx = SIDEBAR_W + PAD;
         let cw = (w - SIDEBAR_W - 2.0 * PAD).max(180.0);
         dc.PushAxisAlignedClip(
@@ -1101,14 +1290,14 @@ fn draw_ui(
             .find(|(p, _, _)| *p == active_page)
             .map(|(_, _, l)| *l)
             .unwrap_or("Settings");
-        let mut y = 18.0 - scroll;
+        let mut y = 18.0 - scroll + page_slide;
         draw_text(
             dc,
             &brush,
             page_name,
             &fonts.page_title,
             rect(cx, y, cw, 28.0),
-            text,
+            text_a,
         );
         y += 40.0;
 
@@ -1119,21 +1308,21 @@ fn draw_ui(
                 group.header,
                 &fonts.section,
                 rect(cx + 4.0, y, cw, 18.0),
-                muted,
+                muted_a,
             );
             y += 22.0;
 
             let gh = group.rows.len() as f32 * ROW_H;
             let gr = rect(cx, y, cw, gh);
-            brush.SetColor(&color(card_bg.0, card_bg.1));
+            brush.SetColor(&color(card_bg.0, card_bg.1 * page_ease));
             dc.FillRoundedRectangle(&rounded(gr, GROUP_RADIUS), &brush);
-            brush.SetColor(&color(border.0, border.1));
+            brush.SetColor(&color(border.0, border.1 * page_ease));
             dc.DrawRoundedRectangle(&rounded(gr, GROUP_RADIUS), &brush, 1.0, None);
 
             for (ri, row) in group.rows.iter().enumerate() {
                 let ry = y + ri as f32 * ROW_H;
                 if ri > 0 {
-                    brush.SetColor(&color(border.0, border.1));
+                    brush.SetColor(&color(border.0, border.1 * page_ease));
                     dc.FillRectangle(&rect(cx + 14.0, ry, cw - 28.0, 1.0), &brush);
                 }
                 let ctrl_w = match &row.control {
@@ -1153,7 +1342,7 @@ fn draw_ui(
                     kind: HitKind::Control(row.control.clone()),
                 });
                 if hover_idx == Some(idx) {
-                    brush.SetColor(&color(hover_bg.0, hover_bg.1));
+                    brush.SetColor(&color(hover_bg.0, hover_bg.1 * page_ease));
                     dc.FillRoundedRectangle(
                         &rounded(rect(cx + 2.0, ry + 2.0, cw - 4.0, ROW_H - 4.0), 6.0),
                         &brush,
@@ -1167,7 +1356,7 @@ fn draw_ui(
                     row.title,
                     &fonts.row,
                     rect(cx + 14.0, ry + 4.0, text_w, 18.0),
-                    text,
+                    text_a,
                 );
                 draw_text(
                     dc,
@@ -1175,42 +1364,85 @@ fn draw_ui(
                     row.subtitle,
                     &fonts.sub,
                     rect(cx + 14.0, ry + 22.0, text_w, 15.0),
-                    muted,
+                    muted_a,
                 );
 
                 match &row.control {
-                    Control::Toggle { on, .. } | Control::Autostart { on } => {
+                    Control::Toggle { on, section, key } => {
                         let tx = cx + cw - 14.0 - TOGGLE_W;
                         let ty = ry + (ROW_H - TOGGLE_H) / 2.0;
-                        draw_toggle(dc, &brush, tx, ty, *on, dark, accent);
+                        let pos = toggles
+                            .get(&format!("{section}.{key}"))
+                            .copied()
+                            .unwrap_or(if *on { 1.0 } else { 0.0 });
+                        draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
                     }
-                    Control::Cycle { label, .. } => {
-                        let pbg = if dark {
-                            (Rgb(255, 255, 255), 0.12)
+                    Control::Autostart { on } => {
+                        let tx = cx + cw - 14.0 - TOGGLE_W;
+                        let ty = ry + (ROW_H - TOGGLE_H) / 2.0;
+                        let pos = toggles.get("autostart").copied().unwrap_or(if *on {
+                            1.0
                         } else {
-                            (Rgb(0, 0, 0), 0.08)
+                            0.0
+                        });
+                        draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
+                    }
+                    Control::Cycle {
+                        label,
+                        section,
+                        key,
+                        ..
+                    } => {
+                        let pulse = pulses
+                            .get(&format!("{section}.{key}"))
+                            .copied()
+                            .unwrap_or(0.0);
+                        let shrink = pulse * 1.5;
+                        let pr = rect(
+                            ctrl_r.left + shrink,
+                            ctrl_r.top + shrink * 0.6,
+                            (ctrl_r.right - ctrl_r.left - 2.0 * shrink).max(20.0),
+                            (ctrl_r.bottom - ctrl_r.top - 1.2 * shrink).max(16.0),
+                        );
+                        let base_rgb = if dark {
+                            Rgb(255, 255, 255)
+                        } else {
+                            Rgb(0, 0, 0)
                         };
-                        brush.SetColor(&color(pbg.0, pbg.1));
-                        dc.FillRoundedRectangle(&rounded(ctrl_r, 6.0), &brush);
-                        draw_text(dc, &brush, label, &fonts.pill, ctrl_r, text);
+                        let base_a = if dark { 0.12 } else { 0.08 };
+                        brush.SetColor(&color(base_rgb, base_a * page_ease));
+                        dc.FillRoundedRectangle(&rounded(pr, 6.0), &brush);
+                        if pulse > 0.01 {
+                            brush.SetColor(&color(accent, 0.45 * pulse * page_ease));
+                            dc.FillRoundedRectangle(&rounded(pr, 6.0), &brush);
+                        }
+                        draw_text(dc, &brush, label, &fonts.pill, pr, text_a);
                     }
                     Control::OpenConfig => {
-                        brush.SetColor(&color(accent, 0.90));
-                        dc.FillRoundedRectangle(&rounded(ctrl_r, 6.0), &brush);
+                        let pulse = pulses.get("open_config").copied().unwrap_or(0.0);
+                        let shrink = pulse * 1.5;
+                        let pr = rect(
+                            ctrl_r.left + shrink,
+                            ctrl_r.top + shrink * 0.6,
+                            (ctrl_r.right - ctrl_r.left - 2.0 * shrink).max(20.0),
+                            (ctrl_r.bottom - ctrl_r.top - 1.2 * shrink).max(16.0),
+                        );
+                        brush.SetColor(&color(accent, (0.90 + 0.10 * pulse) * page_ease));
+                        dc.FillRoundedRectangle(&rounded(pr, 6.0), &brush);
                         draw_text(
                             dc,
                             &brush,
                             "Open File…",
                             &fonts.pill,
-                            ctrl_r,
-                            (Rgb(255, 255, 255), 1.0),
+                            pr,
+                            (Rgb(255, 255, 255), page_ease),
                         );
                     }
                 }
             }
             y += gh + GROUP_GAP + 6.0;
         }
-        *total_h = y + scroll + 16.0;
+        *total_h = y - page_slide + scroll + 16.0;
         dc.PopAxisAlignedClip();
     }
     Ok(())
@@ -1253,33 +1485,47 @@ unsafe fn draw_text(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn draw_toggle(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,
     x: f32,
     y: f32,
-    on: bool,
+    t: f32,
     dark: bool,
     accent: Rgb,
+    alpha: f32,
 ) {
+    let t = t.clamp(0.0, 1.0);
     let r = TOGGLE_H / 2.0;
-    let bg: D2D1_COLOR_F = if on {
-        color(accent, 1.0)
-    } else if dark {
-        color(Rgb(255, 255, 255), 0.20)
+    let off_col = if dark {
+        color(Rgb(255, 255, 255), 0.20 * alpha)
     } else {
-        color(Rgb(0, 0, 0), 0.18)
+        color(Rgb(0, 0, 0), 0.18 * alpha)
+    };
+    let on_col = color(accent, alpha);
+    let bg = D2D1_COLOR_F {
+        r: off_col.r + (on_col.r - off_col.r) * t,
+        g: off_col.g + (on_col.g - off_col.g) * t,
+        b: off_col.b + (on_col.b - off_col.b) * t,
+        a: off_col.a + (on_col.a - off_col.a) * t,
     };
     brush.SetColor(&bg);
     dc.FillRoundedRectangle(&rounded(rect(x, y, TOGGLE_W, TOGGLE_H), r), brush);
-    let kx = if on { x + TOGGLE_W - r } else { x + r };
-    let e = D2D1_ELLIPSE {
-        point: Vector2 { X: kx, Y: y + r },
-        radiusX: r - 2.0,
-        radiusY: r - 2.0,
-    };
-    brush.SetColor(&color(Rgb(255, 255, 255), 1.0));
-    dc.FillEllipse(&e, brush);
+
+    // Kenop putih meluncur mulus + sedikit memanjang saat bergerak (seperti sakelar macOS).
+    let travel = TOGGLE_W - TOGGLE_H;
+    let kx = x + r + travel * t;
+    let stretch = (4.0 * t * (1.0 - t)) * 3.0;
+    let kr = r - 2.0;
+    let knob = rect(
+        kx - kr - stretch * 0.5,
+        y + 2.0,
+        2.0 * kr + stretch,
+        2.0 * kr,
+    );
+    brush.SetColor(&color(Rgb(255, 255, 255), alpha));
+    dc.FillRoundedRectangle(&rounded(knob, kr), brush);
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -1328,11 +1574,25 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             });
             return LRESULT(0);
         }
+        m if m == frame::message() => {
+            frame::ack(hwnd);
+            WINDOW.with(|w| {
+                if let Some(s) = w.borrow().as_ref() {
+                    if let Ok(mut st) = s.try_borrow_mut() {
+                        if st.animating {
+                            st.tick_anim();
+                        }
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
         WM_KEYDOWN if VIRTUAL_KEY(wparam.0 as u16) == VK_ESCAPE => {
             let _ = DestroyWindow(hwnd);
             return LRESULT(0);
         }
         WM_DESTROY => {
+            frame::stop(hwnd);
             WINDOW.with(|w| *w.borrow_mut() = None);
             return LRESULT(0);
         }

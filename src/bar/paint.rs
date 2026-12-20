@@ -6,15 +6,16 @@ use std::mem::ManuallyDrop;
 use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, ID2D1Factory, ID2D1Geometry, ID2D1PathGeometry, ID2D1SolidColorBrush,
-    ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL,
-    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE, D2D1_DASH_STYLE_SOLID,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    ID2D1DeviceContext, ID2D1Factory, ID2D1Geometry, ID2D1PathGeometry, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE,
+    D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
+    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -313,12 +314,29 @@ pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
         };
         if let Some(slot) = f.slots.iter().find(|s| Some(s.item) == f.open) {
             let (left, right) = layout::highlight(slot);
-            p.paint(look.text.0, look.highlight);
-            let radius = f.config.bar.highlight_radius.max(0.0);
-            p.dc.FillRoundedRectangle(
-                &rounded(rect(left, 0.0, right - left, f.height), radius),
-                &p.brush,
-            );
+            if look.capsule {
+                // Tahoe/Golden Gate: item terbuka mendapat kapsul kaca putih + benang cahaya tepi.
+                let h = (f.height - 4.0).max(2.0);
+                let r = h / 2.0;
+                let cap = rect(left + 1.0, 2.0, (right - left - 2.0).max(h), h);
+                p.paint(Rgb(255, 255, 255), if look.dark { 0.24 } else { 0.55 });
+                p.dc.FillRoundedRectangle(&rounded(cap, r), &p.brush);
+                p.paint(Rgb(255, 255, 255), if look.dark { 0.18 } else { 0.45 });
+                let edge = rect(
+                    cap.left + 0.5,
+                    cap.top + 0.5,
+                    cap.right - cap.left - 1.0,
+                    h - 1.0,
+                );
+                p.dc.DrawRoundedRectangle(&rounded(edge, r - 0.5), &p.brush, 0.8, None);
+            } else {
+                p.paint(look.text.0, look.highlight);
+                let radius = f.config.bar.highlight_radius.max(0.0);
+                p.dc.FillRoundedRectangle(
+                    &rounded(rect(left, 0.0, right - left, f.height), radius),
+                    &p.brush,
+                );
+            }
         }
         for slot in f.slots {
             if let Some((drag, removing)) = f.dragging {
@@ -361,6 +379,90 @@ fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
 
 fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
+}
+
+/// Gambar logo vektor wictop (squircle gelap + pil gradasi sian→biru→ungu + titik putih tengah).
+pub fn draw_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, size: f32) -> Result<()> {
+    let half = size / 2.0;
+    let body = rect(cx - half, cy - half, size, size);
+    let r = size * 0.25;
+    let pw = size * 0.62;
+    let ph = size * 0.22;
+    let pill = rect(cx - pw / 2.0, cy - ph / 2.0, pw, ph);
+    // SAFETY: di antara BeginDraw dan EndDraw.
+    unsafe {
+        let brush = dc.CreateSolidColorBrush(&color(Rgb(34, 37, 46), 1.0), None)?;
+        dc.FillRoundedRectangle(&rounded(body, r), &brush);
+        // Garis tepi squircle tipis.
+        brush.SetColor(&color(Rgb(255, 255, 255), 0.16));
+        dc.DrawRoundedRectangle(&rounded(body, r), &brush, (size * 0.05).max(0.6), None);
+
+        // Pendar lembut di belakang pil.
+        let glow = rect(
+            cx - pw / 2.0 - size * 0.05,
+            cy - ph / 2.0 - size * 0.05,
+            pw + size * 0.10,
+            ph + size * 0.10,
+        );
+        let stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: color(Rgb(36, 225, 238), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 0.5,
+                color: color(Rgb(94, 114, 255), 1.0),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: color(Rgb(156, 78, 255), 1.0),
+            },
+        ];
+        let glow_stops = [
+            D2D1_GRADIENT_STOP {
+                position: 0.0,
+                color: color(Rgb(36, 225, 238), 0.35),
+            },
+            D2D1_GRADIENT_STOP {
+                position: 1.0,
+                color: color(Rgb(156, 78, 255), 0.35),
+            },
+        ];
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: point(pill.left, cy),
+            endPoint: point(pill.right, cy),
+        };
+        let glow_col = ID2D1RenderTarget::CreateGradientStopCollection(
+            dc,
+            &glow_stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        )?;
+        let glow_brush = dc.CreateLinearGradientBrush(&props, None, &glow_col)?;
+        dc.FillRoundedRectangle(&rounded(glow, ph * 0.72), &glow_brush);
+
+        let col = ID2D1RenderTarget::CreateGradientStopCollection(
+            dc,
+            &stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        )?;
+        let grad = dc.CreateLinearGradientBrush(&props, None, &col)?;
+        dc.FillRoundedRectangle(&rounded(pill, ph / 2.0), &grad);
+
+        // Titik putih di tengah pil.
+        let dot_r = (ph * 0.22).max(1.0);
+        brush.SetColor(&color(Rgb(255, 255, 255), 0.96));
+        dc.FillEllipse(
+            &D2D1_ELLIPSE {
+                point: point(cx, cy),
+                radiusX: dot_r,
+                radiusY: dot_r,
+            },
+            &brush,
+        );
+    }
+    Ok(())
 }
 
 struct Painter<'a> {
@@ -555,21 +657,10 @@ impl Painter<'_> {
         unsafe { self.factory.CreateStrokeStyle(&props, None) }
     }
 
-    /// Logo wictop: jendela membulat dengan "pulau" kecil di tepi atasnya.
+    /// Logo wictop: squircle gelap dengan pil bercahaya sian-ke-ungu dan titik putih di tengah.
     fn brand(&self, cx: f32, cy: f32) -> Result<()> {
         let (cx, cy) = (self.snap(cx), self.snap(cy));
-        self.fg(1.0);
-        // SAFETY: di antara BeginDraw dan EndDraw.
-        unsafe {
-            self.dc.DrawRoundedRectangle(
-                &rounded(rect(cx - 7.0 + 0.75, cy - 6.5 + 0.75, 12.5, 11.5), 3.5),
-                &self.brush,
-                1.5,
-                None,
-            );
-        }
-        self.fill(rect(cx - 3.5, cy - 3.5, 7.0, 2.6), 1.3);
-        Ok(())
+        draw_logo(self.dc, cx, cy, 15.0)
     }
 
     /// Empat kotak 6.2 dengan celah 1.2 (pilihan logo "windows").

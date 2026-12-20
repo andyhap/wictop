@@ -25,6 +25,7 @@ use super::host::Host;
 use super::model::{self, Rect};
 use super::widgets::{self, Hit, PanelCard, PanelFonts, PanelLayout, PanelSpec};
 use super::{bring_to_front, monitor_at, post, with_composer};
+use crate::motion::Motion;
 use crate::render::Gpu;
 use crate::theme::PanelLook;
 
@@ -35,6 +36,7 @@ const CLASS: PCWSTR = w!("WictopPanel");
 const SHADOW_MARGIN: f32 = 24.0;
 const SCREEN_EDGE: f32 = 5.0;
 const TIMER_REFRESH: usize = 1;
+const TIMER_GHOST: usize = 2;
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
 /// Kejadian interaksi dari dalam panel.
@@ -98,13 +100,33 @@ struct Session {
     drag: Option<(u32, f32, f32)>,
     tracking: bool,
     shadow_dirty: bool,
+    /// Halaman terakhir digambar sebagai modul kaca terpisah.
+    floating: bool,
     refresh_ms: Option<u32>,
     on_event: Box<dyn FnMut(Event) -> Outcome>,
 }
 
+struct Ghost {
+    hwnd: HWND,
+    _host: Host,
+}
+
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    static GHOSTS: RefCell<Vec<Ghost>> = const { RefCell::new(Vec::new()) };
     static LAST_CLOSED: RefCell<Option<(usize, Instant)>> = const { RefCell::new(None) };
+}
+
+fn drop_ghosts() {
+    let list = GHOSTS.with_borrow_mut(std::mem::take);
+    for g in list {
+        // SAFETY: jendela milik kita.
+        unsafe {
+            let _ = KillTimer(Some(g.hwnd), TIMER_GHOST);
+            drop(g._host);
+            let _ = DestroyWindow(g.hwnd);
+        }
+    }
 }
 
 fn register() {
@@ -145,8 +167,12 @@ fn animations_enabled() -> bool {
 
 pub fn open(gpu: &Gpu, req: Request) -> bool {
     register();
-    // Tutup panel lama kalau masih ada.
-    close();
+    // Tutup panel lama dan sisa animasi tutup sebelumnya secara instan.
+    drop_ghosts();
+    let old = SESSION.with_borrow_mut(|slot| slot.take());
+    if let Some(s) = old {
+        finish(s, false);
+    }
     let session = Session::new(gpu, req);
     let ok = session.is_some();
     SESSION.with_borrow_mut(|slot| *slot = session);
@@ -163,7 +189,7 @@ pub fn open(gpu: &Gpu, req: Request) -> bool {
 pub fn close() {
     let session = SESSION.with_borrow_mut(|slot| slot.take());
     if let Some(s) = session {
-        finish(s);
+        finish(s, true);
     }
 }
 
@@ -218,15 +244,24 @@ pub fn raise() {
     });
 }
 
-fn finish(s: Session) {
+fn finish(s: Session, animate: bool) {
     let owner = s.owner;
     let tag = s.tag;
     LAST_CLOSED.with_borrow_mut(|slot| *slot = Some((tag, Instant::now())));
-    s.destroy();
+    s.destroy(animate);
     post(owner, WM_PANEL_DONE, tag, 0);
 }
 
 impl Session {
+    /// Gerak buka/tutup: Pusat Kontrol Tahoe/Golden Gate punya kurvanya sendiri.
+    fn motion(&self) -> Motion {
+        if self.look.floating {
+            Motion::control_center()
+        } else {
+            Motion::panel(self.look.glass)
+        }
+    }
+
     fn new(gpu: &Gpu, r: Request) -> Option<Self> {
         let (scale, area) = monitor_at(r.x, r.y);
         let margin = (SHADOW_MARGIN * scale).round() / scale;
@@ -267,7 +302,7 @@ impl Session {
             )
             .ok()?
         };
-        let host = with_composer(gpu, |c| Host::new(c, gpu, hwnd).ok());
+        let host = with_composer(gpu, |c| Host::new(c, gpu, hwnd, r.look.glass).ok());
         let mut s = Self {
             owner: r.owner,
             // SAFETY: tanpa prasyarat; dibaca sebelum panel mengambil fokus.
@@ -294,6 +329,7 @@ impl Session {
             drag: None,
             tracking: false,
             shadow_dirty: true,
+            floating: false,
             refresh_ms: r.refresh_ms,
             on_event: r.on_event,
         };
@@ -304,7 +340,7 @@ impl Session {
             let anchor = (m_px + s.card.width() as f32 / 2.0, m_px);
             with_composer(&s.gpu, |c| {
                 if let Some(h) = s.host.as_ref() {
-                    h.open_anim(c, anchor);
+                    h.open_anim(c, anchor, &s.motion());
                 }
             });
         }
@@ -367,7 +403,13 @@ impl Session {
         let size = (self.layout.width, self.view);
         let margin = self.margin;
         let radius = self.spec.radius;
-        let shadow_alpha = self.look.shadow;
+        // Modul kaca terpisah: tanpa bayangan wadah.
+        let floating = widgets::floats(&self.spec, &self.look);
+        if floating != self.floating {
+            self.floating = floating;
+            self.shadow_dirty = true;
+        }
+        let shadow_alpha = if floating { 0.0 } else { self.look.shadow };
         let shadow = |dc: &ID2D1DeviceContext| {
             draw::shadow_raw(dc, size, margin, radius, shadow_alpha, true)
         };
@@ -377,6 +419,14 @@ impl Session {
                 Ok(()) => self.shadow_dirty = false,
                 Err(_) => self.host = None,
             }
+        }
+        let scale = self.scale;
+        let pieces: Vec<[f32; 5]> = widgets::take_pieces()
+            .into_iter()
+            .map(|p| p.map(|v| v * scale))
+            .collect();
+        if let Some(host) = self.host.as_mut() {
+            host.set_pieces(&pieces);
         }
     }
 
@@ -584,7 +634,7 @@ impl Session {
         }
     }
 
-    fn destroy(self) {
+    fn destroy(mut self, animate: bool) {
         let hwnd = self.hwnd;
         // SAFETY: jendela dan timer milik kita.
         unsafe {
@@ -592,16 +642,36 @@ impl Session {
             if GetCapture() == hwnd {
                 let _ = ReleaseCapture();
             }
-        }
-        drop(self.host);
-        // Hanya kalau panel masih di depan (Esc, klik ulang di bar). Kalau pengguna sudah pindah
-        // ke jendela lain, fokusnya tidak diusik.
-        // SAFETY: jendela lama boleh sudah hilang; SetForegroundWindow hanya gagal.
-        unsafe {
+            // Kembalikan fokus segera supaya interaksi pengguna tidak tertunda oleh animasi tutup.
             if GetForegroundWindow() == hwnd && IsWindow(Some(self.previous)).as_bool() {
                 let _ = SetForegroundWindow(self.previous);
             }
         }
+        if animate && animations_enabled() {
+            if let Some(host) = self.host.take() {
+                let m_px = self.px(self.margin) as f32;
+                let anchor = (m_px + self.card.width() as f32 / 2.0, m_px);
+                let motion = self.motion();
+                let started = with_composer(&self.gpu, |c| host.close_anim(c, anchor, &motion));
+                if started {
+                    // Jadikan jendela tembus klik selama animasi tutup berlangsung.
+                    // SAFETY: jendela milik kita.
+                    unsafe {
+                        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                        SetWindowLongW(
+                            hwnd,
+                            GWL_EXSTYLE,
+                            ex | (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as i32,
+                        );
+                        SetTimer(Some(hwnd), TIMER_GHOST, motion.fade_out.ms + 20, None);
+                    }
+                    GHOSTS.with_borrow_mut(|g| g.push(Ghost { hwnd, _host: host }));
+                    return;
+                }
+                drop(host);
+            }
+        }
+        drop(self.host);
         // SAFETY: jendela milik kita, di thread ini.
         unsafe {
             let _ = DestroyWindow(hwnd);
@@ -612,6 +682,19 @@ impl Session {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_PAINT {
         let _ = ValidateRect(Some(hwnd), None);
+        return LRESULT(0);
+    }
+    if msg == WM_TIMER && wparam.0 == TIMER_GHOST {
+        let dead = GHOSTS.with_borrow_mut(|list| {
+            list.iter()
+                .position(|g| g.hwnd == hwnd)
+                .map(|i| list.remove(i))
+        });
+        if let Some(g) = dead {
+            let _ = KillTimer(Some(g.hwnd), TIMER_GHOST);
+            drop(g._host);
+            let _ = DestroyWindow(g.hwnd);
+        }
         return LRESULT(0);
     }
     let handled = SESSION.with(|slot| {
@@ -645,7 +728,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         };
         if close_now {
             if let Some(done) = slot.take() {
-                finish(done);
+                finish(done, true);
             }
         }
         Some(())

@@ -16,9 +16,9 @@ all_monitors = false  # tampilkan bar di semua monitor
 exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 
 [appearance]
-look = "sequoia"      # "sequoia" (bawaan) | "tahoe" (radius lebih besar & tepi kaca terang)
+look = "sequoia"      # "sequoia" (bawaan) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca buram macOS 27)
 theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
-backdrop = "acrylic"  # "acrylic" | "mica" | "none" (tanpa latar; warna teks ikut wallpaper)
+backdrop = "auto"     # "auto" (Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar) | "acrylic" | "mica" | "none"
 color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)
 # opacity = 0.38      # hanya untuk color "#RRGGBB"
 transparency = 0.5    # 0 = bening, 0.5 = bawaan, 1 = pekat (bar dan menu)
@@ -42,6 +42,8 @@ clipboard = true      # tab Clipboard (di RAM saja; false = tidak pernah membaca
 shelf = true          # tab Shelf (rak referensi file)
 system = true         # tab System (CPU/RAM/jaringan, hanya diukur saat tab terbuka)
 lyrics = false        # lirik tersinkron di pemutar pill (bawaan mati)
+hide_windows_osd = true     # sembunyikan OSD volume & kecerahan bawaan Windows selama wictop jalan
+hide_windows_toasts = true  # sembunyikan popup toast bawaan Windows (semua notifikasi tetap masuk wictop)
 style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
 open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
 color = "#000000"

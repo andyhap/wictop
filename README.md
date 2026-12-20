@@ -40,6 +40,12 @@ menu, `reduce_transparency` membuatnya hampir pekat. Kalau transparansi Windows 
 penghemat energi aktif, bar dan menu jadi warna polos; kontras tinggi memakai warna sistem.
 `color`/`opacity` lama ("#RRGGBB") tetap berlaku dan menggantikan warna otomatis.
 
+Gaya visual (`[appearance] look`): `"sequoia"` (bawaan), `"tahoe"` (Liquid Glass bening: bar tanpa latar,
+item terbuka disorot kapsul kaca, menu radius 12 / baris 24, Pusat Kontrol berupa modul kaca terpisah) atau
+`"golden_gate"` (kaca buram macOS 27: menu radius 11, blur tambahan). Kaca dibuat DWM di GPU (host backdrop +
+saturasi, Golden Gate + blur gaussian) tanpa tangkapan layar. `backdrop = "auto"` (bawaan) memilih acrylic
+untuk Sequoia dan tanpa latar untuk Tahoe/Golden Gate.
+
 Dengan `backdrop = "none"` warna teks ikut terang wallpaper di bawah bar. Wallpaper diukur saat mulai
 dan saat Windows mengumumkan wallpaper baru (bukan dicek berkala), jadi slideshow
 wallpaper bisa terlewat sampai pergantian berikutnya diumumkan.
@@ -143,10 +149,10 @@ Semuanya mati secara bawaan.
 | `src/menu/` | mesin dropdown & panel: `model.rs` tata letak/keyboard menu (murni), `draw.rs` gambar menu, `host.rs` blur (Windows.UI.Composition) + animasi buka, `widgets.rs` widget panel bersama (slider, sakelar, header, baris lingkaran), `panel.rs` jendela panel status |
 | `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
 | `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
-| `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe`) |
+| `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe` / `golden_gate`) |
 | `src/autostart.rs` | registry `HKCU\...\Run` |
 | `src/single_instance.rs` | named mutex |
-| `src/system/` | volume Core Audio (dipakai bar dan pill), kecerahan WMI+DDC/CI & Dark Mode (`brightness.rs`), radio & perangkat Wi-Fi/Bluetooth (`radios.rs`), WinHTTP & Cuaca Open-Meteo (`http.rs`, `weather.rs`), daftar aplikasi tray (`tray.rs`), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
+| `src/system/` | volume Core Audio (dipakai bar dan pill), kecerahan WMI+DDC/CI & Dark Mode (`brightness.rs`), radio & perangkat Wi-Fi/Bluetooth (`radios.rs`), WinHTTP & Cuaca Open-Meteo (`http.rs`, `weather.rs`), daftar aplikasi tray (`tray.rs`), peredam OSD/toast bawaan Windows (`suppress.rs`), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
 | `src/bar/mod.rs` | jendela bar, pesan, klik, menu terbuka |
 | `src/bar/layout.rs` | tata letak dan hit test (murni) |
 | `src/bar/paint.rs` | gambar bar dan ikon |

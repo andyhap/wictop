@@ -6,6 +6,7 @@ pub mod http;
 pub mod keys;
 pub mod radios;
 pub mod session;
+pub mod suppress;
 pub mod tray;
 pub mod weather;
 

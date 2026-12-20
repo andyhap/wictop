@@ -90,7 +90,9 @@ fn accent(hwnd: HWND, state: i32, gradient: u32) {
     type SetAttribute = unsafe extern "system" fn(HWND, *mut CompositionAttribute) -> BOOL;
     let mut policy = AccentPolicy {
         state,
-        flags: 2,
+        // flags 0: acrylic tetap hidup (mengikuti yang di belakang). Dengan flags 2 DWM membekukan
+        // acrylic menjadi warna rata (diukur: 48 di atas latar 40, 128, dan 220).
+        flags: 0,
         gradient,
         animation: 0,
     };

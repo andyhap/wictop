@@ -67,6 +67,8 @@ impl Default for Bar {
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Backdrop {
+    /// Ikut gaya: Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar (seperti macOS 26/27).
+    Auto,
     Acrylic,
     Mica,
     None,
@@ -93,17 +95,19 @@ pub enum Theme {
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum LookStyle {
     #[default]
     Sequoia,
     Tahoe,
+    #[serde(alias = "golden")]
+    GoldenGate,
 }
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
-    /// Gaya visual: "sequoia" (bawaan) | "tahoe" (radius lebih besar, kaca lebih bening & tepi terang).
+    /// Gaya visual: "sequoia" (bawaan) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca buram macOS 27).
     pub look: LookStyle,
     pub theme: Theme,
     pub backdrop: Backdrop,
@@ -122,12 +126,23 @@ pub struct Appearance {
     pub highlight_opacity: f32,
 }
 
+impl Appearance {
+    /// Latar bar setelah "auto" diterjemahkan sesuai gaya.
+    pub fn effective_backdrop(&self) -> Backdrop {
+        match (self.backdrop, self.look) {
+            (Backdrop::Auto, LookStyle::Sequoia) => Backdrop::Acrylic,
+            (Backdrop::Auto, _) => Backdrop::None,
+            (b, _) => b,
+        }
+    }
+}
+
 impl Default for Appearance {
     fn default() -> Self {
         Self {
             look: LookStyle::Sequoia,
             theme: Theme::Auto,
-            backdrop: Backdrop::Acrylic,
+            backdrop: Backdrop::Auto,
             color: Paint::Auto,
             opacity: None,
             transparency: 0.5,
@@ -177,6 +192,10 @@ pub struct Pill {
     pub system: bool,
     /// Lirik tersinkron di pemutar pill (bawaan mati; bisa dinyalakan dari tombol pemutar).
     pub lyrics: bool,
+    /// Sembunyikan OSD volume/kecerahan bawaan Windows selama wictop berjalan.
+    pub hide_windows_osd: bool,
+    /// Sembunyikan popup banner toast bawaan Windows selama wictop berjalan (notifikasi tetap masuk ke wictop).
+    pub hide_windows_toasts: bool,
     pub style: PillStyle,
     /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
     pub open_on_hover: bool,
@@ -203,6 +222,8 @@ impl Default for Pill {
             shelf: true,
             system: true,
             lyrics: false,
+            hide_windows_osd: true,
+            hide_windows_toasts: true,
             style: PillStyle::Notch,
             open_on_hover: true,
             color: Rgb(0, 0, 0),
@@ -604,7 +625,8 @@ mod tests {
         assert_eq!(c.bar.height, d.bar.height);
         assert_eq!(c.bar.inset_right, d.bar.inset_right);
         assert_eq!(c.bar.logo, d.bar.logo);
-        assert_eq!(c.appearance.backdrop, Backdrop::Acrylic);
+        assert_eq!(c.appearance.backdrop, Backdrop::Auto);
+        assert_eq!(c.appearance.effective_backdrop(), Backdrop::Acrylic);
         assert_eq!(c.appearance.theme, Theme::Auto);
         assert_eq!(c.appearance.color, Paint::Auto);
         assert_eq!(c.appearance.opacity, None);
@@ -616,6 +638,22 @@ mod tests {
         assert!(c.items.clock && !c.items.battery_percent && c.items.app_menus);
         assert_eq!(c.items.input_label, InputLabel::Country);
         assert_eq!(c.menu, d.menu);
+    }
+
+    #[test]
+    fn looks_and_auto_backdrop() {
+        for (txt, look, bd) in [
+            ("sequoia", LookStyle::Sequoia, Backdrop::Acrylic),
+            ("tahoe", LookStyle::Tahoe, Backdrop::None),
+            ("golden_gate", LookStyle::GoldenGate, Backdrop::None),
+        ] {
+            let c = Config::parse(&format!("[appearance]\nlook = \"{txt}\"\n")).unwrap();
+            assert_eq!(c.appearance.look, look);
+            assert_eq!(c.appearance.effective_backdrop(), bd);
+        }
+        let forced = "[appearance]\nlook = \"tahoe\"\nbackdrop = \"acrylic\"\n";
+        let c = Config::parse(forced).unwrap();
+        assert_eq!(c.appearance.effective_backdrop(), Backdrop::Acrylic);
     }
 
     #[test]

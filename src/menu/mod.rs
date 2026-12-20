@@ -13,7 +13,7 @@
 //! Pemilik (bar) menerima pesan `WM_MENU_*` lewat PostMessage, jadi tidak ada panggilan balik
 //! bersarang.
 
-mod draw;
+pub(crate) mod draw;
 mod host;
 pub mod model;
 pub mod panel;
@@ -41,6 +41,7 @@ use self::draw::{Card, Fonts};
 use self::host::{Composer, Host};
 use self::model::Layout;
 pub use self::model::{Menu, Metrics, Rect, Row};
+use crate::motion::Motion;
 use crate::render::Gpu;
 use crate::theme::MenuLook;
 
@@ -59,6 +60,7 @@ const TIMER_CLOSE: usize = 2;
 const TIMER_SCROLL: usize = 3;
 const TIMER_BLINK: usize = 4;
 const TIMER_FADE: usize = 5;
+const TIMER_GHOST: usize = 6;
 /// Submenu terbuka setelah disorot sekian, tertutup setelah ditinggal sekian.
 const OPEN_MS: u32 = 140;
 const CLOSE_MS: u32 = 260;
@@ -163,10 +165,42 @@ struct Session {
     scrolling: Option<(usize, f32)>,
 }
 
+struct MenuGhost {
+    hwnd: HWND,
+    _host: Host,
+}
+
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    static GHOSTS: RefCell<Vec<MenuGhost>> = const { RefCell::new(Vec::new()) };
     /// None di dalam = compositor tidak tersedia (pakai jalur cadangan tanpa blur).
     static COMPOSER: OnceCell<Option<Composer>> = const { OnceCell::new() };
+}
+
+fn animations_enabled() -> bool {
+    let mut enabled = windows::core::BOOL(1);
+    // SAFETY: struct keluaran BOOL dengan ukuran yang sesuai.
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut enabled as *mut windows::core::BOOL as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    enabled.as_bool()
+}
+
+fn drop_ghosts() {
+    let list = GHOSTS.with_borrow_mut(std::mem::take);
+    for g in list {
+        // SAFETY: jendela milik kita.
+        unsafe {
+            let _ = KillTimer(Some(g.hwnd), TIMER_GHOST);
+            drop(g._host);
+            let _ = DestroyWindow(g.hwnd);
+        }
+    }
 }
 
 fn with_composer<R>(gpu: &Gpu, f: impl FnOnce(Option<&Composer>) -> R) -> R {
@@ -199,6 +233,7 @@ fn register() {
 /// berpindah judul tidak berkedip dan capture tidak lepas). false kalau gagal dibuat.
 pub fn open(gpu: &Gpu, request: Request) -> bool {
     register();
+    drop_ghosts();
     let replaced = SESSION.with_borrow_mut(|slot| {
         if let Some(s) = slot.as_mut().filter(|s| s.phase == Phase::Open) {
             s.replace(request);
@@ -235,14 +270,54 @@ pub fn close() {
     }
 }
 
-/// Lepas sesi: fokus dikembalikan (kalau `restore`), jendela dihancurkan, pemilik diberi tahu.
-fn finish(s: Session, restore: bool) {
+/// Lepas sesi: fokus dikembalikan (kalau `restore`), animasi tutup dijalankan (atau hancur),
+/// pemilik diberi tahu segera.
+fn finish(mut s: Session, restore: bool) {
     let notify = s.phase != Phase::Fading;
     if restore && notify {
         s.give_back();
     }
     let owner = s.owner;
-    s.destroy();
+    if notify && animations_enabled() {
+        s.stop_timers();
+        // SAFETY: capture milik kita.
+        unsafe {
+            if GetCapture() == s.root() {
+                let _ = ReleaseCapture();
+            }
+        }
+        let m_px = s.px(s.metrics.margin) as f32;
+        let gpu = s.gpu.clone();
+        let motion = Motion::panel(s.look.glass);
+        for mut level in s.levels.drain(..).rev() {
+            let hwnd = level.hwnd;
+            if let Some(host) = level.host.take() {
+                let anchor = (m_px + level.card.width() as f32 / 2.0, m_px);
+                let started = with_composer(&gpu, |c| host.close_anim(c, anchor, &motion));
+                if started {
+                    // SAFETY: jendela milik kita; tembus klik selama memudar.
+                    unsafe {
+                        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                        SetWindowLongW(
+                            hwnd,
+                            GWL_EXSTYLE,
+                            ex | (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as i32,
+                        );
+                        SetTimer(Some(hwnd), TIMER_GHOST, motion.fade_out.ms + 20, None);
+                    }
+                    GHOSTS.with_borrow_mut(|g| g.push(MenuGhost { hwnd, _host: host }));
+                    continue;
+                }
+                drop(host);
+            }
+            // SAFETY: jendela milik kita.
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+    } else {
+        s.destroy();
+    }
     if notify {
         post(owner, WM_MENU_DONE, 0, 0);
     }
@@ -461,7 +536,9 @@ impl Session {
             )
             .ok()?
         };
-        let host = with_composer(&self.gpu, |c| Host::new(c, &self.gpu, hwnd).ok());
+        let host = with_composer(&self.gpu, |c| {
+            Host::new(c, &self.gpu, hwnd, self.look.glass).ok()
+        });
         let offset = layout
             .offsets(view, self.metrics.scroll_zone, self.metrics.pad)
             .0;
@@ -489,6 +566,28 @@ impl Session {
         }
         self.arrange(&mut level);
         self.paint(&mut level);
+        if animations_enabled() {
+            let m_px = self.px(self.metrics.margin) as f32;
+            with_composer(&self.gpu, |c| {
+                if let Some(h) = level.host.as_ref() {
+                    if root {
+                        let anchor = (m_px + level.card.width() as f32 / 2.0, m_px);
+                        h.open_anim(c, anchor, &Motion::panel(self.look.glass));
+                    } else {
+                        let parent_left = self.levels.last().map_or(card.left, |p| p.card.left);
+                        let from_left = card.left >= parent_left;
+                        let anchor_x = if from_left {
+                            m_px
+                        } else {
+                            m_px + level.card.width() as f32
+                        };
+                        let anchor = (anchor_x, m_px + level.card.height() as f32 * 0.25);
+                        let slide_x = if from_left { -5.0 } else { 5.0 } * self.scale;
+                        h.open_submenu_anim(c, anchor, slide_x);
+                    }
+                }
+            });
+        }
         let mut flags = SWP_SHOWWINDOW;
         if !root {
             flags |= SWP_NOACTIVATE;
@@ -593,10 +692,36 @@ impl Session {
         self.levels.insert(0, level);
     }
 
-    /// Tutup tingkat `keep` dan yang lebih dalam.
+    /// Tutup tingkat `keep` dan yang lebih dalam (dengan animasi tutup halus bila aktif).
     fn truncate(&mut self, keep: usize) {
+        let animate = animations_enabled();
+        let m_px = self.px(self.metrics.margin) as f32;
         while self.levels.len() > keep.max(1) {
-            if let Some(level) = self.levels.pop() {
+            if let Some(mut level) = self.levels.pop() {
+                if animate {
+                    if let Some(host) = level.host.take() {
+                        let anchor = (m_px + level.card.width() as f32 / 2.0, m_px);
+                        let motion = Motion::panel(self.look.glass);
+                        let started =
+                            with_composer(&self.gpu, |c| host.close_anim(c, anchor, &motion));
+                        if started {
+                            let hwnd = level.hwnd;
+                            // SAFETY: jendela milik kita; tembus klik selama memudar.
+                            unsafe {
+                                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                                SetWindowLongW(
+                                    hwnd,
+                                    GWL_EXSTYLE,
+                                    ex | (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as i32,
+                                );
+                                SetTimer(Some(hwnd), TIMER_GHOST, motion.fade_out.ms + 20, None);
+                            }
+                            GHOSTS.with_borrow_mut(|g| g.push(MenuGhost { hwnd, _host: host }));
+                            continue;
+                        }
+                        drop(host);
+                    }
+                }
                 destroy_level(level);
             }
         }
@@ -839,10 +964,23 @@ impl Session {
                 unsafe {
                     let _ = ReleaseCapture();
                 }
+                let m_px = self.px(self.metrics.margin) as f32;
+                // Setelah kedip, menu hanya memudar 160 ms (tanpa susut).
+                let motion = Motion {
+                    fade_out: crate::motion::Track {
+                        ms: FADE_MS,
+                        curve: crate::motion::EASE,
+                    },
+                    scale_to: 1.0,
+                    ..Motion::panel(self.look.glass)
+                };
                 let faded = with_composer(&self.gpu, |c| {
-                    self.levels
-                        .iter()
-                        .all(|l| l.host.as_ref().is_some_and(|h| h.fade(c, FADE_MS)))
+                    self.levels.iter().all(|l| {
+                        let anchor = (m_px + l.card.width() as f32 / 2.0, m_px);
+                        l.host
+                            .as_ref()
+                            .is_some_and(|h| h.close_anim(c, anchor, &motion))
+                    })
                 });
                 // Aksi berjalan selama menu memudar.
                 post(self.owner, WM_MENU_DONE, id as usize, 0);
@@ -1059,6 +1197,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_PAINT => {
             let _ = ValidateRect(Some(hwnd), None);
+            return LRESULT(0);
+        }
+        WM_TIMER if wparam.0 == TIMER_GHOST => {
+            let dead = GHOSTS.with_borrow_mut(|list| {
+                list.iter()
+                    .position(|g| g.hwnd == hwnd)
+                    .map(|i| list.remove(i))
+            });
+            if let Some(g) = dead {
+                let _ = KillTimer(Some(g.hwnd), TIMER_GHOST);
+                drop(g._host);
+                let _ = DestroyWindow(g.hwnd);
+            }
             return LRESULT(0);
         }
         _ => {}
