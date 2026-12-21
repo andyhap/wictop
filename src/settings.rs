@@ -320,6 +320,8 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
     };
 
     let fresh = Config::load().unwrap_or_default();
+    // Perangkat sendiri (GPU sungguhan) untuk jendela ini; jatuh ke perangkat bersama kalau gagal.
+    let gpu = &Gpu::new_hardware().unwrap_or_else(|_| gpu.clone());
     let canvas = Canvas::new(gpu, hwnd).ok();
     let state = Rc::new(RefCell::new(State {
         hwnd,

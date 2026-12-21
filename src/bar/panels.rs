@@ -101,6 +101,7 @@ const ID_WEATHER_OPEN: u32 = 1;
 const ID_NC_PERMISSION: u32 = 1;
 const ID_NC_CLEAR_ALL: u32 = 2;
 const ID_NC_COLLAPSE: u32 = 3;
+const ID_NC_SETTINGS: u32 = 4;
 const ID_NC_GROUP_BASE: u32 = 100;
 const ID_NC_CLOSE_BASE: u32 = 200;
 
@@ -1693,9 +1694,17 @@ pub struct NotificationCenterPanel {
     expanded_app: Option<String>,
     group_apps: Vec<String>,
     close_ids: Vec<u32>,
+    /// Tahoe/Golden Gate: modul kaca tanpa wadah (tanpa judul, "Clear" pill, gear Settings).
+    liquid: bool,
+    open_settings: Option<Notify>,
 }
 
 impl NotificationCenterPanel {
+    pub fn set_liquid(&mut self, liquid: bool, open_settings: Notify) {
+        self.liquid = liquid;
+        self.open_settings = Some(open_settings);
+    }
+
     pub fn new() -> Self {
         notices::want_logos();
         let mut s = Self {
@@ -1703,6 +1712,8 @@ impl NotificationCenterPanel {
             expanded_app: None,
             group_apps: Vec::new(),
             close_ids: Vec::new(),
+            liquid: false,
+            open_settings: None,
         };
         s.rebuild_index();
         s
@@ -1741,11 +1752,15 @@ impl NotificationCenterPanel {
         clock_date: &str,
     ) -> PanelSpec {
         self.rebuild_index();
-        let mut widgets = vec![Widget::Title {
-            label: "Notification Center".into(),
-            right: String::new(),
-            toggle: None,
-        }];
+        let mut widgets = if self.liquid {
+            Vec::new()
+        } else {
+            vec![Widget::Title {
+                label: "Notification Center".into(),
+                right: String::new(),
+                toggle: None,
+            }]
+        };
 
         if self.snap.access == NoticeAccess::Denied {
             widgets.push(Widget::Subtitle {
@@ -1829,7 +1844,7 @@ impl NotificationCenterPanel {
             }
             widgets.push(Widget::ActionRow {
                 id: ID_NC_CLEAR_ALL,
-                label: "Clear All".into(),
+                label: if self.liquid { "Clear" } else { "Clear All" }.into(),
                 height: 26.0,
             });
         }
@@ -1842,6 +1857,11 @@ impl NotificationCenterPanel {
             clock_time: clock_time.into(),
             clock_date: clock_date.into(),
         });
+        if self.liquid {
+            widgets.push(Widget::NcFooter {
+                gear_id: ID_NC_SETTINGS,
+            });
+        }
 
         PanelSpec {
             width: 364.0,
@@ -1869,6 +1889,12 @@ impl NotificationCenterPanel {
                 self.snap.items.clear();
                 self.expanded_app = None;
                 Outcome::Update(self.spec())
+            }
+            Event::Click(ID_NC_SETTINGS) => {
+                if let Some(n) = &self.open_settings {
+                    n.post(0);
+                }
+                Outcome::Close
             }
             Event::Click(ID_NC_COLLAPSE) => {
                 self.expanded_app = None;

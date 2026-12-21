@@ -43,6 +43,19 @@ impl Gpu {
         }
     }
 
+    /// Perangkat GPU sungguhan (WARP kalau tidak ada). Dipakai jendela Settings yang menggambar ulang
+    /// seluruh isinya tiap frame saat beranimasi: di WARP itu murni CPU. Dilepas saat jendela ditutup,
+    /// jadi RAM driver GPU hanya terpakai selama Settings terbuka.
+    pub fn new_hardware() -> Result<Self> {
+        let d3d =
+            d3d_device(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| d3d_device(D3D_DRIVER_TYPE_WARP))?;
+        // SAFETY: sama seperti `new`.
+        unsafe {
+            let d2d = D2D1CreateDevice(&d3d.cast::<IDXGIDevice>()?, None)?;
+            Ok(Self(DCompositionCreateDevice2(&d2d)?, d2d))
+        }
+    }
+
     /// Perangkat Direct2D yang sama, untuk Windows.UI.Composition (menu).
     pub fn d2d(&self) -> &ID2D1Device {
         &self.1

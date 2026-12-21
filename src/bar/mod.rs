@@ -1400,7 +1400,8 @@ impl Bar {
             &config.menu,
             self.saver(),
         );
-        look.floating = item == Item::Control && look.glass != theme::GlassMaterial::Classic;
+        look.floating = matches!(item, Item::Control | Item::Clock)
+            && look.glass != theme::GlassMaterial::Classic;
         let font = config.text.font.clone();
         let font_size = config.menu.font_size;
         let look_style = config.appearance.look;
@@ -1503,6 +1504,10 @@ impl Bar {
             }
             Item::Clock => {
                 let state = Rc::new(RefCell::new(panels::NotificationCenterPanel::new()));
+                state.borrow_mut().set_liquid(
+                    look.floating,
+                    Notify::new(self.hwnd, pill::WM_OPEN_SETTINGS),
+                );
                 let spec = state.borrow_mut().spec();
                 (
                     spec,

@@ -62,6 +62,9 @@ const NOTIF_PAD_V: f32 = 11.0;
 const NOTIF_PAD_R: f32 = 14.0;
 /// Widget kecil Notification Center: persegi 164, jarak 16.
 pub const NC_WIDGETS_H: f32 = 164.0;
+/// Baris gear di bawah widget NC melayang, dan diameter tombolnya.
+const NC_FOOTER_H: f32 = 40.0;
+const NC_GEAR: f32 = 28.0;
 const NC_WIDGET_GAP: f32 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,6 +236,8 @@ pub enum Widget {
         icon: Option<crate::system::tray::TrayIcon>,
         stack_count: usize,
     },
+    /// Tombol gear (Settings) di bawah widget Pusat Notifikasi Tahoe/Golden Gate.
+    NcFooter { gear_id: u32 },
     /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
     NcWidgets {
         cal_weekday: String,
@@ -271,6 +276,7 @@ impl Widget {
                 NOTIF_CARD_H + if *stack_count > 1 { 14.0 } else { 8.0 }
             }
             Widget::NcWidgets { .. } => NC_WIDGETS_H,
+            Widget::NcFooter { .. } => NC_FOOTER_H,
         }
     }
 
@@ -491,6 +497,14 @@ pub fn hit(
                 ));
             }
             None
+        }
+        Widget::NcFooter { gear_id } => {
+            let cx = spec.width / 2.0;
+            if (x - cx).abs() <= NC_GEAR / 2.0 + 4.0 {
+                Some((i, Hit::Click(*gear_id)))
+            } else {
+                None
+            }
         }
         Widget::CircleRow { id, .. }
         | Widget::ActionRow { id, .. }
@@ -940,8 +954,23 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
                     | Widget::CcSliderTile { .. }
                     | Widget::CcMediaTile { .. }
                     | Widget::CcBottomRow { .. }
+                    | Widget::Title { .. }
+                    | Widget::Separator
+                    | Widget::Subtitle { .. }
+                    | Widget::ActionRow { .. }
+                    | Widget::NotifCard { .. }
+                    | Widget::NcWidgets { .. }
+                    | Widget::NcFooter { .. }
             )
         })
+        // Pusat Notifikasi: wajib punya modul kaca (kartu/widget), kalau tidak panel kosong tanpa latar.
+        && (spec.widgets.iter().any(|w| !matches!(
+                w,
+                Widget::Title { .. }
+                    | Widget::Separator
+                    | Widget::Subtitle { .. }
+                    | Widget::ActionRow { .. }
+            )))
 }
 
 /// Modul kaca yang digambar sejak `draw_panel` terakhir (x, y, w, h, radius; piksel logis
@@ -953,10 +982,17 @@ struct TileGlass {
     dark: bool,
     golden: bool,
     scale: f32,
+    /// Pusat Notifikasi: tint kaca yang lebih bening dan teks mengikuti tema (bukan putih).
+    notif: bool,
 }
 
 thread_local! {
     static TILE_GLASS: std::cell::RefCell<Option<TileGlass>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    /// Panel yang sedang digambar adalah Pusat Notifikasi (untuk tint kartu non-kaca Sequoia).
+    static NOTIF_PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Ambil potongan kaca dari gambar terakhir (kosong bila panel tidak dalam mode modul).
@@ -979,7 +1015,10 @@ fn tile_radius(w: f32, h: f32, golden: bool) -> f32 {
 }
 
 /// Warna untuk halaman modul: teks & simbol putih di atas kaca (Tahoe).
-fn floating_look(look: &PanelLook) -> PanelLook {
+fn floating_look(look: &PanelLook, notif: bool) -> PanelLook {
+    if notif {
+        return *look;
+    }
     let white = Rgb(255, 255, 255);
     PanelLook {
         dark: true,
@@ -993,13 +1032,20 @@ fn floating_look(look: &PanelLook) -> PanelLook {
 
 pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) -> Result<()> {
     let floating = floats(c.spec, c.look);
-    let float_look = floating_look(c.look);
+    let notif = c
+        .spec
+        .widgets
+        .iter()
+        .any(|w| matches!(w, Widget::NotifCard { .. } | Widget::NcWidgets { .. }));
+    NOTIF_PANEL.with(|n| n.set(notif));
+    let float_look = floating_look(c.look, notif);
     TILE_GLASS.with(|t| {
         *t.borrow_mut() = floating.then(|| TileGlass {
             pieces: Vec::new(),
             dark: c.look.dark,
             golden: c.look.glass == GlassMaterial::Frosted,
             scale: c.scale,
+            notif,
         })
     });
     let look = if floating { &float_look } else { c.look };
@@ -1077,6 +1123,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         rect(x0 + spec.margin, y, w - 2.0 * spec.margin, h),
                     );
                 }
+                Widget::Separator if floating => {}
                 Widget::Separator => {
                     pen.set(look.separator);
                     let line = snap(y + h / 2.0);
@@ -1214,6 +1261,18 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         label,
                         &fonts.row,
                         rect(tx, y - 0.5, x0 + w - spec.margin - tx, h),
+                    );
+                }
+                Widget::ActionRow { label, .. } if floating => {
+                    // Pill kaca kecil di tengah ("Clear" di Pusat Notifikasi).
+                    let pw = (label.chars().count() as f32 * 7.5 + 28.0).max(56.0);
+                    let r = rect(x0 + (w - pw) / 2.0, y + 1.0, pw, h - 2.0);
+                    draw_tile_r(dc, &pen, r, look, c.hover == Some(i), Some((h - 2.0) / 2.0));
+                    pen.set(look.text);
+                    pen.text(
+                        label,
+                        &fonts.tile_center,
+                        rect(r.left, r.top + 5.0, pw, h - 7.0),
                     );
                 }
                 Widget::ActionRow { label, .. } => {
@@ -1975,6 +2034,28 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         );
                     }
                 }
+                Widget::NcFooter { gear_id } => {
+                    let r = rect(
+                        x0 + (w - NC_GEAR) / 2.0,
+                        y + (h - NC_GEAR) / 2.0,
+                        NC_GEAR,
+                        NC_GEAR,
+                    );
+                    draw_tile_r(
+                        dc,
+                        &pen,
+                        r,
+                        look,
+                        c.hover_id == Some(*gear_id),
+                        Some(NC_GEAR / 2.0),
+                    );
+                    pen.set(look.text);
+                    pen.text(
+                        "\u{E713}",
+                        &fonts.icon_sm,
+                        rect(r.left, r.top + 5.0, NC_GEAR, NC_GEAR - 6.0),
+                    );
+                }
                 Widget::NcWidgets {
                     cal_weekday,
                     cal_day,
@@ -2239,17 +2320,19 @@ unsafe fn draw_tile_r(
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             let radius = radius.unwrap_or_else(|| tile_radius(w, h, g.golden));
             g.pieces.push([r.left, r.top, w, h, radius]);
-            (radius, g.dark, g.scale)
+            (radius, g.dark, g.scale, g.notif)
         })
     });
-    if let Some((radius, dark, scale)) = glass {
+    if let Some((radius, dark, scale, notif)) = glass {
         // Modul kaca "clear": sedikit tint abu-abu (31-33%) agar teks putih terbaca, kilau tipis,
         // lalu benang tepi putih; kilau sudut hanya menyala saat disorot.
         let rr = rounded(r, radius);
-        pen.set(if dark {
-            (Rgb(74, 74, 77), 0.31)
-        } else {
-            (Rgb(69, 69, 71), 0.33)
+        // Kartu Pusat Notifikasi: gelap (0.10,0.10,0.11) 40%, terang (0.98,0.98,0.99) 56%.
+        pen.set(match (notif, dark) {
+            (true, true) => (Rgb(26, 26, 28), 0.48),
+            (true, false) => (Rgb(250, 250, 252), 0.64),
+            (false, true) => (Rgb(74, 74, 77), 0.31),
+            (false, false) => (Rgb(69, 69, 71), 0.33),
         });
         dc.FillRoundedRectangle(&rr, &pen.brush);
         pen.set((Rgb(255, 255, 255), if dark { 0.03 } else { 0.06 }));
@@ -2272,6 +2355,9 @@ unsafe fn draw_tile_r(
     }
     let fill = if hovered {
         look.hover
+    } else if look.dark && NOTIF_PANEL.with(|n| n.get()) {
+        // Kartu Pusat Notifikasi Sequoia gelap: (0.13, 0.13, 0.14) 68%.
+        (Rgb(33, 33, 36), 0.68)
     } else if look.dark {
         (Rgb(255, 255, 255), 0.08)
     } else {
