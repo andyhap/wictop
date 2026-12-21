@@ -167,7 +167,7 @@ Semuanya mati secara bawaan.
 | `src/bar/privacy.rs` | titik privasi kamera/mikrofon (notifikasi registry CapabilityAccessManager) |
 | `src/bar/secondary.rs` | strip pemicu tepi atas (`WictopEdge` untuk auto-hide) dan bar monitor sekunder (`all_monitors`) |
 | `src/bar/stats.rs` | sel statistik opsional CPU/MEM/SSD/jaringan (1 Hz hanya saat aktif & bar terlihat) |
-| `src/bar/clock.rs` | format jam ala strftime |
+| `src/bar/clock.rs` | format jam ala strftime; `split` memecah format jadi tanggal + jam untuk notch |
 | `src/pill/mod.rs` | jendela pill: timer, region klik, input |
 | `src/pill/state.rs` | mesin keadaan (event → keadaan + timer), masa tahan musik, peralihan isi (murni) |
 | `src/pill/shape.rs` | geometri pulau/notch, penjepitan config, ukuran jendela, pegas bentuk (murni) |

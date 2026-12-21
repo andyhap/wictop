@@ -170,7 +170,7 @@ struct Pill {
     notice: Notice,
     clock: (String, String),
     /// Jam bar yang ditampilkan di notch (None = jam tetap di bar).
-    bar_clock: Option<(String, String)>,
+    bar_clock: Option<String>,
     tab: Tab,
     countdown: Countdown,
     countdown_running: bool,
@@ -403,7 +403,7 @@ pub fn set_focus_active(pill: HWND, active: bool) {
 /// Jam bar dipindah ke notch (`Some(teks lengkap)`) atau dikembalikan ke bar (`None`).
 /// Dipanggil bar utama setiap jam berganti; pill menggambar ulang hanya bila berubah.
 pub fn set_bar_clock(text: Option<String>) {
-    let value = text.map(|full| (full, clock::text("%H:%M")));
+    let value = text;
     PILL.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
             if let Some(p) = slot.as_mut() {

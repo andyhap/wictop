@@ -53,7 +53,6 @@ const ICON_SEARCH: &str = "\u{E721}";
 const ICON_ETHERNET: &str = "\u{E839}";
 const ICON_BLUETOOTH: &str = "\u{E702}";
 const ICON_FOCUS: &str = "\u{E708}";
-const ICON_TRAY: &str = "\u{E76C}";
 const FOCUS_W: f32 = 14.0;
 const TRAY_W: f32 = 14.0;
 const INDIGO: Rgb = Rgb(0x5E, 0x5C, 0xE6);
@@ -79,6 +78,8 @@ pub struct View {
     /// Baris lirik aktif di bar saat `[items] lyrics = true`.
     pub lyric: String,
     pub clock: String,
+    /// Hanya tanggal (jam ada di notch).
+    pub date: String,
 }
 
 pub struct Fonts {
@@ -249,8 +250,13 @@ pub fn arrange(
         let w = 17.0 + 3.0 + fonts.measure(temp_txt, &fonts.small);
         right.push((Item::Weather, w));
     }
-    if on.clock && !clock_in_notch {
-        right.push((Item::Clock, fonts.measure(&view.clock, &fonts.clock)));
+    if on.clock {
+        let text = if clock_in_notch {
+            &view.date
+        } else {
+            &view.clock
+        };
+        right.push((Item::Clock, fonts.measure(text, &fonts.clock)));
     }
     let app = (on.app_name && !view.app.is_empty()).then(|| fonts.measure(&view.app, &fonts.app));
     let titles: Vec<f32> = if on.app_menus {
@@ -284,6 +290,8 @@ pub struct Frame<'a> {
     pub width: f32,
     pub height: f32,
     pub scale: f32,
+    /// Jam ada di notch: item Clock bar hanya menampilkan tanggal.
+    pub clock_in_notch: bool,
 }
 
 pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
@@ -312,6 +320,7 @@ pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
             },
             height: f.height,
             scale: f.scale,
+            clock_in_notch: f.clock_in_notch,
         };
         if let Some(slot) = f.slots.iter().find(|s| Some(s.item) == f.open) {
             let (left, right) = layout::highlight(slot);
@@ -477,6 +486,7 @@ struct Painter<'a> {
     knockout: Rgb,
     height: f32,
     scale: f32,
+    clock_in_notch: bool,
 }
 
 impl Painter<'_> {
@@ -501,6 +511,35 @@ impl Painter<'_> {
     }
 
     /// Huruf ikon tepat di tengah.
+    /// Ikon kisi aplikasi (2x2 kotak membulat) untuk dropdown aplikasi latar; digambar langsung
+    /// supaya tidak bergantung pada font ikon dan seukuran ikon status lain (±12 pt).
+    fn app_grid(&self, cx: f32, cy: f32) {
+        let (side, gap) = (5.0, 2.0);
+        let origin = (cx - side - gap / 2.0, cy - side - gap / 2.0);
+        for row in 0..2 {
+            for col in 0..2 {
+                let x = origin.0 + col as f32 * (side + gap);
+                let y = origin.1 + row as f32 * (side + gap);
+                // SAFETY: di antara BeginDraw dan EndDraw; brush milik dc ini.
+                unsafe {
+                    self.dc.FillRoundedRectangle(
+                        &D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: x,
+                                top: y,
+                                right: x + side,
+                                bottom: y + side,
+                            },
+                            radiusX: 1.4,
+                            radiusY: 1.4,
+                        },
+                        &self.brush,
+                    );
+                }
+            }
+        }
+    }
+
     fn glyph(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32) {
         self.draw_text(s, format, left, right, 0.0);
     }
@@ -562,7 +601,7 @@ impl Painter<'_> {
             Item::StatNet => self.stat_net(&view.stats.net_down, &view.stats.net_up, left, right),
             Item::TrayOverflow => {
                 self.fg(1.0);
-                self.glyph(ICON_TRAY, &self.fonts.icon, left, right + 2.0);
+                self.app_grid((left + right) / 2.0, middle);
             }
             Item::Focus => {
                 if view.focus_active {
@@ -638,7 +677,12 @@ impl Painter<'_> {
             }
             Item::Clock => {
                 self.fg(1.0);
-                self.text(&view.clock, &self.fonts.clock, left, right + 1.0);
+                let text = if self.clock_in_notch {
+                    &view.date
+                } else {
+                    &view.clock
+                };
+                self.text(text, &self.fonts.clock, left, right + 1.0);
             }
         }
         Ok(())

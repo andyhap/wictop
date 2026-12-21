@@ -71,6 +71,46 @@ pub fn format(pattern: &str, m: &Moment, name: &dyn Fn(Name) -> String) -> Strin
     out
 }
 
+/// Pecah pola jam menjadi (tanggal, jam) tanpa mengubah teks pola pengguna: bagian jam = dari kode
+/// jam pertama (%H %I %M %S %p) sampai yang terakhir, sisanya (dirapikan) = tanggal. Tanpa kode jam
+/// -> jam bawaan `%H:%M`; tanpa kode tanggal -> tanggal bawaan `%a %d %b`.
+pub fn split(pattern: &str) -> (String, String) {
+    let chars: Vec<char> = pattern.chars().collect();
+    let (mut first, mut last) = (None, None);
+    let mut i = 0;
+    while i + 1 < chars.len() {
+        if chars[i] == '%' {
+            if matches!(chars[i + 1], 'H' | 'I' | 'M' | 'S' | 'p') {
+                first.get_or_insert(i);
+                last = Some(i + 2);
+            }
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    let (time, rest) = match (first, last) {
+        (Some(a), Some(b)) => {
+            let time: String = chars[a..b].iter().collect();
+            let rest: String = chars[..a].iter().chain(&chars[b..]).collect();
+            (time, rest)
+        }
+        _ => ("%H:%M".to_string(), pattern.to_string()),
+    };
+    let has_date = rest.as_bytes().windows(2).any(|w| {
+        w[0] == b'%' && matches!(w[1], b'a' | b'A' | b'b' | b'B' | b'd' | b'e' | b'm' | b'Y')
+    });
+    let date = if has_date {
+        rest.trim_matches(|c: char| c.is_whitespace() || ",;-|/·•".contains(c))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        "%a %d %b".to_string()
+    };
+    (date, time)
+}
+
 pub fn shows_seconds(pattern: &str) -> bool {
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
@@ -199,5 +239,34 @@ mod tests {
             ..M
         };
         assert_eq!(until_next(&late, false), 1 + 15);
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::split;
+
+    #[test]
+    fn splits_default_pattern() {
+        assert_eq!(
+            split("%a %d %b  %H:%M"),
+            ("%a %d %b".to_string(), "%H:%M".to_string())
+        );
+    }
+
+    #[test]
+    fn keeps_custom_time_and_fills_missing_parts() {
+        assert_eq!(
+            split("%H:%M:%S"),
+            ("%a %d %b".to_string(), "%H:%M:%S".to_string())
+        );
+        assert_eq!(
+            split("%I:%M %p, %A %e"),
+            ("%A %e".to_string(), "%I:%M %p".to_string())
+        );
+        assert_eq!(
+            split("%a %d %b"),
+            ("%a %d %b".to_string(), "%H:%M".to_string())
+        );
     }
 }

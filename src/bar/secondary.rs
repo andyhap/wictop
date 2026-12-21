@@ -251,6 +251,7 @@ impl SecondaryBar {
             width,
             height,
             scale,
+            clock_in_notch: false,
         };
         for _ in 0..2 {
             if self.canvas.is_none() {

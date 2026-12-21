@@ -45,7 +45,7 @@ lyrics = false        # lirik tersinkron di pemutar pill (bawaan mati)
 hide_windows_osd = true     # sembunyikan OSD volume & kecerahan bawaan Windows selama wictop jalan
 hide_windows_toasts = true  # sembunyikan popup toast bawaan Windows (semua notifikasi tetap masuk wictop)
 style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
-clock = "notch"       # "notch" = jam di notch (hanya gaya "notch"; monitor lain tetap di bar) | "bar"
+clock = "notch"       # "notch" = JAM di notch, TANGGAL di kanan bar (hanya gaya "notch"; monitor lain tetap jam+tanggal di bar) | "bar"
 open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
 color = "#000000"
 opacity = 1.0
@@ -107,6 +107,9 @@ stats_net = false     # sel kecepatan jaringan di bar
 [clock]
 # %a %A hari (singkat/panjang), %d %e tanggal (01 / 1), %b %B bulan, %m bulan angka, %Y tahun,
 # %H %M %S jam:menit:detik, %I jam 12, %p AM/PM, %% tanda persen. Nama hari/bulan ikut bahasa Windows.
+# Dengan [pill] clock = "notch" format dipecah tanpa diubah: bagian dari kode jam pertama (%H %I %M %S %p)
+# sampai yang terakhir menjadi jam di notch; sisanya menjadi tanggal di bar (tanpa kode jam: jam "%H:%M";
+# tanpa kode tanggal: tanggal "%a %d %b"). Dengan clock = "bar" seluruh format dipakai apa adanya.
 format = "%a %d %b  %H:%M"
 
 [menu]                # menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume)

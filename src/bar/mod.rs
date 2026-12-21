@@ -747,6 +747,7 @@ impl Bar {
             width,
             height,
             scale,
+            clock_in_notch: config.pill.clock_in_notch(),
         };
         // Permukaan bisa hilang (update driver, sleep): buat ulang sekali.
         for _ in 0..2 {
@@ -851,8 +852,13 @@ impl Bar {
             (c.clock.format.clone(), c.pill.clock_in_notch())
         };
         let text = clock::text(&pattern);
-        pill::set_bar_clock(in_notch.then(|| text.clone()));
-        self.change(|v| v.clock = text);
+        let (date_pattern, time_pattern) = clock::split(&pattern);
+        pill::set_bar_clock(in_notch.then(|| clock::text(&time_pattern)));
+        let date = clock::text(&date_pattern);
+        self.change(|v| {
+            v.clock = text;
+            v.date = date;
+        });
         let delay = clock::until_next(&clock::now().0, clock::shows_seconds(&pattern));
         // SAFETY: timer pada jendela sendiri; id yang sama menggantikan jadwal lama.
         unsafe {

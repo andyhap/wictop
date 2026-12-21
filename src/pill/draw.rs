@@ -230,7 +230,7 @@ pub struct Scene<'a> {
     pub lyrics_on: bool,
     pub lyric: Option<&'a str>,
     /// Jam bar yang dipindah ke notch: (lengkap untuk Idle, pendek untuk Media).
-    pub bar_clock: Option<&'a (String, String)>,
+    pub bar_clock: Option<&'a String>,
 }
 
 /// Sampul album sebagai brush, dibuat sekali per lagu.
@@ -742,7 +742,7 @@ fn content(
     match mode {
         Mode::Hidden => {}
         Mode::Idle => {
-            if let Some((full, _)) = s.bar_clock {
+            if let Some(full) = s.bar_clock {
                 p.text(
                     full,
                     &fonts.title_center,
@@ -772,7 +772,7 @@ fn content(
             );
             p.equalizer(a.x + cw - 22.5, middle, 12.0, s.bars, s.tint);
             // Jam tetap terlihat saat musik diputar: di antara sampul dan equalizer.
-            if let Some((_, short)) = s.bar_clock {
+            if let Some(short) = s.bar_clock {
                 let (l, r) = clock_span(a.x, cw);
                 p.text(short, &fonts.title_center, rect(l, a.y, r - l, a.h), 0.95);
             }
