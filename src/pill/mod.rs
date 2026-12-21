@@ -207,7 +207,7 @@ fn now() -> u64 {
 }
 
 /// "Tampilkan animasi di Windows" dimatikan?
-fn reduced_motion() -> bool {
+pub fn reduced_motion() -> bool {
     let mut on: i32 = 1;
     // SAFETY: SPI_GETCLIENTAREAANIMATION menulis satu BOOL.
     let read = unsafe {
@@ -760,7 +760,9 @@ impl Pill {
     /// Timer yang hanya hidup selama dibutuhkan: equalizer, klik di luar, jam panel.
     fn schedule(&mut self) {
         let hwnd = Some(self.hwnd);
+        // Efek gerak dimatikan di Windows: equalizer diam (tanpa timer 30 Hz).
         let equalize = self.playing()
+            && !reduced_motion()
             && (self.mode == Mode::Media
                 || (self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_some()));
         let outside = self.mode == Mode::Open;

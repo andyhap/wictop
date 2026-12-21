@@ -1842,11 +1842,18 @@ impl NotificationCenterPanel {
                     text: format!("{} more notifications", self.group_apps.len() - 6),
                 });
             }
-            widgets.push(Widget::ActionRow {
-                id: ID_NC_CLEAR_ALL,
-                label: if self.liquid { "Clear" } else { "Clear All" }.into(),
-                height: 26.0,
-            });
+            if self.liquid {
+                widgets.push(Widget::NcClear {
+                    id: ID_NC_CLEAR_ALL,
+                    label: "Clear".into(),
+                });
+            } else {
+                widgets.push(Widget::ActionRow {
+                    id: ID_NC_CLEAR_ALL,
+                    label: "Clear All".into(),
+                    height: 26.0,
+                });
+            }
         }
 
         widgets.push(Widget::Separator);

@@ -65,6 +65,55 @@ pub const NC_WIDGETS_H: f32 = 164.0;
 /// Baris gear di bawah widget NC melayang, dan diameter tombolnya.
 const NC_FOOTER_H: f32 = 40.0;
 const NC_GEAR: f32 = 28.0;
+
+/// Jam analog: muka hitam, angka putih, jarum jam & menit putih, titik oranye.
+/// `time` = "HH:MM"; jarum detik tidak digambar (panel hanya diperbarui tiap 2 detik).
+fn analog_clock(pen: &Pen<'_>, fonts: &PanelFonts, tile: D2D_RECT_F, time: &str) {
+    let (hh, mm) = time.split_once(':').unwrap_or(("0", "0"));
+    let hh: f32 = hh.trim().parse().unwrap_or(0.0);
+    let mm: f32 = mm.trim().parse().unwrap_or(0.0);
+    let (cx, cy) = (
+        (tile.left + tile.right) / 2.0,
+        (tile.top + tile.bottom) / 2.0,
+    );
+    let radius = (tile.right - tile.left).min(tile.bottom - tile.top) / 2.0 - 10.0;
+    pen.set((Rgb(18, 18, 20), 1.0));
+    pen.circle(cx, cy, radius);
+    pen.set((WHITE_RGB, 0.95));
+    for n in 1..=12 {
+        let a = (n as f32 * 30.0).to_radians();
+        let (px, py) = (cx + a.sin() * radius * 0.78, cy - a.cos() * radius * 0.78);
+        pen.text(
+            &n.to_string(),
+            &fonts.tile_center,
+            rect(px - 9.0, py - 7.0, 18.0, 16.0),
+        );
+    }
+    let hand = |angle_deg: f32, len: f32, width: f32| {
+        let a = angle_deg.to_radians();
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            pen.dc.DrawLine(
+                Vector2 { X: cx, Y: cy },
+                Vector2 {
+                    X: cx + a.sin() * len,
+                    Y: cy - a.cos() * len,
+                },
+                &pen.brush,
+                width,
+                None,
+            );
+        }
+    };
+    hand((hh % 12.0 + mm / 60.0) * 30.0, radius * 0.50, 3.2);
+    hand(mm * 6.0, radius * 0.74, 2.2);
+    pen.set((Rgb(255, 149, 0), 1.0));
+    pen.circle(cx, cy, 3.0);
+}
+
+fn nc_clear_width(label: &str) -> f32 {
+    (label.chars().count() as f32 * 7.5 + 28.0).max(56.0)
+}
 const NC_WIDGET_GAP: f32 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +285,8 @@ pub enum Widget {
         icon: Option<crate::system::tray::TrayIcon>,
         stack_count: usize,
     },
+    /// Pill kaca "Clear" kecil di tengah (Pusat Notifikasi melayang); hanya pill yang bisa diklik.
+    NcClear { id: u32, label: String },
     /// Tombol gear (Settings) di bawah widget Pusat Notifikasi Tahoe/Golden Gate.
     NcFooter { gear_id: u32 },
     /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
@@ -277,6 +328,7 @@ impl Widget {
             }
             Widget::NcWidgets { .. } => NC_WIDGETS_H,
             Widget::NcFooter { .. } => NC_FOOTER_H,
+            Widget::NcClear { .. } => 26.0,
         }
     }
 
@@ -287,6 +339,7 @@ impl Widget {
                 | Widget::ActionRow { .. }
                 | Widget::TrayRow { .. }
                 | Widget::NotifCard { .. }
+                | Widget::NcClear { .. }
         )
     }
 }
@@ -497,6 +550,14 @@ pub fn hit(
                 ));
             }
             None
+        }
+        Widget::NcClear { id, label } => {
+            let pw = nc_clear_width(label);
+            if (x - spec.width / 2.0).abs() <= pw / 2.0 {
+                Some((i, Hit::Click(*id)))
+            } else {
+                None
+            }
         }
         Widget::NcFooter { gear_id } => {
             let cx = spec.width / 2.0;
@@ -961,6 +1022,7 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
                     | Widget::NotifCard { .. }
                     | Widget::NcWidgets { .. }
                     | Widget::NcFooter { .. }
+                    | Widget::NcClear { .. }
             )
         })
         // Pusat Notifikasi: wajib punya modul kaca (kartu/widget), kalau tidak panel kosong tanpa latar.
@@ -1263,9 +1325,9 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         rect(tx, y - 0.5, x0 + w - spec.margin - tx, h),
                     );
                 }
-                Widget::ActionRow { label, .. } if floating => {
-                    // Pill kaca kecil di tengah ("Clear" di Pusat Notifikasi).
-                    let pw = (label.chars().count() as f32 * 7.5 + 28.0).max(56.0);
+                Widget::NcClear { label, .. } => {
+                    // Pill kaca kecil di tengah ("Clear").
+                    let pw = nc_clear_width(label);
                     let r = rect(x0 + (w - pw) / 2.0, y + 1.0, pw, h - 2.0);
                     draw_tile_r(dc, &pen, r, look, c.hover == Some(i), Some((h - 2.0) / 2.0));
                     pen.set(look.text);
@@ -2090,24 +2152,28 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
 
                     let clk_r = rect(x0 + m + half + gap, y, half, NC_WIDGETS_H);
                     draw_tile(dc, &pen, clk_r, look, false);
-                    pen.set(look.secondary);
-                    pen.text(
-                        "CLOCK",
-                        &fonts.header,
-                        rect(clk_r.left + 12.0, clk_r.top + 10.0, half - 24.0, 16.0),
-                    );
-                    pen.set(look.text);
-                    pen.text(
-                        clock_time,
-                        &fonts.temp_big,
-                        rect(clk_r.left + 12.0, clk_r.top + 30.0, half - 24.0, 44.0),
-                    );
-                    pen.set(look.secondary);
-                    pen.text(
-                        clock_date,
-                        &fonts.tile_sub,
-                        rect(clk_r.left + 12.0, clk_r.bottom - 30.0, half - 24.0, 18.0),
-                    );
+                    if floating {
+                        analog_clock(&pen, fonts, clk_r, clock_time);
+                    } else {
+                        pen.set(look.secondary);
+                        pen.text(
+                            "CLOCK",
+                            &fonts.header,
+                            rect(clk_r.left + 12.0, clk_r.top + 10.0, half - 24.0, 16.0),
+                        );
+                        pen.set(look.text);
+                        pen.text(
+                            clock_time,
+                            &fonts.temp_big,
+                            rect(clk_r.left + 12.0, clk_r.top + 30.0, half - 24.0, 44.0),
+                        );
+                        pen.set(look.secondary);
+                        pen.text(
+                            clock_date,
+                            &fonts.tile_sub,
+                            rect(clk_r.left + 12.0, clk_r.bottom - 30.0, half - 24.0, 18.0),
+                        );
+                    }
                 }
             }
         }

@@ -321,7 +321,12 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
 
     let fresh = Config::load().unwrap_or_default();
     // Perangkat sendiri (GPU sungguhan) untuk jendela ini; jatuh ke perangkat bersama kalau gagal.
-    let gpu = &Gpu::new_hardware().unwrap_or_else(|_| gpu.clone());
+    // WICTOP_SETTINGS_WARP=1 memaksa perangkat bersama (WARP) sebagai pembanding pengukuran.
+    let gpu = &if std::env::var_os("WICTOP_SETTINGS_WARP").is_some() {
+        gpu.clone()
+    } else {
+        Gpu::new_hardware().unwrap_or_else(|_| gpu.clone())
+    };
     let canvas = Canvas::new(gpu, hwnd).ok();
     let state = Rc::new(RefCell::new(State {
         hwnd,
@@ -881,7 +886,33 @@ impl State {
         }
     }
 
+    /// "Tampilkan animasi di Windows" dimatikan: semua nilai langsung ke tujuan, tanpa detak frame.
+    fn snap_anim(&mut self) {
+        let target_y = 70.0
+            + PAGES
+                .iter()
+                .position(|(p, _, _)| *p == self.page)
+                .unwrap_or(0) as f32
+                * 38.0;
+        self.sidebar_y = Spring::at(target_y);
+        self.page_anim = 1.0;
+        self.scroll = self.scroll_target;
+        for g in &self.groups {
+            for row in &g.rows {
+                if let Some((key, on)) = toggle_key_state(&row.control) {
+                    self.toggles.insert(key, if on { 1.0 } else { 0.0 });
+                }
+            }
+        }
+        self.pulses.clear();
+        self.paint();
+    }
+
     fn start_anim(&mut self) {
+        if crate::pill::reduced_motion() {
+            self.snap_anim();
+            return;
+        }
         if !self.animating {
             self.animating = true;
             // Detak per vblank layar (mengikuti refresh rate), berhenti begitu animasi selesai.
