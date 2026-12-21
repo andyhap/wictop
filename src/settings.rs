@@ -320,13 +320,6 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
     };
 
     let fresh = Config::load().unwrap_or_default();
-    // Perangkat sendiri (GPU sungguhan) untuk jendela ini; jatuh ke perangkat bersama kalau gagal.
-    // WICTOP_SETTINGS_WARP=1 memaksa perangkat bersama (WARP) sebagai pembanding pengukuran.
-    let gpu = &if std::env::var_os("WICTOP_SETTINGS_WARP").is_some() {
-        gpu.clone()
-    } else {
-        Gpu::new_hardware().unwrap_or_else(|_| gpu.clone())
-    };
     let canvas = Canvas::new(gpu, hwnd).ok();
     let state = Rc::new(RefCell::new(State {
         hwnd,
@@ -922,6 +915,11 @@ impl State {
     }
 
     fn tick_anim(&mut self) {
+        // Maksimum ~60 fps: di layar 144/165 Hz jendela ini tidak perlu dilukis tiap vblank
+        // (penuh CPU di WARP); waktu yang terlewat ikut terhitung di langkah berikutnya.
+        if frame::now_ms() - self.last_tick < 15.0 {
+            return;
+        }
         let dt_ms = frame::step(&mut self.last_tick);
         let dt = dt_ms / 1000.0;
         let mut busy = false;
@@ -1992,7 +1990,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY => {
             frame::stop(hwnd);
-            WINDOW.with(|w| *w.borrow_mut() = None);
+            let gpu = WINDOW.with(|w| w.borrow_mut().take().map(|s| s.borrow().gpu.clone()));
+            // Kembalikan memori jendela: cache D2D dibuang, working set diperas.
+            if let Some(gpu) = gpu {
+                gpu.trim();
+            }
+            // SAFETY: -1/-1 hanya meminta sistem memangkas working set proses ini.
+            unsafe {
+                let _ = windows::Win32::System::Threading::SetProcessWorkingSetSize(
+                    windows::Win32::System::Threading::GetCurrentProcess(),
+                    usize::MAX,
+                    usize::MAX,
+                );
+            }
             return LRESULT(0);
         }
         _ => {}
