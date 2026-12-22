@@ -13,6 +13,7 @@
 //! Pemilik (bar) menerima pesan `WM_MENU_*` lewat PostMessage, jadi tidak ada panggilan balik
 //! bersarang.
 
+pub mod alert;
 pub(crate) mod draw;
 mod host;
 pub mod model;

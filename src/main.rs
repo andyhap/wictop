@@ -88,10 +88,26 @@ fn probe_log(line: &str) {
     }
 }
 
+/// Tunggu taskbar Explorer ada (maks 10 dtk) sebelum mendaftarkan AppBar; kalau Explorer baru
+/// restart, bar mendaftar ulang sendiri lewat pesan "TaskbarCreated".
+fn wait_for_shell() {
+    for _ in 0..40 {
+        // SAFETY: hanya mencari jendela menurut nama kelas.
+        let found = unsafe { FindWindowW(windows::core::w!("Shell_TrayWnd"), None) };
+        if found.is_ok_and(|h| !h.is_invalid()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 fn start() {
     let Some(instance) = single_instance::acquire() else {
         return;
     };
+    // Dijalankan autostart saat login: exe mungkin sudah dipindah, dan shell bisa belum siap.
+    autostart::refresh_path();
+    wait_for_shell();
 
     // Panic (panic = "abort") tidak menjalankan Drop, jadi AppBar dilepas dari hook.
     let previous = std::panic::take_hook();

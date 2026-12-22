@@ -19,6 +19,7 @@ pub struct Config {
     pub weather: Weather,
     pub lyrics: Lyrics,
     pub startup: Startup,
+    pub power: Power,
 }
 
 #[derive(Deserialize)]
@@ -56,7 +57,7 @@ impl Default for Bar {
             inset_left: 6.0,
             inset_right: 10.0,
             highlight_radius: 3.0,
-            logo: Logo::Wictop,
+            logo: Logo::Windows,
             auto_hide: false,
             hide_on_maximized: false,
             all_monitors: false,
@@ -79,9 +80,9 @@ pub enum Backdrop {
 #[serde(rename_all = "lowercase")]
 pub enum Logo {
     /// Jendela membulat dengan pulau kecil (logo wictop).
-    #[default]
     Wictop,
-    /// Empat kotak.
+    /// Logo Windows 11 (empat kotak), digambar dengan rect Direct2D; warna mengikuti teks bar.
+    #[default]
     Windows,
 }
 
@@ -477,6 +478,25 @@ pub enum TempUnit {
     F,
 }
 
+/// Konfirmasi Restart / Shut Down / Log Out (alert kaca di tengah layar).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Power {
+    /// false = langsung jalankan tanpa alert.
+    pub confirm: bool,
+    /// Hitung mundur otomatis (detik); habis = aksi dijalankan. 0 = tanpa hitung mundur.
+    pub confirm_timeout_s: u32,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            confirm: true,
+            confirm_timeout_s: 60,
+        }
+    }
+}
+
 /// Sapaan "hello" saat wictop mulai; sekaligus penutup loading (bar muncul setelahnya).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -806,6 +826,22 @@ mod tests {
         let c = Config::parse("[startup]\nhello = false\nhello_duration_ms = 2000").unwrap();
         assert!(!c.startup.hello && c.startup.hello_duration_ms == 2000);
         assert!(Config::parse("[startup]\nhelo = true").is_err());
+    }
+
+    #[test]
+    fn windows_logo_is_the_default_and_wictop_still_selectable() {
+        assert_eq!(Config::default().bar.logo, Logo::Windows);
+        let c = Config::parse("[bar]\nlogo = \"wictop\"").unwrap();
+        assert_eq!(c.bar.logo, Logo::Wictop);
+    }
+
+    #[test]
+    fn power_confirm_defaults_and_overrides() {
+        let d = Config::parse("").unwrap().power;
+        assert!(d.confirm && d.confirm_timeout_s == 60);
+        let c = Config::parse("[power]\nconfirm = false\nconfirm_timeout_s = 0").unwrap();
+        assert!(!c.power.confirm && c.power.confirm_timeout_s == 0);
+        assert!(Config::parse("[power]\nconfirmm = true").is_err());
     }
 
     #[test]

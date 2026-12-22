@@ -185,6 +185,16 @@ impl SecondaryBar {
         backdrop::apply(self.hwnd, look, rounded);
     }
 
+    /// Animasi muncul: opasitas + geser isi bar sekunder (latar sudah terpasang penuh).
+    pub fn reveal(&mut self, gpu: &Gpu, items: f32, offset_y: f32) {
+        if self.canvas.is_none() {
+            self.canvas = Canvas::new(gpu, self.hwnd).ok();
+        }
+        if let Some(c) = &self.canvas {
+            let _ = c.set_reveal(items, offset_y);
+        }
+    }
+
     /// Posisikan bar sekunder; bila `hidden` = true, lepas AppBar dan sembunyikan jendela.
     pub fn place(&self, config: &Config, hidden: bool) {
         if hidden {

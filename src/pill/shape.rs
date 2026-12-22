@@ -168,6 +168,8 @@ pub struct Sizes {
     pub style: PillStyle,
     island: config::Island,
     notch: config::Notch,
+    /// Selama sapaan awal: (lebar, tinggi di bawah bar) notch yang pas dengan tulisan.
+    pub hello: Option<(f32, f32)>,
 }
 
 fn limit(v: f32, lo: f32, hi: f32) -> f32 {
@@ -196,6 +198,7 @@ impl Sizes {
     pub fn new(p: &config::Pill) -> Self {
         let (i, n) = (p.island, p.notch);
         Self {
+            hello: None,
             style: p.style,
             island: config::Island {
                 idle: rounded(i.idle),
@@ -247,7 +250,15 @@ impl Sizes {
                 Mode::Volume | Mode::Battery | Mode::Brightness | Mode::CapsLock | Mode::Copied => {
                     n.hud
                 }
-                Mode::Notice => n.notice,
+                Mode::Notice => match self.hello {
+                    Some((width, below)) => Eared {
+                        width,
+                        below,
+                        ear: 10.0,
+                        bottom: 16.0,
+                    },
+                    None => n.notice,
+                },
                 Mode::Open => n.open,
             };
             let height = if mode == Mode::Hidden {
@@ -289,7 +300,17 @@ impl Sizes {
                 Mode::Volume | Mode::Battery | Mode::Brightness | Mode::CapsLock | Mode::Copied => {
                     i.hud
                 }
-                Mode::Notice => i.notice,
+                Mode::Notice => match self.hello {
+                    Some((width, below)) => {
+                        let height = bar.height.max(below);
+                        Rounded {
+                            width,
+                            height,
+                            radius: (height / 2.0).min(22.0),
+                        }
+                    }
+                    None => i.notice,
+                },
                 Mode::Open => i.open,
             };
             let (gw, gh) = if grow && !quiet {

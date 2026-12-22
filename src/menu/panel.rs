@@ -153,7 +153,7 @@ fn register() {
     });
 }
 
-fn animations_enabled() -> bool {
+pub(super) fn animations_enabled() -> bool {
     let mut enabled = BOOL(1);
     // SAFETY: struct keluaran BOOL dengan ukuran yang sesuai.
     unsafe {

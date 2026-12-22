@@ -875,6 +875,13 @@ impl State {
                             "startup",
                             "hello",
                         ),
+                        toggle_row(
+                            "Confirm Restart / Shut Down / Log Out",
+                            "Show a confirmation alert with a countdown before these actions",
+                            c.power.confirm,
+                            "power",
+                            "confirm",
+                        ),
                         SettingRow {
                             title: "Edit config.toml",
                             subtitle: "Open raw configuration file in default editor",

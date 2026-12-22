@@ -43,6 +43,7 @@ use crate::appbar::{self, AppBar};
 use crate::config::{Backdrop, Config};
 use crate::menu::{self, Metrics, Rect, Row};
 use crate::render::{Canvas, Gpu};
+use crate::system::session::{PowerBackend, PowerKind, SystemPower};
 use crate::system::{self, audio::Volume, error_box, keys, session, Notify};
 use crate::theme::{self, BarLook, Theme};
 use crate::{backdrop, pill, wallpaper};
@@ -356,6 +357,7 @@ pub fn run(config: Config) -> Result<bool> {
             DispatchMessageW(&msg);
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        menu::alert::close();
         Ok(bar.restart.get())
     }
 }
@@ -409,11 +411,12 @@ impl Bar {
             self.saver(),
             wallpaper,
         );
+        // Selama sapaan latar belum dipasang; `finish_startup` memasangnya penuh sekali.
         if !self.startup.get() {
             backdrop::apply(self.hwnd, &look, config.bar.rounded);
-        }
-        for sec in self.secondaries.borrow().iter() {
-            sec.restyle(&look, config.bar.rounded);
+            for sec in self.secondaries.borrow().iter() {
+                sec.restyle(&look, config.bar.rounded);
+            }
         }
         drop(config);
         self.theme.set(theme);
@@ -476,12 +479,28 @@ impl Bar {
             return;
         }
         self.kill(TIMER_STARTUP);
-        self.restyle();
-        self.sync_monitors();
+        // Isi ulang semua keadaan awal sebelum bar terlihat (jendela depan/desktop, volume,
+        // baterai, jam, stats, cuaca dari cache), supaya tidak ada item yang menunggu event.
+        self.prime();
+        // Latar dipasang penuh sekali selagi isi masih opasitas 0 (tanpa kedip); setelah itu hanya
+        // isi yang fade + geser.
         self.reveal_reduced.set(pill::reduced_motion());
         self.reveal_start.set(Some(frame::now_ms()));
+        self.restyle();
+        self.sync_monitors();
         frame::start(self.hwnd, "bar-reveal");
         self.reveal_tick();
+    }
+
+    /// Baca keadaan awal semua item dan susun ulang bar.
+    fn prime(&self) {
+        self.refresh_app();
+        self.refresh_volume();
+        self.refresh_battery();
+        self.tick_clock();
+        self.tick_stats();
+        self.refresh_weather_view();
+        self.draw();
     }
 
     fn reveal_tick(&self) {
@@ -501,9 +520,16 @@ impl Bar {
                 let _ = canvas.set_reveal(p, slide);
             }
         }
+        if let Ok(mut list) = self.secondaries.try_borrow_mut() {
+            for sec in list.iter_mut() {
+                sec.reveal(&self.gpu, p, slide);
+            }
+        }
         if p >= 1.0 {
             self.reveal_start.set(None);
             frame::stop(self.hwnd);
+            // Satu gambar ulang penuh setelah reveal: tak ada item yang menunggu event.
+            self.draw();
         }
     }
 
@@ -670,6 +696,11 @@ impl Bar {
                 if let Some(sec) =
                     secondary::SecondaryBar::new(self.hwnd, &self.gpu, m.device.clone(), m.rect)
                 {
+                    let mut sec = sec;
+                    if self.reveal_start.get().is_some() {
+                        // Isi transparan sampai `reveal_tick` menaikkannya bersama bar utama.
+                        sec.reveal(&self.gpu, 0.0, 0.0);
+                    }
                     list.push(sec);
                 }
             }
@@ -872,7 +903,7 @@ impl Bar {
     fn refresh_app(&self) {
         let (name, window, exe, shell) = {
             let mut apps = self.apps.borrow_mut();
-            apps.update();
+            apps.update_or_desktop();
             (apps.name.clone(), apps.window, apps.exe(), apps.shell)
         };
         // Judul tidak berganti selagi menu terbuka (zona sorot menu masih memakai yang lama).
@@ -1770,7 +1801,7 @@ impl Bar {
         let t = self.target.borrow().clone();
         match action {
             Action::Open(target, args) => system::open(&target, args.as_deref()),
-            Action::Power(p) => power_action(p),
+            Action::Power(p) => power_action(self, p),
             Action::AboutWictop => system::info_box(concat!(
                 "wictop ",
                 env!("CARGO_PKG_VERSION"),
@@ -2275,25 +2306,45 @@ fn is_shell(h: HWND) -> bool {
     SHELL_CLASSES.contains(&class.as_str())
 }
 
-/// Tidur langsung; mulai ulang, matikan, dan keluar akun minta konfirmasi dulu.
-fn power_action(p: Power) {
-    match p {
-        Power::Sleep => session::sleep(),
-        Power::Lock => session::lock(),
-        Power::Restart => {
-            if system::confirm("Are you sure you want to restart your computer now?") {
-                session::restart();
-            }
-        }
-        Power::ShutDown => {
-            if system::confirm("Are you sure you want to shut down your computer now?") {
-                session::shut_down();
-            }
-        }
-        Power::SignOut => {
-            if system::confirm("Are you sure you want to quit all applications and log out now?") {
-                session::sign_out();
-            }
+/// Tidur dan kunci layar langsung. Mulai ulang, matikan, dan keluar akun lewat alert konfirmasi
+/// kaca (`menu::alert`), atau langsung bila `[power] confirm = false`.
+fn power_action(bar: &Bar, p: Power) {
+    let kind = match p {
+        Power::Sleep => return session::sleep(),
+        Power::Lock => return session::lock(),
+        Power::Restart => PowerKind::Restart,
+        Power::ShutDown => PowerKind::ShutDown,
+        Power::SignOut => PowerKind::SignOut,
+    };
+    let config = bar.config.borrow();
+    if !config.power.confirm {
+        drop(config);
+        return SystemPower.run(kind);
+    }
+    let look = theme::panel_look(
+        &bar.theme.get(),
+        &config.appearance,
+        &config.menu,
+        bar.saver(),
+    );
+    let req = menu::alert::Request {
+        kind,
+        timeout_s: config.power.confirm_timeout_s,
+        look,
+        font: config.text.font.clone(),
+        font_size: config.menu.font_size,
+        backend: Rc::new(SystemPower),
+    };
+    drop(config);
+    if !menu::alert::open(&bar.gpu, req) {
+        // Alert gagal dibuat: cadangan message box bawaan supaya aksi tetap bisa dipakai.
+        let text = match kind {
+            PowerKind::Restart => "Are you sure you want to restart your computer now?",
+            PowerKind::ShutDown => "Are you sure you want to shut down your computer now?",
+            PowerKind::SignOut => "Are you sure you want to quit all applications and log out now?",
+        };
+        if system::confirm(text) {
+            SystemPower.run(kind);
         }
     }
 }

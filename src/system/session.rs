@@ -13,7 +13,54 @@ use windows::Win32::System::Shutdown::{
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
+/// Aksi daya yang meminta konfirmasi.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PowerKind {
+    Restart,
+    ShutDown,
+    SignOut,
+}
+
+/// Pelaksana aksi daya; tes memakai yang palsu supaya tidak pernah memanggil Windows sungguhan.
+pub trait PowerBackend {
+    fn run(&self, kind: PowerKind);
+}
+
+/// Pelaksana sungguhan (menghormati `WICTOP_POWER_DRYRUN=1`).
+pub struct SystemPower;
+
+impl PowerBackend for SystemPower {
+    fn run(&self, kind: PowerKind) {
+        match kind {
+            PowerKind::Restart => restart(),
+            PowerKind::ShutDown => shut_down(),
+            PowerKind::SignOut => sign_out(),
+        }
+    }
+}
+
+/// `WICTOP_POWER_DRYRUN=1`: semua aksi daya (kunci, tidur, keluar, mulai ulang, matikan) hanya
+/// ditulis ke `%TEMP%\wictop-power-dryrun.log`, tidak dijalankan. Untuk pengujian.
+fn dry_run(action: &str) -> bool {
+    if std::env::var("WICTOP_POWER_DRYRUN").as_deref() != Ok("1") {
+        return false;
+    }
+    use std::io::Write;
+    let path = std::env::temp_dir().join("wictop-power-dryrun.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "dry-run: {action}");
+    }
+    true
+}
+
 pub fn lock() {
+    if dry_run("lock") {
+        return;
+    }
     // SAFETY: tanpa prasyarat.
     unsafe {
         let _ = LockWorkStation();
@@ -21,6 +68,9 @@ pub fn lock() {
 }
 
 pub fn sleep() {
+    if dry_run("sleep") {
+        return;
+    }
     allow_shutdown();
     // SAFETY: tidur biasa (bukan hibernasi), aplikasi boleh menolak.
     unsafe {
@@ -29,6 +79,9 @@ pub fn sleep() {
 }
 
 pub fn sign_out() {
+    if dry_run("sign_out") {
+        return;
+    }
     // SAFETY: tanpa prasyarat.
     unsafe {
         let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER);
@@ -36,6 +89,9 @@ pub fn sign_out() {
 }
 
 pub fn restart() {
+    if dry_run("restart") {
+        return;
+    }
     allow_shutdown();
     // SAFETY: hak shutdown sudah diminta.
     unsafe {
@@ -47,6 +103,9 @@ pub fn restart() {
 }
 
 pub fn shut_down() {
+    if dry_run("shut_down") {
+        return;
+    }
     allow_shutdown();
     // SAFETY: seperti di atas. Hybrid = ikut pengaturan "fast startup" seperti menu Start.
     unsafe {

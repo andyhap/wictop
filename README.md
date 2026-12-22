@@ -29,7 +29,27 @@ config, jalankan saat login; di bawahnya "Restart wictop" dan "Quit wictop".
     wictop --quit
     wictop --autostart on|off
 
-Pindahkan exe setelah auto-start aktif? Aktifkan lagi, karena yang disimpan path lengkapnya.
+Auto-start hanya menulis satu nilai `wictop` (REG_SZ, path exe diapit tanda kutip) di
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; tanpa admin, tanpa scheduled task, tidak
+menyentuh HKLM atau entri aplikasi lain. Status "aktif" juga menghormati Task Manager > Startup
+(`Explorer\StartupApproved\Run`, hanya nilai `wictop`). Pindahkan exe setelah auto-start aktif?
+Path di Run diperbarui otomatis saat wictop berikutnya dijalankan. Saat start wictop menunggu
+taskbar Explorer (maks 10 dtk) sebelum mendaftarkan AppBar, dan mendaftar ulang bila Explorer
+restart (`TaskbarCreated`).
+
+## Konfirmasi Restart / Shut Down / Log Out
+
+Ketiga aksi itu menampilkan alert kaca di tengah monitor tempat kursor berada (scrim gelap ~30%
+di monitor itu saja), mengikuti tema aktif. Cancel adalah tombol bawaan (Enter/Esc = Cancel, Tab
+memindahkan fokus, Space/Enter pada tombol aksi = jalankan); klik di luar kartu tidak melakukan
+apa-apa. Hitung mundur otomatis: habis = aksi dijalankan. Sleep dan Lock Screen tanpa konfirmasi.
+
+    [power]
+    confirm = true          # false = langsung jalankan tanpa alert (juga ada di Settings > General)
+    confirm_timeout_s = 60  # 0 = tanpa hitung mundur
+
+Untuk pengujian: `WICTOP_POWER_DRYRUN=1` membuat semua aksi daya (kunci, tidur, keluar, mulai ulang,
+matikan) hanya ditulis ke `%TEMP%\wictop-power-dryrun.log`, tanpa dijalankan.
 
 ## Warna dan tema
 
@@ -162,7 +182,8 @@ auto-hide / hide_on_maximized. Semua sumber daya sapaan dilepas begitu selesai d
 | `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
 | `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
 | `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe` / `golden_gate`) |
-| `src/autostart.rs` | registry `HKCU\...\Run` |
+| `src/menu/alert.rs` | alert konfirmasi kaca daya (logika murni + jendela kartu/scrim di atas mesin `host`) |
+| `src/autostart.rs` | registry `HKCU\...\Run` + `StartupApproved\Run` (hanya nilai `wictop`) |
 | `src/single_instance.rs` | named mutex |
 | `src/system/` | volume Core Audio (dipakai bar dan pill), kecerahan WMI+DDC/CI & Dark Mode (`brightness.rs`), radio & perangkat Wi-Fi/Bluetooth (`radios.rs`), WinHTTP & Cuaca Open-Meteo (`http.rs`, `weather.rs`), daftar aplikasi tray (`tray.rs`), peredam OSD/toast bawaan Windows (`suppress.rs`), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
 | `src/bar/mod.rs` | jendela bar, pesan, klik, menu terbuka |

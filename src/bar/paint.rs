@@ -392,6 +392,24 @@ fn point(x: f32, y: f32) -> Vector2 {
 }
 
 /// Gambar logo vektor wictop (squircle gelap + pil gradasi sian→biru→ungu + titik putih tengah).
+/// Empat kotak logo Windows (kiri, atas, sisi), dalam pt, dengan semua tepi tepat di kisi piksel
+/// fisik supaya tetap tajam di 100/125/150% dst. Kotak ~6 pt, celah >= 1 piksel fisik.
+fn windows_logo_rects(cx: f32, cy: f32, scale: f32) -> [(f32, f32, f32); 4] {
+    let side = (6.0 * scale).round().max(2.0);
+    let gap = scale.round().max(1.0);
+    let total = 2.0 * side + gap;
+    let left = (cx * scale - total / 2.0).round();
+    let top = (cy * scale - total / 2.0).round();
+    let at = |col: f32, row: f32| {
+        (
+            (left + col * (side + gap)) / scale,
+            (top + row * (side + gap)) / scale,
+            side / scale,
+        )
+    };
+    [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)]
+}
+
 pub fn draw_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, size: f32) -> Result<()> {
     let half = size / 2.0;
     let body = rect(cx - half, cy - half, size, size);
@@ -708,14 +726,10 @@ impl Painter<'_> {
         draw_logo(self.dc, cx, cy, 15.0)
     }
 
-    /// Empat kotak 6.2 dengan celah 1.2 (pilihan logo "windows").
+    /// Logo Windows 11: empat kotak tajam, warna teks bar (putih di bar gelap, hitam di terang).
     fn windows_logo(&self, cx: f32, cy: f32) {
-        let (cx, cy) = (self.snap(cx), self.snap(cy));
-        let (side, gap) = (6.2, 1.2);
         self.fg(1.0);
-        for (dx, dy) in [(-1.0, -1.0), (0.0, -1.0), (-1.0, 0.0), (0.0, 0.0)] {
-            let x = cx + dx * (side + gap / 2.0) + (1.0 + dx) * gap / 2.0;
-            let y = cy + dy * (side + gap / 2.0) + (1.0 + dy) * gap / 2.0;
+        for (x, y, side) in windows_logo_rects(cx, cy, self.scale) {
             self.fill(rect(x, y, side, side), 0.0);
         }
     }
@@ -1007,5 +1021,288 @@ impl Painter<'_> {
             sink.Close()?;
             mask.cast()
         }
+    }
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::*;
+
+    #[test]
+    fn windows_logo_edges_are_on_the_pixel_grid_and_symmetric() {
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            let r = windows_logo_rects(12.0, 12.0, scale);
+            for (x, y, side) in r {
+                for v in [x, y, x + side, y + side] {
+                    let px = v * scale;
+                    assert!(
+                        (px - px.round()).abs() < 1e-3,
+                        "tepi {v} bukan piksel di {scale}"
+                    );
+                }
+            }
+            let gap = (r[1].0 - (r[0].0 + r[0].2)) * scale;
+            assert!(gap >= 1.0 - 1e-3, "celah {gap} piksel di {scale}");
+            assert!((r[0].2 - r[1].2).abs() < 1e-6 && (r[0].2 - r[3].2).abs() < 1e-6);
+        }
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::theme::Material;
+
+    /// Keadaan kiri bar setelah boot: tanpa jendela aktif (dulu kosong) vs dengan fallback desktop.
+    fn view(with_fallback: bool) -> View {
+        let mut apps = super::super::app::Apps::default();
+        if with_fallback {
+            apps.ensure_name(windows::Win32::Foundation::HWND::default());
+        }
+        let titles = if apps.name.is_empty() {
+            Vec::new()
+        } else {
+            super::super::appmenu::detect(
+                windows::Win32::Foundation::HWND::default(),
+                &apps.exe(),
+                apps.shell,
+            )
+            .titles
+        };
+        View {
+            app: apps.name,
+            titles,
+            ..Default::default()
+        }
+    }
+
+    fn slots(v: &View) -> Vec<Slot> {
+        let config = Config::default();
+        let fonts = Fonts::new(&config).expect("font");
+        arrange(
+            &fonts,
+            &config,
+            v,
+            &layout::DEFAULT_ORDER,
+            1200.0,
+            0.0,
+            false,
+        )
+    }
+
+    #[test]
+    fn fallback_fills_left_side_after_boot() {
+        let empty = slots(&view(false));
+        assert!(!empty.iter().any(|s| s.item == Item::App));
+        let filled = view(true);
+        assert_eq!(filled.app, "Explorer");
+        assert!(!filled.titles.is_empty());
+        let s = slots(&filled);
+        assert!(s.iter().any(|s| s.item == Item::App));
+        assert!(s.iter().any(|s| matches!(s.item, Item::Title(_))));
+    }
+
+    /// Dua keadaan bar ke PNG: `./build.sh test --release -- --ignored render_bar --nocapture`
+    #[test]
+    #[ignore]
+    fn render_bar_startup_states() {
+        let config = Config::default();
+        let fonts = Fonts::new(&config).expect("font");
+        let look = BarLook {
+            material: Material::Solid,
+            dark: true,
+            fill: (Rgb(30, 30, 34), 1.0),
+            text: (Rgb(240, 240, 240), 1.0),
+            border: (Rgb(70, 70, 70), 1.0),
+            highlight: 0.2,
+            capsule: false,
+        };
+        let (w, h) = (900u32, 28u32);
+        let views = [view(false), view(true)];
+        crate::testutil::render_png("wictop-bar-startup.png", w, h * 2, |dc| {
+            for (i, v) in views.iter().enumerate() {
+                let slots = slots_for(&fonts, &config, v, w as f32);
+                let frame = Frame {
+                    config: &config,
+                    look: &look,
+                    view: v,
+                    slots: &slots,
+                    open: None,
+                    dragging: None,
+                    width: w as f32,
+                    height: h as f32,
+                    scale: 1.0,
+                    clock_in_notch: false,
+                };
+                // SAFETY: transform digeser untuk baris ke-i lalu dikembalikan.
+                unsafe {
+                    let mut base = Matrix3x2::default();
+                    dc.GetTransform(&mut base);
+                    dc.SetTransform(&Matrix3x2::translation(0.0, (i as u32 * h) as f32));
+                    let _ = paint(dc, &fonts, &frame);
+                    dc.SetTransform(&base);
+                }
+            }
+        });
+    }
+
+    /// Frame reveal 0..420 ms (kolom kiri Sequoia/acrylic, kanan Tahoe tanpa latar). Latar sudah penuh sejak
+    /// frame pertama; blur/acrylic sungguhan tidak ada offscreen (disimulasikan sebagai lapisan warna).
+    /// `./build.sh test --release -- --ignored render_reveal --nocapture`
+    #[test]
+    #[ignore]
+    fn render_reveal_frames() {
+        use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+        use windows::Win32::Graphics::Direct2D::{
+            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+        };
+        let config = Config::default();
+        let fonts = Fonts::new(&config).expect("font");
+        let v = view(true);
+        let (w, h) = (520u32, 28u32);
+        let slots = slots_for(&fonts, &config, &v, w as f32);
+        let looks = [
+            BarLook {
+                material: Material::Acrylic(Rgb(0x14, 0x14, 0x14), 0.38),
+                dark: true,
+                fill: (Rgb(0, 0, 0), 0.0),
+                text: (Rgb(245, 245, 245), 1.0),
+                border: (Rgb(0, 0, 0), 0.0),
+                highlight: 0.2,
+                capsule: false,
+            },
+            BarLook {
+                material: Material::Clear,
+                dark: true,
+                fill: (Rgb(0, 0, 0), 0.0),
+                text: (Rgb(245, 245, 245), 1.0),
+                border: (Rgb(0, 0, 0), 0.0),
+                highlight: 0.2,
+                capsule: true,
+            },
+        ];
+        crate::testutil::render_png("wictop-reveal-frames.png", w * 2, h * 8, |dc| unsafe {
+            let sky = dc
+                .CreateSolidColorBrush(&color(Rgb(120, 175, 225), 1.0), None)
+                .unwrap();
+            for (col, look) in looks.iter().enumerate() {
+                for k in 0..8 {
+                    let ms = k as f32 * 450.0 / 7.0;
+                    let items = crate::hello::reveal(ms, false);
+                    let slide = -crate::hello::REVEAL_SLIDE * (1.0 - items);
+                    let (x, y) = (col as f32 * w as f32, k as f32 * h as f32);
+                    let cell = D2D_RECT_F {
+                        left: x,
+                        top: y,
+                        right: x + w as f32,
+                        bottom: y + h as f32,
+                    };
+                    dc.PushAxisAlignedClip(&cell, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    dc.FillRectangle(&cell, &sky);
+                    if let Material::Acrylic(t, a) = look.material {
+                        let tint = dc.CreateSolidColorBrush(&color(t, a), None).unwrap();
+                        dc.FillRectangle(&cell, &tint);
+                    }
+                    let params = D2D1_LAYER_PARAMETERS1 {
+                        contentBounds: D2D_RECT_F {
+                            left: -1e6,
+                            top: -1e6,
+                            right: 1e6,
+                            bottom: 1e6,
+                        },
+                        geometricMask: std::mem::ManuallyDrop::new(None),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: items,
+                        opacityBrush: std::mem::ManuallyDrop::new(None),
+                        layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+                    };
+                    dc.PushLayer(&params, None);
+                    let mut base = Matrix3x2::default();
+                    dc.GetTransform(&mut base);
+                    dc.SetTransform(&Matrix3x2::translation(x, y + slide));
+                    let frame = Frame {
+                        config: &config,
+                        look,
+                        view: &v,
+                        slots: &slots,
+                        open: None,
+                        dragging: None,
+                        width: w as f32,
+                        height: h as f32,
+                        scale: 1.0,
+                        clock_in_notch: false,
+                    };
+                    let _ = paint(dc, &fonts, &frame);
+                    dc.SetTransform(&base);
+                    dc.PopLayer();
+                    dc.PopAxisAlignedClip();
+                }
+            }
+        });
+    }
+
+    /// Kiri bar (logo Windows) terang/gelap x Sequoia/Tahoe:
+    /// `./build.sh test --release -- --ignored render_logo --nocapture`
+    #[test]
+    #[ignore]
+    fn render_logo_left() {
+        let mut config = Config::default();
+        config.bar.logo = Logo::Windows;
+        let fonts = Fonts::new(&config).expect("font");
+        let v = view(true);
+        let cases = [
+            (true, false, "Sequoia gelap"),
+            (false, false, "Sequoia terang"),
+            (true, true, "Tahoe gelap"),
+            (false, true, "Tahoe terang"),
+        ];
+        let (w, h) = (300u32, 28u32);
+        crate::testutil::render_png("wictop-logo-left.png", w, h * 4, |dc| unsafe {
+            for (i, (dark, tahoe, _)) in cases.iter().enumerate() {
+                let (bg, ink) = if *dark {
+                    (Rgb(34, 36, 44), Rgb(245, 245, 245))
+                } else {
+                    (Rgb(226, 228, 232), Rgb(20, 20, 20))
+                };
+                let look = BarLook {
+                    material: crate::theme::Material::Solid,
+                    dark: *dark,
+                    fill: (bg, if *tahoe { 0.55 } else { 1.0 }),
+                    text: (ink, 1.0),
+                    border: (Rgb(0, 0, 0), 0.0),
+                    highlight: 0.2,
+                    capsule: *tahoe,
+                };
+                let slots = slots_for(&fonts, &config, &v, w as f32);
+                let frame = Frame {
+                    config: &config,
+                    look: &look,
+                    view: &v,
+                    slots: &slots,
+                    open: None,
+                    dragging: None,
+                    width: w as f32,
+                    height: h as f32,
+                    scale: 1.0,
+                    clock_in_notch: false,
+                };
+                let mut base = Matrix3x2::default();
+                dc.GetTransform(&mut base);
+                let top = (i as u32 * h) as f32;
+                dc.PushAxisAlignedClip(
+                    &rect(0.0, top, w as f32, h as f32),
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                dc.SetTransform(&Matrix3x2::translation(0.0, top));
+                let _ = paint(dc, &fonts, &frame);
+                dc.SetTransform(&base);
+                dc.PopAxisAlignedClip();
+            }
+        });
+    }
+
+    fn slots_for(fonts: &Fonts, config: &Config, v: &View, width: f32) -> Vec<Slot> {
+        arrange(fonts, config, v, &layout::DEFAULT_ORDER, width, 0.0, false)
     }
 }

@@ -863,6 +863,16 @@ impl Pill {
             post(self.owner, WM_HELLO_DONE, 0);
             return;
         };
+        // Notch pas dengan tulisan: lebar = tinta + margin, tinggi = tinta + ruang atas/bawah.
+        let text_w = script.ink_width(hello::INK_HEIGHT);
+        let width = (text_w + hello::SIDE_PAD * 2.0).clamp(200.0, 330.0);
+        let strip = self.bar.strip();
+        let below = if self.sizes.style == PillStyle::Notch {
+            (hello::INK_HEIGHT + 28.0 - strip).max(14.0)
+        } else {
+            hello::INK_HEIGHT + 24.0
+        };
+        self.sizes.hello = Some((width, below));
         self.hello = Some(HelloRun {
             script,
             start_ms: frame::now_ms(),
@@ -870,9 +880,9 @@ impl Pill {
         });
         self.notice = Notice::default();
         self.send(Event::NoticeFor(timeline.duration_ms));
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer pada jendela sendiri. Selesai setelah notch kembali menciut.
         unsafe {
-            SetTimer(Some(self.hwnd), TIMER_HELLO, timeline.duration_ms, None);
+            SetTimer(Some(self.hwnd), TIMER_HELLO, timeline.total_ms(), None);
         }
         self.animate();
         self.paint();
@@ -884,6 +894,7 @@ impl Pill {
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_HELLO);
         }
+        self.sizes.hello = None;
         if self.hello.take().is_some() {
             post(self.owner, WM_HELLO_DONE, 0);
         }
@@ -1136,7 +1147,7 @@ impl Pill {
             bar_clock: self.bar_clock.as_ref(),
             hello: self.hello.as_ref().and_then(|h| {
                 match h.timeline.phase((frame::now_ms() - h.start_ms) as f32) {
-                    hello::Phase::Drawing { trace, fill } => Some((&h.script, trace, fill)),
+                    hello::Phase::Drawing { write, alpha } => Some((&h.script, write, alpha)),
                     hello::Phase::Done => None,
                 }
             }),

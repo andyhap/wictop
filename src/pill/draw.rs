@@ -856,14 +856,20 @@ fn content(
             );
         }
         Mode::Notice if s.hello.is_some() => {
-            if let Some((script, trace, fill)) = s.hello {
+            if let Some((script, write, alpha)) = s.hello {
+                // `a` hanya bagian di bawah strip bar; tulisan dipusatkan di seluruh notch yang
+                // terlihat (dari tepi layar sampai tepi bawah), bukan di bagian bawahnya saja.
+                let (top, height) = match s.notch_header {
+                    Some(h) => (h.y, h.h + a.h),
+                    None => (a.y, a.h),
+                };
                 let _ = script.draw(
                     p.dc,
-                    rect(a.x + 8.0, a.y, (a.w - 16.0).max(0.0), a.h),
-                    trace,
-                    fill,
+                    rect(a.x, top, a.w, height),
+                    write,
+                    crate::hello::INK_HEIGHT,
                     WHITE,
-                    p.fade,
+                    alpha * p.fade,
                 );
             }
         }

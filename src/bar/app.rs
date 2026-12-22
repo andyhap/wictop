@@ -32,8 +32,8 @@ use windows::Win32::UI::Shell::{
     SIGDN_NORMALDISPLAY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
+    EnumChildWindows, EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetShellWindow,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
     EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
     EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MOVESIZEEND, GA_ROOTOWNER, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS,
@@ -228,6 +228,27 @@ impl Apps {
         self.pid = found.pid;
         self.path = found.path;
         self.shell = found.shell;
+        changed
+    }
+
+    /// Saat boot/login belum ada jendela depan yang bisa dikenali (fokus di desktop, jendela milik
+    /// wictop sendiri, panel shell sesaat): jangan biarkan nama kosong, pakai Explorer/desktop
+    /// seperti Finder di macOS supaya nama app dan menu standarnya tetap tampil.
+    pub fn ensure_name(&mut self, shell_window: HWND) {
+        if self.name.is_empty() {
+            self.name = "Explorer".into();
+            self.shell = true;
+            self.path.clear();
+            self.window = shell_window;
+            self.focus = shell_window;
+        }
+    }
+
+    /// `update`, lalu pastikan nama tidak kosong.
+    pub fn update_or_desktop(&mut self) -> bool {
+        let changed = self.update();
+        // SAFETY: tanpa prasyarat.
+        self.ensure_name(unsafe { GetShellWindow() });
         changed
     }
 
@@ -526,5 +547,30 @@ fn version_string(path: &str, field: &str) -> Option<String> {
             let text = text.trim();
             (!text.is_empty()).then(|| text.to_string())
         })
+    }
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+
+    #[test]
+    fn empty_state_falls_back_to_explorer_desktop() {
+        let mut apps = Apps::default();
+        apps.ensure_name(HWND(0x1234 as *mut _));
+        assert_eq!(apps.name, "Explorer");
+        assert!(apps.shell);
+        assert_eq!(apps.window.0 as usize, 0x1234);
+    }
+
+    #[test]
+    fn known_app_is_not_replaced_by_fallback() {
+        let mut apps = Apps {
+            name: "Notepad".into(),
+            ..Default::default()
+        };
+        apps.ensure_name(HWND(0x1234 as *mut _));
+        assert_eq!(apps.name, "Notepad");
+        assert!(!apps.shell);
     }
 }

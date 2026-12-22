@@ -9,7 +9,7 @@ rounded = false       # sudut membulat bawaan Windows 11 (enak dipakai bersama m
 inset_left = 6.0      # jarak tepi kiri ke logo
 inset_right = 10.0    # jarak tepi kanan ke jam
 highlight_radius = 3.0 # sudut sorotan item saat menunya terbuka
-logo = "wictop"       # "wictop" | "windows" (empat kotak)
+logo = "windows"      # "windows" (logo Windows 11, empat kotak) | "wictop"
 auto_hide = false     # sembunyikan bar otomatis (muncul saat kursor di tepi atas 120 ms)
 hide_on_maximized = false # sembunyikan bar saat ada jendela yang dimaksimalkan
 all_monitors = false  # tampilkan bar di semua monitor
@@ -81,6 +81,10 @@ color = "auto"        # "auto" (putih di bar gelap, hitam di bar terang) | "whit
 [startup]             # sapaan saat wictop mulai (sekaligus penutup loading)
 hello = true          # "hello" ditulis di notch, lalu bar muncul sekaligus (hanya bila [pill] enabled = true)
 hello_duration_ms = 3200  # 1200..8000; "Animation effects" Windows mati: 700 ms tanpa animasi menulis
+
+[power]                # konfirmasi Restart / Shut Down / Log Out (Sleep dan Lock tanpa konfirmasi)
+confirm = true         # alert kaca di tengah layar; false = langsung jalankan
+confirm_timeout_s = 60 # hitung mundur otomatis; habis = aksi dijalankan. 0 = tanpa hitung mundur
 
 [items]               # item bar; false = disembunyikan
 brand = true
