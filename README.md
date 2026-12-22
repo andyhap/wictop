@@ -137,6 +137,18 @@ Semuanya mati secara bawaan.
   hapus file itu lalu Restart wictop untuk mengembalikan.
 - `[items] stats_cpu`, `stats_mem`, `stats_disk`, `stats_net`: sel statistik di bar (klik = Task Manager).
 
+## Sapaan awal ("hello")
+
+Saat wictop mulai, notch menulis "hello" (outline font skrip sistem, Segoe Script, ditelusuri huruf demi
+huruf lalu diisi; tanpa aset gambar) selagi seluruh isi bar tersembunyi. Setelah sapaan selesai (3,2 dtk,
+atau lebih lama bila pill belum melapor; paling lambat durasi + 2,5 dtk) bar muncul sekaligus dengan fade dan
+geser pendek 6 pt mengikuti refresh rate layar. AppBar tetap terdaftar seperti biasa, jadi area kerja tidak
+melompat. Latar bar (acrylic/Mica pada Sequoia) dipasang saat bar muncul. Config:
+`[startup] hello = true` dan `hello_duration_ms = 3200` (1200..8000); toggle "Hello on Startup" ada di
+Settings → General. Dengan "Animation effects" Windows mati: sapaan tampil penuh 700 ms tanpa animasi
+menulis, bar muncul dengan fade 120 ms tanpa geser. Dilewati bila `[pill] enabled = false` atau bar
+auto-hide / hide_on_maximized. Semua sumber daya sapaan dilepas begitu selesai dan frame clock kembali tidur.
+
 ## Struktur
 
 | File | Isi |
@@ -167,6 +179,7 @@ Semuanya mati secara bawaan.
 | `src/bar/privacy.rs` | titik privasi kamera/mikrofon (notifikasi registry CapabilityAccessManager) |
 | `src/bar/secondary.rs` | strip pemicu tepi atas (`WictopEdge` untuk auto-hide) dan bar monitor sekunder (`all_monitors`) |
 | `src/bar/stats.rs` | sel statistik opsional CPU/MEM/SSD/jaringan (1 Hz hanya saat aktif & bar terlihat) |
+| `src/hello.rs` | sapaan "hello" (garis waktu murni + gambar huruf) dan animasi muncul bar |
 | `src/bar/clock.rs` | format jam ala strftime; `split` memecah format jadi tanggal + jam untuk notch |
 | `src/pill/mod.rs` | jendela pill: timer, region klik, input |
 | `src/pill/state.rs` | mesin keadaan (event → keadaan + timer), masa tahan musik, peralihan isi (murni) |

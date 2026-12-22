@@ -18,6 +18,7 @@ pub struct Config {
     pub menu: Menu,
     pub weather: Weather,
     pub lyrics: Lyrics,
+    pub startup: Startup,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +182,7 @@ pub enum ClockPlace {
 pub struct Pill {
     pub enabled: bool,
     pub media: bool,
+    /// HUD volume di notch/pulau (bawaan mati; OSD Windows disembunyikan, bar tetap menampilkan ikon).
     pub volume: bool,
     pub notifications: bool,
     /// HUD saat charger dicolok/dicabut dan saat baterai melewati 20/10/5%.
@@ -229,10 +231,10 @@ impl Default for Pill {
         Self {
             enabled: true,
             media: true,
-            volume: true,
+            volume: false,
             notifications: true,
             battery: true,
-            brightness: true,
+            brightness: false,
             caps_lock: true,
             copied: true,
             timer: true,
@@ -473,6 +475,25 @@ pub enum TempUnit {
     #[default]
     C,
     F,
+}
+
+/// Sapaan "hello" saat wictop mulai; sekaligus penutup loading (bar muncul setelahnya).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Startup {
+    /// Tampilkan sapaan di notch lalu munculkan bar sekaligus. Hanya jika `[pill] enabled = true`.
+    pub hello: bool,
+    /// Lama sapaan (ms), dibatasi 1200..8000. Dengan "Animation effects" Windows mati: 700 ms tanpa jejak.
+    pub hello_duration_ms: u32,
+}
+
+impl Default for Startup {
+    fn default() -> Self {
+        Self {
+            hello: true,
+            hello_duration_ms: 3200,
+        }
+    }
 }
 
 #[derive(Deserialize, Clone)]
@@ -776,6 +797,22 @@ mod tests {
         assert!(Config::parse("[pill]\nstyle = \"auto\"").is_err());
         // Ukuran satu keadaan harus lengkap supaya tidak diam-diam memakai angka keadaan lain.
         assert!(Config::parse("[pill.notch]\nidle = { width = 200 }").is_err());
+    }
+
+    #[test]
+    fn startup_hello_defaults_and_overrides() {
+        let d = Config::parse("").unwrap().startup;
+        assert!(d.hello && d.hello_duration_ms == 3200);
+        let c = Config::parse("[startup]\nhello = false\nhello_duration_ms = 2000").unwrap();
+        assert!(!c.startup.hello && c.startup.hello_duration_ms == 2000);
+        assert!(Config::parse("[startup]\nhelo = true").is_err());
+    }
+
+    #[test]
+    fn hud_volume_and_brightness_are_off_by_default() {
+        let c = Config::parse("").unwrap();
+        assert!(!c.pill.volume && !c.pill.brightness);
+        assert!(c.pill.notifications && c.pill.battery);
     }
 
     #[test]

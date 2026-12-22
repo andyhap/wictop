@@ -31,10 +31,10 @@ highlight_opacity = 0.0 # 0 = otomatis: 20% di bar gelap, 10% di bar terang
 [pill]                # pill ala Dynamic Island di tengah bar
 enabled = true
 media = true          # musik yang sedang diputar
-volume = true         # HUD saat volume berubah
+volume = false        # HUD saat volume berubah (bawaan mati)
 notifications = true  # notifikasi Windows muncul juga di pill
 battery = true        # HUD saat charger dicolok/dicabut dan baterai melewati 20/10/5%
-brightness = true     # HUD saat kecerahan layar berubah
+brightness = false    # HUD saat kecerahan layar berubah (bawaan mati)
 caps_lock = true      # HUD saat Caps Lock berubah
 copied = true         # HUD "Copied" saat menyalin (tanpa membaca isi clipboard)
 timer = true          # tab Timer di panel pill
@@ -77,6 +77,10 @@ font = "Segoe UI Variable Text"  # kalau tidak terpasang: Segoe UI
 size = 13.5
 color = "auto"        # "auto" (putih di bar gelap, hitam di bar terang) | "white" | "black" | "#RRGGBB"
 # opacity = 0.92      # bawaan: 0.92 untuk teks putih, 0.85 untuk teks hitam
+
+[startup]             # sapaan saat wictop mulai (sekaligus penutup loading)
+hello = true          # "hello" ditulis di notch, lalu bar muncul sekaligus (hanya bila [pill] enabled = true)
+hello_duration_ms = 3200  # 1200..8000; "Animation effects" Windows mati: 700 ms tanpa animasi menulis
 
 [items]               # item bar; false = disembunyikan
 brand = true

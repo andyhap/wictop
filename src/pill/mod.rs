@@ -59,6 +59,7 @@ use crate::bar::privacy::Privacy;
 use crate::bar::{battery, clock};
 use crate::config::{self, Config, PillStyle, Rgb};
 use crate::frame;
+use crate::hello;
 use crate::render::{Canvas, Gpu};
 use crate::system;
 use crate::system::audio::Volume;
@@ -72,6 +73,10 @@ pub const WM_OPEN_SETTINGS: u32 = WM_APP + 48;
 /// Pill -> bar: jam di notch diklik, buka Notification Center.
 pub const WM_OPEN_NC: u32 = WM_APP + 49;
 
+/// Pill -> bar: sapaan "hello" selesai, bar boleh muncul.
+pub const WM_HELLO_DONE: u32 = WM_APP + 60;
+/// Bar -> pill: mulai sapaan (wparam = durasi ms, lparam = 1 bila animasi dimatikan).
+const WM_HELLO: u32 = WM_APP + 21;
 const WM_MEDIA: u32 = WM_APP + 10;
 const WM_VOLUME: u32 = WM_APP + 11;
 const WM_AUDIO_DEVICE: u32 = WM_APP + 12;
@@ -85,6 +90,8 @@ const WM_LYRICS_READY: u32 = WM_APP + 19;
 const WM_FOCUS: u32 = WM_APP + 20;
 
 const TIMER_EQUALIZER: usize = 2;
+/// Akhir sapaan "hello".
+const TIMER_HELLO: usize = 60;
 /// Klik di luar panel: cek tombol mouse dan jendela di bawah kursor, hanya selama panel terbuka.
 const TIMER_OUTSIDE: usize = 3;
 const TIMER_CLOCK: usize = 4;
@@ -168,6 +175,8 @@ struct Pill {
     clipboard_on: bool,
     drop_on: bool,
     notice: Notice,
+    /// Sapaan awal yang sedang berjalan (sumber dayanya dilepas begitu selesai).
+    hello: Option<HelloRun>,
     clock: (String, String),
     /// Jam bar yang ditampilkan di notch (None = jam tetap di bar).
     bar_clock: Option<String>,
@@ -195,6 +204,28 @@ struct Pill {
     tracking_mouse: bool,
     outside_running: bool,
     buttons_down: bool,
+}
+
+/// Keadaan sapaan awal: huruf (dibangun saat mulai), waktu mulai, dan garis waktunya.
+struct HelloRun {
+    script: hello::Script,
+    start_ms: f64,
+    timeline: hello::Timeline,
+}
+
+/// Mulai sapaan "hello" di pill (dari bar). Bar menunggu `WM_HELLO_DONE` sebagai tanda selesai.
+pub fn start_hello(pill: HWND, duration_ms: u32, reduced: bool) {
+    if !pill.is_invalid() {
+        // SAFETY: pesan tanpa pointer.
+        unsafe {
+            let _ = PostMessageW(
+                Some(pill),
+                WM_HELLO,
+                WPARAM(duration_ms as usize),
+                LPARAM(reduced as isize),
+            );
+        }
+    }
 }
 
 thread_local! {
@@ -295,6 +326,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             clipboard_on: false,
             drop_on: false,
             notice: Notice::default(),
+            hello: None,
             clock: (String::new(), String::new()),
             bar_clock: None,
             tab: Tab::Home,
@@ -820,6 +852,44 @@ impl Pill {
         }
     }
 
+    fn start_hello(&mut self, duration_ms: u32, reduced: bool) {
+        let timeline = hello::Timeline::new(duration_ms, reduced);
+        // SAFETY: perangkat hidup; hanya membuat pabrik/geometri di thread UI.
+        let script = unsafe { self.gpu.d2d().GetFactory() }
+            .ok()
+            .and_then(|f| hello::Script::build(&f).ok());
+        let Some(script) = script else {
+            // Font/geometri tidak tersedia: lewati sapaan, bar langsung muncul.
+            post(self.owner, WM_HELLO_DONE, 0);
+            return;
+        };
+        self.hello = Some(HelloRun {
+            script,
+            start_ms: frame::now_ms(),
+            timeline,
+        });
+        self.notice = Notice::default();
+        self.send(Event::NoticeFor(timeline.duration_ms));
+        // SAFETY: timer pada jendela sendiri.
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_HELLO, timeline.duration_ms, None);
+        }
+        self.animate();
+        self.paint();
+    }
+
+    /// Sapaan selesai: lepas huruf, beri tahu bar, tutup banner kalau belum menutup sendiri.
+    fn finish_hello(&mut self) {
+        // SAFETY: timer pada jendela sendiri.
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), TIMER_HELLO);
+        }
+        if self.hello.take().is_some() {
+            post(self.owner, WM_HELLO_DONE, 0);
+        }
+        self.paint();
+    }
+
     fn animate(&mut self) {
         if !self.animating {
             self.animating = true;
@@ -833,7 +903,7 @@ impl Pill {
         let t = now();
         let dt = frame::step(&mut self.last_frame);
         let moving = self.morph.step(dt, self.motion);
-        if !moving && self.fade.done(t) {
+        if !moving && self.fade.done(t) && self.hello.is_none() {
             self.animating = false;
             frame::stop(self.hwnd);
         }
@@ -1064,6 +1134,12 @@ impl Pill {
             lyrics_on: self.lyrics_on,
             lyric: current_lyric,
             bar_clock: self.bar_clock.as_ref(),
+            hello: self.hello.as_ref().and_then(|h| {
+                match h.timeline.phase((frame::now_ms() - h.start_ms) as f32) {
+                    hello::Phase::Drawing { trace, fill } => Some((&h.script, trace, fill)),
+                    hello::Phase::Done => None,
+                }
+            }),
         };
         let (w, h) = (
             (self.window.0 * scale).round() as u32,
@@ -1410,6 +1486,7 @@ impl Pill {
     fn timer(&mut self, id: usize) {
         match id {
             TIMER_EQUALIZER => self.equalize(),
+            TIMER_HELLO => self.finish_hello(),
             TIMER_OUTSIDE => self.poll_outside(),
             TIMER_CLOCK => {
                 self.tick_clock();
@@ -1582,6 +1659,7 @@ impl Pill {
             WM_FOCUS => {
                 self.focus_active = wparam.0 != 0;
             }
+            WM_HELLO => self.start_hello(wparam.0 as u32, lparam.0 != 0),
             WM_LYRICS_READY => {
                 if let Some(lines) = lyrics::cached(&self.lyric_key) {
                     self.lyric_lines = lines;

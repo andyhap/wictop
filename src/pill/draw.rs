@@ -231,6 +231,8 @@ pub struct Scene<'a> {
     pub lyric: Option<&'a str>,
     /// Jam bar yang dipindah ke notch: (lengkap untuk Idle, pendek untuk Media).
     pub bar_clock: Option<&'a String>,
+    /// Sapaan awal: (huruf, jejak 0..1, isi 0..1); menggantikan isi banner saat ada.
+    pub hello: Option<(&'a crate::hello::Script, f32, f32)>,
 }
 
 /// Sampul album sebagai brush, dibuat sekali per lagu.
@@ -852,6 +854,18 @@ fn content(
                 rect(cx - 18.0, a.y, 64.0, a.h),
                 0.95,
             );
+        }
+        Mode::Notice if s.hello.is_some() => {
+            if let Some((script, trace, fill)) = s.hello {
+                let _ = script.draw(
+                    p.dc,
+                    rect(a.x + 8.0, a.y, (a.w - 16.0).max(0.0), a.h),
+                    trace,
+                    fill,
+                    WHITE,
+                    p.fade,
+                );
+            }
         }
         Mode::Notice => {
             // Notch: strip setinggi bar di atas isi jangan kosong (permintaan pengguna): jadikan

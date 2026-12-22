@@ -80,6 +80,19 @@ impl Canvas {
         }
     }
 
+    /// Opasitas dan geseran vertikal seluruh isi jendela (animasi muncul bar). Gagal bila compositor
+    /// tidak mendukung IDCompositionVisual3; pemanggil lalu tidak menyembunyikan apa pun.
+    pub fn set_reveal(&self, opacity: f32, offset_y: f32) -> Result<()> {
+        // SAFETY: visual milik kanvas ini; semua objek satu thread.
+        unsafe {
+            let visual: windows::Win32::Graphics::DirectComposition::IDCompositionVisual3 =
+                self.visual.cast()?;
+            visual.SetOpacity2(opacity)?;
+            visual.SetOffsetY2(offset_y)?;
+            self.gpu.0.Commit()
+        }
+    }
+
     /// `paint` menggambar dalam piksel logis (`scale` = DPI / 96) di permukaan transparan.
     pub fn frame(
         &mut self,

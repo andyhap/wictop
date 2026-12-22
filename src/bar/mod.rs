@@ -46,6 +46,7 @@ use crate::render::{Canvas, Gpu};
 use crate::system::{self, audio::Volume, error_box, keys, session, Notify};
 use crate::theme::{self, BarLook, Theme};
 use crate::{backdrop, pill, wallpaper};
+use crate::{frame, hello};
 
 pub const CLASS: PCWSTR = w!("WictopBar");
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -68,6 +69,8 @@ const WM_WEATHER: u32 = WM_APP + 12;
 /// Muat ulang `config.toml` langsung (dikirim oleh jendela Settings).
 const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
 const TIMER_CLOCK: usize = 1;
+/// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
+const TIMER_STARTUP: usize = 10;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
 const TIMER_STATS: usize = 4;
@@ -156,6 +159,11 @@ struct Bar {
     hidden_mode: Cell<bool>,
     /// Bar utama sedang ditampilkan sementara karena kursor di tepi atas.
     revealed: Cell<bool>,
+    /// Sapaan awal berjalan: isi bar disembunyikan (opasitas 0) sampai pill melapor selesai.
+    startup: Cell<bool>,
+    /// Waktu mulai (frame::now_ms) dan mode gerak animasi muncul bar; None = tidak sedang berjalan.
+    reveal_start: Cell<Option<f64>>,
+    reveal_reduced: Cell<bool>,
     hide_pending: Cell<bool>,
     /// Jendela bar asal klik (utama atau sekunder) untuk menambatkan menu/panel.
     anchor_hwnd: Cell<HWND>,
@@ -263,6 +271,9 @@ pub fn run(config: Config) -> Result<bool> {
             secondaries: RefCell::new(Vec::new()),
             hidden_mode: Cell::new(false),
             revealed: Cell::new(false),
+            startup: Cell::new(false),
+            reveal_start: Cell::new(None),
+            reveal_reduced: Cell::new(false),
             hide_pending: Cell::new(false),
             anchor_hwnd: Cell::new(hwnd),
             apps: RefCell::new(Apps::default()),
@@ -292,6 +303,21 @@ pub fn run(config: Config) -> Result<bool> {
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*bar as *const Bar as isize);
 
+        // Sapaan awal: sembunyikan isi bar sebelum tampil pertama kali (AppBar tetap terdaftar
+        // seperti biasa, jadi area kerja tidak melompat saat bar muncul).
+        let hello_on = {
+            let c = bar.config.borrow();
+            c.startup.hello && c.pill.enabled && !c.bar.auto_hide && !c.bar.hide_on_maximized
+        };
+        if hello_on {
+            let hidden = bar
+                .canvas
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.set_reveal(0.0, 0.0).is_ok());
+            bar.startup.set(hidden);
+        }
+
         bar.appbar.register(WM_APPBAR);
         let _ = RegisterShellHookWindow(hwnd);
         bar.refresh_app();
@@ -304,6 +330,22 @@ pub fn run(config: Config) -> Result<bool> {
         match pill::create(hwnd, &bar.gpu, &bar.config.borrow(), bar.volume.clone()) {
             Ok(pill) => bar.pill.set(pill),
             Err(e) => error_box(&format!("pill gagal dibuat: {}", e.message())),
+        }
+        if bar.startup.get() {
+            if bar.pill.get().is_invalid() {
+                bar.finish_startup();
+            } else {
+                let ms = bar.config.borrow().startup.hello_duration_ms;
+                let reduced = pill::reduced_motion();
+                pill::start_hello(bar.pill.get(), ms, reduced);
+                // Jaring pengaman bila pill tidak pernah melapor selesai.
+                SetTimer(
+                    Some(hwnd),
+                    TIMER_STARTUP,
+                    hello::Timeline::new(ms, reduced).duration_ms + 2500,
+                    None,
+                );
+            }
         }
         // Jam di notch: pill baru ada setelah apply(), kirim teks jam pertama sekarang.
         bar.tick_clock();
@@ -367,7 +409,9 @@ impl Bar {
             self.saver(),
             wallpaper,
         );
-        backdrop::apply(self.hwnd, &look, config.bar.rounded);
+        if !self.startup.get() {
+            backdrop::apply(self.hwnd, &look, config.bar.rounded);
+        }
         for sec in self.secondaries.borrow().iter() {
             sec.restyle(&look, config.bar.rounded);
         }
@@ -423,6 +467,44 @@ impl Bar {
         self.placing.set(false);
         self.draw();
         pill::bar_moved(self.pill.get());
+    }
+
+    /// Sapaan awal selesai (atau gagal): pasang latar, buat bar sekunder, lalu munculkan isi bar
+    /// sekaligus dengan fade + geser pendek mengikuti frame clock.
+    fn finish_startup(&self) {
+        if !self.startup.replace(false) {
+            return;
+        }
+        self.kill(TIMER_STARTUP);
+        self.restyle();
+        self.sync_monitors();
+        self.reveal_reduced.set(pill::reduced_motion());
+        self.reveal_start.set(Some(frame::now_ms()));
+        frame::start(self.hwnd, "bar-reveal");
+        self.reveal_tick();
+    }
+
+    fn reveal_tick(&self) {
+        let Some(t0) = self.reveal_start.get() else {
+            frame::stop(self.hwnd);
+            return;
+        };
+        let reduced = self.reveal_reduced.get();
+        let p = hello::reveal((frame::now_ms() - t0) as f32, reduced);
+        let slide = if reduced {
+            0.0
+        } else {
+            -hello::REVEAL_SLIDE * (1.0 - p) * self.scale()
+        };
+        if let Ok(slot) = self.canvas.try_borrow() {
+            if let Some(canvas) = slot.as_ref() {
+                let _ = canvas.set_reveal(p, slide);
+            }
+        }
+        if p >= 1.0 {
+            self.reveal_start.set(None);
+            frame::stop(self.hwnd);
+        }
     }
 
     /// Selaraskan mode sembunyi (auto_hide / hide_on_maximized) dengan AppBar dan EdgeTrigger.
@@ -558,6 +640,9 @@ impl Bar {
 
     /// Selaraskan bar sekunder dengan monitor yang terpasang saat ini.
     fn sync_monitors(&self) {
+        if self.startup.get() {
+            return; // bar sekunder dibuat setelah sapaan selesai
+        }
         let config = self.config.borrow();
         if !config.bar.all_monitors {
             self.secondaries.borrow_mut().clear();
@@ -1970,6 +2055,7 @@ impl Bar {
 
     fn timer(&self, id: usize) {
         match id {
+            TIMER_STARTUP => self.finish_startup(),
             TIMER_MAXIMIZED => {
                 self.kill(TIMER_MAXIMIZED);
                 self.sync_visibility();
@@ -2442,6 +2528,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_TIMER => {
             bar.timer(wparam.0);
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE if bar.startup.get() => LRESULT(0),
+        pill::WM_HELLO_DONE => {
+            bar.finish_startup();
+            LRESULT(0)
+        }
+        m if m == frame::message() => {
+            frame::ack(hwnd);
+            bar.reveal_tick();
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {

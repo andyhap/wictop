@@ -6,6 +6,7 @@ mod backdrop;
 mod bar;
 mod config;
 mod frame;
+mod hello;
 mod menu;
 mod motion;
 mod pill;
@@ -13,6 +14,8 @@ mod render;
 mod settings;
 mod single_instance;
 mod system;
+#[cfg(test)]
+mod testutil;
 mod theme;
 mod wallpaper;
 
