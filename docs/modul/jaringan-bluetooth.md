@@ -44,5 +44,5 @@ Nama, alamat, dan PIN perangkat tidak pernah dicatat; PIN hanya di `textedit`.
 ## Batas yang diketahui
 
 Jaringan tersembunyi WPA3-only tidak didukung; Bluetooth LE: "putus" hanya melepas handle; ikon baterai
-Bluetooth bergantung data yang diberikan Windows ([../status.md](../status.md)). Pemindaian, pairing, dan
-koneksi nyata **belum teruji langsung** dalam sesi pengembangan.
+Bluetooth bergantung data yang diberikan Windows. Pemindaian, pairing, dan koneksi sudah dicoba pemilik di
+perangkat nyata; pairing ulang setelah "forget" bisa macet karena stack Windows (lihat [../status.md](../status.md)).

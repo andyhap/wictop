@@ -160,6 +160,7 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/menu/` | mesin dropdown & panel: `model.rs` tata letak/keyboard menu (murni), `draw.rs` gambar menu, `host.rs` blur (Windows.UI.Composition) + animasi buka, `widgets.rs` widget panel bersama (slider, sakelar, header, baris lingkaran), `panel.rs` jendela panel status |
 | `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
 | `src/about.rs` | dialog About (Direct2D, satu instance, tanpa timer) |
+| `src/update.rs`, `src/secret.rs`, `src/system/cred.rs` | cek versi GitHub (murni + thread latar), penampung token, Credential Manager |
 | `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
 | `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe` / `golden_gate`) |
 | `src/menu/alert.rs` | alert konfirmasi kaca daya (logika murni + jendela kartu/scrim di atas mesin `host`) |

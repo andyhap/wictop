@@ -17,6 +17,7 @@ mod motion;
 mod persist;
 mod pill;
 mod render;
+mod secret;
 mod settings;
 mod settings_opts;
 mod single_instance;
@@ -26,6 +27,7 @@ mod testutil;
 mod theme;
 mod tokens;
 mod ui_util;
+mod update;
 mod wallpaper;
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};

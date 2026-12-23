@@ -5,8 +5,9 @@ use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 
 const MAX_BODY: usize = 256 * 1024;
@@ -28,12 +29,63 @@ pub fn http_get_short(host: &str, path: &str, timeout_ms: i32) -> Option<String>
 }
 
 fn get(host: &str, path: &str, secure: bool, timeouts: (i32, i32, i32, i32)) -> Option<String> {
+    let (status, body) = fetch(host, path, secure, timeouts, "wictop/0.1", None)?;
+    if status == 200 && !body.is_empty() {
+        String::from_utf8(body).ok()
+    } else {
+        None
+    }
+}
+
+/// Hasil GET HTTPS dengan kode status: `body` hanya terisi untuk status 200.
+pub struct Reply {
+    pub status: u32,
+    pub body: Option<String>,
+}
+
+/// GET HTTPS dengan `User-Agent` dan header tambahan (UTF-16, "Nama: nilai\r\n..."; boleh membawa
+/// rahasia, jadi pemanggil yang menolkannya). Sertifikat server SELALU divalidasi (bendera
+/// keamanan WinHTTP tidak pernah dilonggarkan) dan pengalihan (redirect) tidak diikuti, supaya
+/// header tidak ikut terkirim ke host lain. Timeout 5/5/10/10 dtk, isi maksimal 256 KB.
+pub fn https_get_with_headers(
+    host: &str,
+    path: &str,
+    user_agent: &str,
+    headers: &[u16],
+) -> Option<Reply> {
+    let (status, body) = fetch(
+        host,
+        path,
+        true,
+        (5000, 5000, 10_000, 10_000),
+        user_agent,
+        Some(headers),
+    )?;
+    Some(Reply {
+        status,
+        body: (status == 200 && !body.is_empty())
+            .then(|| String::from_utf8(body).ok())
+            .flatten(),
+    })
+}
+
+/// Inti permintaan: `None` = tak ada respons (jaringan/TLS gagal); selain itu (status, isi) dengan isi
+/// hanya dibaca untuk status 200. `headers` = Some berarti permintaan beridentitas: redirect dimatikan.
+fn fetch(
+    host: &str,
+    path: &str,
+    secure: bool,
+    timeouts: (i32, i32, i32, i32),
+    user_agent: &str,
+    headers: Option<&[u16]>,
+) -> Option<(u32, Vec<u8>)> {
     let host_w = HSTRING::from(host);
     let path_w = HSTRING::from(path);
+    let agent = HSTRING::from(user_agent);
     // SAFETY: semua handle WinHTTP ditutup sebelum fungsi kembali.
     unsafe {
         let session = WinHttpOpen(
-            w!("wictop/0.1"),
+            &agent,
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),
@@ -66,9 +118,13 @@ fn get(host: &str, path: &str, secure: bool, timeouts: (i32, i32, i32, i32)) -> 
             let _ = WinHttpCloseHandle(session);
             return None;
         }
+        if headers.is_some() {
+            let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
+            let _ = WinHttpSetOption(Some(req), WINHTTP_OPTION_REDIRECT_POLICY, Some(&never));
+        }
 
         let mut body = Vec::new();
-        let ok = WinHttpSendRequest(req, None, None, 0, 0, 0).is_ok()
+        let ok = WinHttpSendRequest(req, headers, None, 0, 0, 0).is_ok()
             && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
         let mut status = 0u32;
         if ok {
@@ -113,11 +169,7 @@ fn get(host: &str, path: &str, secure: bool, timeouts: (i32, i32, i32, i32)) -> 
         let _ = WinHttpCloseHandle(req);
         let _ = WinHttpCloseHandle(conn);
         let _ = WinHttpCloseHandle(session);
-        if ok && status == 200 && !body.is_empty() {
-            String::from_utf8(body).ok()
-        } else {
-            None
-        }
+        ok.then_some((status, body))
     }
 }
 

@@ -1,0 +1,610 @@
+//! Cek versi baru lewat rilis GitHub (hanya saat tombol di About diklik; tanpa polling latar dan
+//! tanpa mengganti exe sendiri). Bagian murni (versi, JSON rilis, galat, status/tombol) dipisah dari
+//! bagian jaringan supaya teruji tanpa jaringan dan tanpa token.
+//!
+//! Repo privat: butuh token (Credential Manager, lihat `system::cred`). Token dibaca di thread
+//! pekerja, dipakai untuk satu permintaan, lalu dinolkan; tidak pernah diformat ke teks/log.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+use crate::secret::{wipe_u16, Secret};
+use crate::system::{cred, http};
+
+/// Pembuat (username GitHub) yang tampil di About; konstanta, bukan dari komputer.
+pub const AUTHOR: &str = "@andyhap";
+const REPO: &str = "andyhap/wictop";
+const API_HOST: &str = "api.github.com";
+/// Pesan "hasil cek siap" ke jendela About.
+pub const WM_UPDATE_DONE: u32 = WM_APP + 21;
+
+// ---------- versi ----------
+
+/// major.minor.patch; urutan bawaan tuple = urutan semver sederhana.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version(pub u32, pub u32, pub u32);
+
+impl Version {
+    pub fn text(self) -> String {
+        format!("{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// "v0.1.1" / "0.1" / "1" -> Version. None untuk tag aneh (huruf, akhiran pra-rilis, kosong, ...).
+pub fn parse_version(tag: &str) -> Option<Version> {
+    let t = tag.trim();
+    let t = t.strip_prefix(['v', 'V']).unwrap_or(t);
+    let parts: Vec<&str> = t.split('.').collect();
+    if parts.is_empty() || parts.len() > 3 {
+        return None;
+    }
+    let mut n = [0u32; 3];
+    for (i, p) in parts.iter().enumerate() {
+        if p.is_empty() || p.len() > 9 || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        n[i] = p.parse().ok()?;
+    }
+    Some(Version(n[0], n[1], n[2]))
+}
+
+// ---------- JSON rilis ----------
+
+/// Rilis terbaru yang dipahami: tag dan alamat halamannya.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub tag: String,
+    pub url: String,
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// Baca string JSON mulai tepat setelah tanda kutip pembuka; kembalikan (isi, indeks sesudah kutip).
+fn read_string(b: &[u8], mut i: usize) -> Option<(String, usize)> {
+    let mut out: Vec<u8> = Vec::new();
+    while i < b.len() {
+        match b[i] {
+            b'"' => return Some((String::from_utf8(out).ok()?, i + 1)),
+            b'\\' => {
+                i += 1;
+                match *b.get(i)? {
+                    b'"' => out.push(b'"'),
+                    b'\\' => out.push(b'\\'),
+                    b'/' => out.push(b'/'),
+                    b'b' => out.push(8),
+                    b'f' => out.push(12),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'u' => {
+                        let hex = |at: usize| -> Option<u32> {
+                            u32::from_str_radix(std::str::from_utf8(b.get(at..at + 4)?).ok()?, 16)
+                                .ok()
+                        };
+                        let mut cp = hex(i + 1)?;
+                        i += 4;
+                        if (0xD800..0xDC00).contains(&cp)
+                            && b.get(i + 1) == Some(&b'\\')
+                            && b.get(i + 2) == Some(&b'u')
+                        {
+                            if let Some(lo) = hex(i + 3).filter(|l| (0xDC00..0xE000).contains(l)) {
+                                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                                i += 6;
+                            }
+                        }
+                        let c = char::from_u32(cp).unwrap_or('\u{FFFD}');
+                        let mut buf = [0u8; 4];
+                        out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+                    }
+                    _ => return None,
+                }
+                i += 1;
+            }
+            c if c < 0x20 => return None,
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Lewati satu nilai JSON mulai di `i`; kembalikan indeks sesudahnya.
+fn skip_value(b: &[u8], mut i: usize) -> Option<usize> {
+    match *b.get(i)? {
+        b'"' => read_string(b, i + 1).map(|(_, e)| e),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            while i < b.len() {
+                match b[i] {
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    b'"' => {
+                        i = read_string(b, i + 1)?.1;
+                        continue;
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            None
+        }
+        _ => {
+            while i < b.len() && !matches!(b[i], b',' | b'}' | b']') {
+                i += 1;
+            }
+            Some(i)
+        }
+    }
+}
+
+/// Nilai string pada kunci TINGKAT-ATAS objek JSON (kunci bersarang, mis. `author.html_url`, tidak
+/// dihitung). None bila bukan objek JSON yang utuh.
+pub fn top_level_strings(json: &str, keys: &[&str]) -> Option<Vec<Option<String>>> {
+    let b = json.as_bytes();
+    let mut found: Vec<Option<String>> = vec![None; keys.len()];
+    let mut i = skip_ws(b, 0);
+    if b.get(i) != Some(&b'{') {
+        return None;
+    }
+    i = skip_ws(b, i + 1);
+    if b.get(i) == Some(&b'}') {
+        return Some(found);
+    }
+    loop {
+        i = skip_ws(b, i);
+        if b.get(i) != Some(&b'"') {
+            return None;
+        }
+        let (key, e) = read_string(b, i + 1)?;
+        i = skip_ws(b, e);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        i = skip_ws(b, i + 1);
+        if b.get(i) == Some(&b'"') {
+            let (val, e) = read_string(b, i + 1)?;
+            if let Some(k) = keys.iter().position(|k| *k == key) {
+                found[k].get_or_insert(val);
+            }
+            i = e;
+        } else {
+            i = skip_value(b, i)?;
+        }
+        i = skip_ws(b, i);
+        match b.get(i) {
+            Some(b',') => i += 1,
+            Some(b'}') => return Some(found),
+            _ => return None,
+        }
+    }
+}
+
+/// Alamat halaman rilis yang boleh dibuka: HTTPS ke github.com, tanpa spasi/kutip/kontrol.
+pub fn safe_release_url(url: &str) -> bool {
+    url.starts_with("https://github.com/")
+        && url.len() <= 300
+        && url
+            .chars()
+            .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '<' | '>' | '\\' | '^' | '`'))
+}
+
+/// Ambil `tag_name` dan `html_url` dari respons `releases/latest`; None bila bentuknya tak terduga.
+pub fn parse_release(json: &str) -> Option<Release> {
+    let v = top_level_strings(json, &["tag_name", "html_url"])?;
+    let tag = v[0].clone().filter(|t| !t.is_empty() && t.len() <= 64)?;
+    let url = v[1].clone().filter(|u| safe_release_url(u))?;
+    Some(Release { tag, url })
+}
+
+// ---------- galat dan status ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckError {
+    NoToken,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Network,
+    Unexpected,
+    /// Token tak bisa disimpan di Credential Manager.
+    Storage,
+}
+
+impl CheckError {
+    /// Teks pendek dan jujur untuk baris "Updates".
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::NoToken => "Add a GitHub token",
+            Self::Unauthorized => "Token rejected or expired",
+            Self::Forbidden => "Access denied",
+            Self::NotFound => "No release found (or no access)",
+            Self::Network => "Couldn't reach GitHub",
+            Self::Unexpected => "Unexpected response",
+            Self::Storage => "Couldn't save the token",
+        }
+    }
+}
+
+/// Kode status HTTP -> galat (None = 200, lanjut). 429 = batas laju, diperlakukan seperti 403.
+pub fn http_error(status: u32) -> Option<CheckError> {
+    match status {
+        200 => None,
+        401 => Some(CheckError::Unauthorized),
+        403 | 429 => Some(CheckError::Forbidden),
+        404 => Some(CheckError::NotFound),
+        _ => Some(CheckError::Unexpected),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateState {
+    NotChecked,
+    Checking,
+    UpToDate,
+    Available { version: String, url: String },
+    Failed(CheckError),
+}
+
+impl UpdateState {
+    pub fn text(&self) -> String {
+        match self {
+            Self::NotChecked => "Not checked".into(),
+            Self::Checking => "Checking…".into(),
+            Self::UpToDate => "Up to date".into(),
+            Self::Available { version, .. } => format!("Version {version} available"),
+            Self::Failed(e) => e.text().into(),
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        matches!(self, Self::Failed(_))
+    }
+}
+
+/// Apa yang terjadi bila tombol utama diklik.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Click {
+    Check,
+    OpenRelease(String),
+    SetToken,
+    Ignore,
+}
+
+pub fn button_label(s: &UpdateState) -> &'static str {
+    match s.click() {
+        Click::OpenRelease(_) => "Open Release Page",
+        Click::SetToken => "Set Token",
+        _ => "Check for Updates",
+    }
+}
+
+impl UpdateState {
+    pub fn click(&self) -> Click {
+        match self {
+            Self::Checking => Click::Ignore,
+            Self::Available { url, .. } => Click::OpenRelease(url.clone()),
+            Self::Failed(CheckError::NoToken | CheckError::Unauthorized | CheckError::NotFound) => {
+                Click::SetToken
+            }
+            _ => Click::Check,
+        }
+    }
+}
+
+/// Tombol dimatikan selama "Checking…".
+pub fn button_enabled(s: &UpdateState) -> bool {
+    *s != UpdateState::Checking
+}
+
+/// Bandingkan versi lokal dengan rilis: hanya "available" bila remote LEBIH BARU.
+pub fn decide(local: &str, rel: &Release) -> UpdateState {
+    let (Some(l), Some(r)) = (parse_version(local), parse_version(&rel.tag)) else {
+        return UpdateState::Failed(CheckError::Unexpected);
+    };
+    if r > l {
+        UpdateState::Available {
+            version: r.text(),
+            url: rel.url.clone(),
+        }
+    } else {
+        UpdateState::UpToDate
+    }
+}
+
+/// Respons HTTP -> rilis atau galat (murni; dipakai jalur jaringan dan tes).
+pub fn interpret(reply: Option<(u32, Option<String>)>) -> Result<Release, CheckError> {
+    let (status, body) = reply.ok_or(CheckError::Network)?;
+    if let Some(e) = http_error(status) {
+        return Err(e);
+    }
+    body.as_deref()
+        .and_then(parse_release)
+        .ok_or(CheckError::Unexpected)
+}
+
+// ---------- jaringan (thread pekerja) ----------
+
+static GEN: AtomicU64 = AtomicU64::new(0);
+type Outcome = Result<Release, CheckError>;
+static RESULT: Mutex<Option<(u64, Outcome)>> = Mutex::new(None);
+
+/// Nomor generasi baru; hasil dari generasi lama dibuang (jendela dibuka ulang, cek ulang).
+pub fn next_generation() -> u64 {
+    GEN.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Buang hasil yang tertinggal (About ditutup saat cek berjalan).
+pub fn reset() -> u64 {
+    if let Ok(mut r) = RESULT.lock() {
+        *r = None;
+    }
+    next_generation()
+}
+
+/// Ambil hasil bila milik generasi `gen`; hasil generasi lain dibuang.
+pub fn take_result(gen: u64) -> Option<Outcome> {
+    let mut g = RESULT.lock().ok()?;
+    match g.take() {
+        Some((g_id, r)) if g_id == gen => Some(r),
+        _ => None,
+    }
+}
+
+fn build_headers(token: &Secret) -> Vec<u16> {
+    let mut h: Vec<u16> = Vec::with_capacity(256 + token.len());
+    h.extend("Authorization: Bearer ".encode_utf16());
+    h.extend(token.as_bytes().iter().map(|&b| u16::from(b)));
+    h.extend(
+        "\r\nAccept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
+            .encode_utf16(),
+    );
+    h
+}
+
+fn run_check() -> Outcome {
+    let token = cred::load(cred::GITHUB_TARGET).ok_or(CheckError::NoToken)?;
+    let mut headers = build_headers(&token);
+    drop(token);
+    let agent = format!("wictop/{}", env!("CARGO_PKG_VERSION"));
+    let path = format!("/repos/{REPO}/releases/latest");
+    let reply = http::https_get_with_headers(API_HOST, &path, &agent, &headers);
+    wipe_u16(&mut headers);
+    interpret(reply.map(|r| (r.status, r.body)))
+}
+
+/// Mulai cek di thread latar; hasil dikirim lewat PostMessage ke `hwnd` (dibuang bila jendelanya
+/// sudah tutup atau generasinya berganti).
+pub fn spawn_check(hwnd: HWND, gen: u64) {
+    let target = hwnd.0 as isize;
+    let _ = std::thread::Builder::new()
+        .name("wictop-update-check".into())
+        .spawn(move || {
+            let outcome = run_check();
+            if let Ok(mut r) = RESULT.lock() {
+                *r = Some((gen, outcome));
+            }
+            // SAFETY: PostMessageW aman dipanggil lintas thread; handle mati hanya membuat gagal.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(target as *mut core::ffi::c_void)),
+                    WM_UPDATE_DONE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rel(tag: &str) -> Release {
+        Release {
+            tag: tag.into(),
+            url: "https://github.com/andyhap/wictop/releases/tag/x".into(),
+        }
+    }
+
+    #[test]
+    fn version_parse_and_order() {
+        assert_eq!(parse_version("v0.1.1"), Some(Version(0, 1, 1)));
+        assert_eq!(parse_version("0.1"), Some(Version(0, 1, 0)));
+        assert_eq!(parse_version("V2"), Some(Version(2, 0, 0)));
+        assert!(Version(0, 1, 1) > Version(0, 1, 0));
+        assert_eq!(parse_version("0.1.0"), parse_version("v0.1.0"));
+        assert!(parse_version("0.10").unwrap() > parse_version("0.2").unwrap());
+        for bad in [
+            "",
+            "v",
+            "latest",
+            "1.2.3.4",
+            "1..2",
+            "1.x",
+            "v1.2.3-rc1",
+            "1.2.3+b",
+            "-1",
+            "9999999999",
+        ] {
+            assert_eq!(parse_version(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn decide_only_reports_strictly_newer() {
+        assert_eq!(decide("0.1.0", &rel("v0.1.0")), UpdateState::UpToDate);
+        assert_eq!(decide("0.1.1", &rel("v0.1.0")), UpdateState::UpToDate);
+        assert!(matches!(
+            decide("0.1.0", &rel("v0.1.1")),
+            UpdateState::Available { ref version, .. } if version == "0.1.1"
+        ));
+        assert!(matches!(
+            decide("0.2.0", &rel("v0.10.0")),
+            UpdateState::Available { .. }
+        ));
+        assert_eq!(
+            decide("0.1.0", &rel("nightly")),
+            UpdateState::Failed(CheckError::Unexpected)
+        );
+    }
+
+    #[test]
+    fn release_json_top_level_only() {
+        let ok = r#"{"url":"x","author":{"login":"a","html_url":"https://evil.example/x"},
+            "html_url":"https://github.com/andyhap/wictop/releases/tag/v0.2.0",
+            "tag_name":"v0.2.0","name":"Rilis \"dua\"","assets":[{"name":"wictop.exe","html_url":"q"}],
+            "draft":false,"body":null}"#;
+        let r = parse_release(ok).unwrap();
+        assert_eq!(r.tag, "v0.2.0");
+        assert_eq!(
+            r.url,
+            "https://github.com/andyhap/wictop/releases/tag/v0.2.0"
+        );
+        // Tanpa html_url tingkat-atas, html_url bersarang TIDAK dipakai.
+        assert!(
+            parse_release(r#"{"tag_name":"v1","author":{"html_url":"https://github.com/a"}}"#)
+                .is_none()
+        );
+        assert_eq!(
+            parse_release(r#"{"tag_name":"v\u0031.0","html_url":"https://github.com/a/b"}"#)
+                .unwrap()
+                .tag,
+            "v1.0"
+        );
+    }
+
+    #[test]
+    fn unexpected_payloads_are_rejected() {
+        for bad in [
+            "",
+            "[]",
+            "null",
+            "{",
+            r#"{"tag_name":"v1""#,
+            r#"{"tag_name":1,"html_url":2}"#,
+            r#"{"tag_name":"v1","html_url":"http://github.com/a"}"#,
+            r#"{"tag_name":"v1","html_url":"https://example.com/a"}"#,
+            r#"{"tag_name":"v1","html_url":"https://github.com/a b"}"#,
+            r#"{"tag_name":"","html_url":"https://github.com/a"}"#,
+            "<html>rate limited</html>",
+        ] {
+            assert!(parse_release(bad).is_none(), "{bad}");
+        }
+        assert_eq!(top_level_strings("{}", &["a"]), Some(vec![None]));
+    }
+
+    #[test]
+    fn http_status_maps_to_short_honest_text() {
+        assert_eq!(http_error(200), None);
+        assert_eq!(http_error(401), Some(CheckError::Unauthorized));
+        assert_eq!(http_error(403), Some(CheckError::Forbidden));
+        assert_eq!(http_error(429), Some(CheckError::Forbidden));
+        assert_eq!(http_error(404), Some(CheckError::NotFound));
+        assert_eq!(http_error(302), Some(CheckError::Unexpected));
+        assert_eq!(http_error(500), Some(CheckError::Unexpected));
+        assert_eq!(interpret(None), Err(CheckError::Network));
+        assert_eq!(interpret(Some((401, None))), Err(CheckError::Unauthorized));
+        assert_eq!(interpret(Some((200, None))), Err(CheckError::Unexpected));
+        assert_eq!(
+            interpret(Some((200, Some("nope".into())))),
+            Err(CheckError::Unexpected)
+        );
+        let good = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/andyhap/wictop/releases/tag/v0.3.0"}"#;
+        assert_eq!(
+            interpret(Some((200, Some(good.into())))).unwrap().tag,
+            "v0.3.0"
+        );
+        assert_eq!(CheckError::Network.text(), "Couldn't reach GitHub");
+        assert_eq!(CheckError::Unauthorized.text(), "Token rejected or expired");
+        for e in [
+            CheckError::NoToken,
+            CheckError::Forbidden,
+            CheckError::NotFound,
+            CheckError::Unexpected,
+            CheckError::Storage,
+        ] {
+            assert!(e.text().len() <= 34 && !e.text().contains('\\'));
+        }
+    }
+
+    #[test]
+    fn button_and_status_state_logic() {
+        let avail = UpdateState::Available {
+            version: "0.2.0".into(),
+            url: "https://github.com/a/b".into(),
+        };
+        assert_eq!(UpdateState::NotChecked.text(), "Not checked");
+        assert_eq!(UpdateState::Checking.text(), "Checking…");
+        assert_eq!(UpdateState::UpToDate.text(), "Up to date");
+        assert_eq!(avail.text(), "Version 0.2.0 available");
+        assert_eq!(button_label(&UpdateState::NotChecked), "Check for Updates");
+        assert_eq!(button_label(&avail), "Open Release Page");
+        assert_eq!(
+            avail.click(),
+            Click::OpenRelease("https://github.com/a/b".into())
+        );
+        assert!(!button_enabled(&UpdateState::Checking));
+        assert_eq!(UpdateState::Checking.click(), Click::Ignore);
+        assert!(button_enabled(&UpdateState::UpToDate) && button_enabled(&avail));
+        assert_eq!(
+            UpdateState::Failed(CheckError::NoToken).click(),
+            Click::SetToken
+        );
+        assert_eq!(
+            UpdateState::Failed(CheckError::Unauthorized).click(),
+            Click::SetToken
+        );
+        assert_eq!(
+            button_label(&UpdateState::Failed(CheckError::NoToken)),
+            "Set Token"
+        );
+        assert_eq!(
+            UpdateState::Failed(CheckError::Network).click(),
+            Click::Check
+        );
+        assert_eq!(
+            UpdateState::Failed(CheckError::Forbidden).click(),
+            Click::Check
+        );
+        assert!(UpdateState::Failed(CheckError::Network).is_error() && !avail.is_error());
+    }
+
+    #[test]
+    fn stale_results_are_dropped_by_generation() {
+        let g1 = reset();
+        *RESULT.lock().unwrap() = Some((g1, Err(CheckError::Network)));
+        let g2 = next_generation();
+        assert_eq!(take_result(g2), None, "generasi lama dibuang");
+        *RESULT.lock().unwrap() = Some((g2, Err(CheckError::Network)));
+        assert_eq!(take_result(g2), Some(Err(CheckError::Network)));
+        assert_eq!(take_result(g2), None, "hasil hanya diambil sekali");
+    }
+
+    #[test]
+    fn headers_carry_token_only_in_the_authorization_line() {
+        let t = Secret::from_bytes(b"tok123").unwrap();
+        let mut h = build_headers(&t);
+        let s = String::from_utf16(&h).unwrap();
+        assert!(s.starts_with("Authorization: Bearer tok123\r\n"));
+        assert!(s.contains("Accept: application/vnd.github+json\r\n"));
+        assert!(s.contains("X-GitHub-Api-Version: 2022-11-28\r\n"));
+        assert_eq!(s.matches("tok123").count(), 1);
+        wipe_u16(&mut h);
+        assert!(h.iter().all(|&c| c == 0));
+    }
+}

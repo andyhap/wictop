@@ -14,10 +14,12 @@ Keadaan saat ini.
 - AI Usage (`[ai]`): panel dan angka bar dari log lokal Claude Code dan Codex; mati bawaan ([modul/ai-usage.md](modul/ai-usage.md)).
 - Panel Wi-Fi menutup sendiri 700 ms setelah tersambung; pemilih kontrol bisa dinavigasi dengan panah/Enter/Spasi/Esc.
 - Stabilisasi: deteksi fullscreen tervalidasi dan dilacak, penahan jendela di bawah bar, `Settle` untuk media.
+- About: baris "Made by" dan cek versi GitHub saat tombol diklik (token di Credential Manager; [modul/about-update.md](modul/about-update.md), [rilis.md](rilis.md)); belum teruji langsung terhadap GitHub.
+- Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
+- Pusat Notifikasi: Clear/tutup diingat di RAM dan disaring dari bacaan berikutnya; bila `ClearNotifications` gagal, tiap notifikasi dihapus satu per satu.
+- Animasi konten dibatasi 60 fps (`MAX_FPS` di `frame.rs`); lihat [pengembangan.md](pengembangan.md).
 
 Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap berkas di [modul/](modul/).
-
-- Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
 
 ## Batas yang diketahui
 
@@ -41,6 +43,18 @@ Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap ber
   tidak didukung sama sekali (SQLite+blob tanpa format terdokumentasi); format log Codex belum diverifikasi pada data
   nyata; format log semua alat bisa berubah tanpa pemberitahuan; WSL harus sedang berjalan agar log di dalamnya
   terbaca (tidak pernah dibangunkan); angka bukan tagihan resmi. Belum teruji langsung di desktop.
+- Bluetooth: setelah "forget" lalu pairing ulang dalam sesi boot yang sama, pairing bisa gagal (juga lewat Pengaturan
+  Windows) sampai laptop di-restart; bukti (BTHUSB 16/18) menunjuk driver/stack Windows, bukan wictop.
+- Pusat Notifikasi: `ClearNotifications` mengembalikan 0x80070490 di mesin pemilik, jadi Clear memakai fallback
+  per-notifikasi; notifikasi yang datang tepat di antara dua bacaan tidak ikut ditandai. Tombol tutup pada kartu
+  tumpukan (grup) hanya menghapus notifikasi teratas grup.
+- Batas 60 fps membuat animasi di layar 165-180 Hz terasa kurang halus dibanding sebelumnya (pilihan sadar demi GPU);
+  animasi buka/tutup panel (Composition) tidak terpengaruh.
+- Notch (mode Open/Media saat musik diputar) masih menggambar ulang sekitar 60 kali per detik untuk equalizer dan
+  memanggil `SetWindowRgn` pada sebagian besar frame walau bentuknya tetap; GPU sekitar 3%. Ditunda.
+- Cek versi GitHub memerlukan token fine-grained (repo privat) dan rilis dengan tag; tidak ada jalan ke "Set Token"
+  saat status "Up to date" (muncul setelah galat). Riwayat clipboard Windows bisa merekam token yang ditempel.
+- Penyebab crash 22:47 pada 22 Des 2026 tidak diketahui (tak ada log saat itu); `crash.log` akan mencatat berikutnya.
 - Kaca: tidak ada refraksi latar yang sebenarnya; tepi dan kilau adalah tiruan visual.
 - Wallpaper slideshow bisa terlewat sampai Windows mengumumkan pergantian berikutnya.
 

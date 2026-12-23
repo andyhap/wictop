@@ -77,7 +77,7 @@ terbuka, menyorot logo/nama aplikasi/judul lain langsung berganti menu. Jendela 
 bar dan pill; jendela dan permukaannya dilepas saat menu tertutup. Tanpa blur (`blur = false`, tanpa
 compositor) kartu tetap tampil dengan lapisan warna saja.
 
-- **Logo > About wictop**: jendela kecil bergaya Settings berisi versi, build, dan tombol Open Config Folder ([modul/settings.md](modul/settings.md)).
+- **Logo > About wictop**: jendela kecil bergaya Settings berisi versi, build, pembuat, dan tombol Check for Updates ([modul/about-update.md](modul/about-update.md)).
 - **Logo**: About This PC, System Settings…, Microsoft Store…, Recent Items (10 item terbaru folder
   Recent Windows, dibaca saat menu dibuka), Force Quit… (Task Manager), Sleep, Restart…, Shut Down…,
   Lock Screen, Log Out <nama>…, submenu wictop, Restart wictop, Quit wictop. Restart, Shut Down, dan

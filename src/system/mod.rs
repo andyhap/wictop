@@ -5,6 +5,7 @@ pub mod audio;
 pub mod brightness;
 pub mod bt_model;
 pub mod btdev;
+pub mod cred;
 pub mod geocode;
 pub mod hotspot;
 pub mod http;

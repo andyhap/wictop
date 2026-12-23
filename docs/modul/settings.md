@@ -33,9 +33,11 @@ sent anywhere." ada di subjudul Enable (tidak ada kontrol info terpisah). Anggar
 Menu logo > "About wictop" membuka jendela kecil bergaya Settings (kartu, `settings::pal` terang/gelap, DPI-aware),
 bukan MessageBox. Jendela biasa di thread bar (tidak memblokir), satu instance (membuka lagi mengangkat yang ada),
 dipusatkan di area kerja monitor tempat bar berada, tombol taskbar seperti Settings. Esc/Enter/tombol Close
-menutup; "Open Config Folder" membuka Explorer dengan `config.toml` terpilih. Isi: ikon aplikasi (sumber daya exe),
-"wictop", versi (`CARGO_PKG_VERSION`), deskripsi, kartu Build (hash git 7 digit · tanggal build UTC) dan nama berkas
-config (tanpa path), baris "Made for personal use · Built with Rust". Tanpa jaringan dan tanpa cek update.
+menutup (saat memasukkan token: Enter = Save, Esc = Cancel). Isi: ikon aplikasi (sumber daya exe),
+"wictop", versi (`CARGO_PKG_VERSION`), deskripsi, kartu tiga baris: Build (hash git 7 digit · tanggal build UTC),
+Made by (`@andyhap`, konstanta `update::AUTHOR`, bukan dari komputer), dan Updates (status cek versi), lalu
+"Made for personal use · Built with Rust". Tombol: "Check for Updates" (berubah menjadi "Open Release Page" atau
+"Set Token" sesuai status) dan "Close". Jaringan hanya saat tombol cek diklik: lihat [about-update.md](about-update.md).
 `build.rs` mengisi `WICTOP_GIT` (`git rev-parse --short=7 HEAD`) dan `WICTOP_BUILD_DATE`; bila git tak ada, variabel
 tidak diset dan kartu menampilkan "Built with Rust" (build tidak pernah gagal karenanya). `build.rs` dijalankan ulang
 saat `src/` atau `.git/HEAD` berubah, jadi tanggal = build terakhir yang menyentuh sumber. Dibangun saat dibuka, dibuang

@@ -1,11 +1,12 @@
 //! Jendela "About wictop": kartu kecil bergaya Settings (Direct2D, tema terang/gelap, DPI-aware).
 //! Dibangun saat dibuka dan dibebaskan penuh saat ditutup: tanpa timer, thread, atau animasi.
-//! Tidak memakai jaringan dan tidak memblokir bar (jendela biasa di thread bar).
+//! Jaringan hanya saat tombol "Check for Updates" diklik (thread latar, `update.rs`); tidak
+//! memblokir bar (jendela biasa di thread bar).
 
 use std::cell::{OnceCell, RefCell};
 
 use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
@@ -32,29 +33,40 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN,
+    GetKeyState, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_BACK,
+    VK_CONTROL, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::{Config, Rgb};
 use crate::render::{color, font_family, Canvas, Gpu};
+use crate::secret::Secret;
 use crate::settings::{pal, Pal};
+use crate::system::cred;
 use crate::theme;
 use crate::ui_util::{rect, rounded};
+use crate::update::{self, UpdateState};
 
 const CLASS: PCWSTR = w!("WictopAbout");
 const MOUSELEAVE: u32 = 0x02A3;
 /// Ukuran area klien (piksel logis).
 const W: f32 = 380.0;
-const H: f32 = 424.0;
+const H: f32 = 464.0;
 const BTN_H: f32 = 32.0;
 const BTN_GAP: f32 = 10.0;
-const OPEN_BTN_W: f32 = 156.0;
-const CLOSE_BTN_W: f32 = 100.0;
-const BTN_Y: f32 = 360.0;
+const BTN_Y: f32 = 400.0;
+const FOOTER_Y: f32 = 366.0;
+/// Jumlah baris kartu (Build, Made by, Updates).
+const ROWS: usize = 3;
+/// Kolom nilai pada baris Updates mulai sedikit setelah label.
+const FIELD_X: f32 = MARGIN + 14.0 + 80.0;
+/// Titik penutup tampil paling banyak sebanyak ini di kolom token (sisanya terpotong dari kiri).
+const SHOWN_DOTS: usize = 26;
 const ICON_PT: f32 = 72.0;
 const CARD_Y: f32 = 236.0;
 const ROW_H: f32 = 40.0;
@@ -69,7 +81,7 @@ pub struct Texts {
     pub version: String,
     pub description: &'static str,
     pub build: String,
-    pub config_file: String,
+    pub author: &'static str,
     pub footer: &'static str,
 }
 
@@ -90,26 +102,13 @@ pub fn build_text(git: Option<&str>, date: Option<&str>) -> String {
     }
 }
 
-/// Nama berkas saja (tanpa folder) dari path config.
-pub fn config_file_name(path: &std::path::Path) -> String {
-    path.file_name().map_or_else(
-        || "config.toml".to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
-}
-
 impl Texts {
-    pub fn new(
-        version: &str,
-        git: Option<&str>,
-        date: Option<&str>,
-        config: &std::path::Path,
-    ) -> Self {
+    pub fn new(version: &str, git: Option<&str>, date: Option<&str>) -> Self {
         Self {
             version: version_text(version),
             description: "A light menu bar and Dynamic Island pill for Windows 11. Personal use.",
             build: build_text(git, date),
-            config_file: config_file_name(config),
+            author: update::AUTHOR,
             footer: "Made for personal use · Built with Rust",
         }
     }
@@ -119,7 +118,6 @@ impl Texts {
             env!("CARGO_PKG_VERSION"),
             option_env!("WICTOP_GIT"),
             option_env!("WICTOP_BUILD_DATE"),
-            &Config::path(),
         )
     }
 }
@@ -128,24 +126,71 @@ impl Texts {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Btn {
-    OpenFolder,
+    /// Tombol utama kiri: Check for Updates / Open Release Page / Set Token (mode token: Save).
+    Action,
+    /// Hanya di mode token bila token tersimpan.
+    Remove,
+    /// Close (mode token: Cancel).
     Close,
 }
 
-/// Persegi tombol (piksel logis), terpusat di lebar `W`.
-pub fn button_rect(b: Btn) -> D2D_RECT_F {
-    let total = OPEN_BTN_W + BTN_GAP + CLOSE_BTN_W;
-    let x0 = (W - total) / 2.0;
-    match b {
-        Btn::OpenFolder => rect(x0, BTN_Y, OPEN_BTN_W, BTN_H),
-        Btn::Close => rect(x0 + OPEN_BTN_W + BTN_GAP, BTN_Y, CLOSE_BTN_W, BTN_H),
+/// Mode dialog: biasa, atau memasukkan token (baris Updates menjadi kolom isian tersamar).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Normal,
+    Token { saved: bool },
+}
+
+/// Persegi tombol (piksel logis) untuk mode ini, terpusat di lebar `W`.
+pub fn buttons(mode: Mode) -> Vec<(Btn, D2D_RECT_F)> {
+    let specs: Vec<(Btn, f32)> = match mode {
+        Mode::Normal => vec![(Btn::Action, 156.0), (Btn::Close, 100.0)],
+        Mode::Token { saved: true } => {
+            vec![(Btn::Action, 96.0), (Btn::Remove, 96.0), (Btn::Close, 96.0)]
+        }
+        Mode::Token { saved: false } => vec![(Btn::Action, 100.0), (Btn::Close, 100.0)],
+    };
+    let total: f32 = specs.iter().map(|s| s.1).sum::<f32>() + BTN_GAP * (specs.len() - 1) as f32;
+    let mut x = (W - total) / 2.0;
+    specs
+        .into_iter()
+        .map(|(b, w)| {
+            let r = rect(x, BTN_Y, w, BTN_H);
+            x += w + BTN_GAP;
+            (b, r)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+pub fn button_rect(mode: Mode, b: Btn) -> Option<D2D_RECT_F> {
+    buttons(mode)
+        .into_iter()
+        .find(|(k, _)| *k == b)
+        .map(|x| x.1)
+}
+
+/// Tombol utama aktif? Mode biasa: tidak saat "Checking…"; mode token: hanya bila ada isian.
+pub fn action_enabled(mode: Mode, update: &UpdateState, token_len: usize) -> bool {
+    match mode {
+        Mode::Normal => update::button_enabled(update),
+        Mode::Token { .. } => token_len > 0,
     }
 }
 
-pub fn hit(x: f32, y: f32) -> Option<Btn> {
-    [Btn::OpenFolder, Btn::Close].into_iter().find(|b| {
-        let r = button_rect(*b);
-        x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+/// Label (tombol utama, tombol kanan).
+pub fn labels(mode: Mode, update: &UpdateState) -> (&'static str, &'static str) {
+    match mode {
+        Mode::Normal => (update::button_label(update), "Close"),
+        Mode::Token { .. } => ("Save", "Cancel"),
+    }
+}
+
+/// Tombol yang terkena titik (tombol utama yang nonaktif tidak bisa disentuh).
+pub fn hit(mode: Mode, action_on: bool, x: f32, y: f32) -> Option<Btn> {
+    buttons(mode).into_iter().find_map(|(b, r)| {
+        let inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+        (inside && (b != Btn::Action || action_on)).then_some(b)
     })
 }
 
@@ -261,6 +306,10 @@ struct View<'a> {
     pressed: Option<Btn>,
     icon: Option<&'a ID2D1Bitmap>,
     texts: &'a Texts,
+    mode: Mode,
+    update: &'a UpdateState,
+    /// Jumlah karakter token yang diketik (isinya tidak pernah sampai ke sini).
+    token_len: usize,
 }
 
 fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Result<()> {
@@ -315,19 +364,32 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             p.text,
         );
         // Kartu info.
-        let card = rect(MARGIN, CARD_Y, W - 2.0 * MARGIN, 2.0 * ROW_H);
+        let card = rect(MARGIN, CARD_Y, W - 2.0 * MARGIN, ROWS as f32 * ROW_H);
         brush.SetColor(&color(p.card_bg.0, p.card_bg.1));
         dc.FillRoundedRectangle(&rounded(card, CARD_R), &brush);
         brush.SetColor(&color(p.border.0, p.border.1));
         dc.DrawRoundedRectangle(&rounded(card, CARD_R), &brush, 1.0, None);
-        let line_y = CARD_Y + ROW_H;
-        dc.FillRectangle(
-            &rect(MARGIN + 14.0, line_y, W - 2.0 * (MARGIN + 14.0), 1.0),
-            &brush,
-        );
+        for i in 1..ROWS {
+            dc.FillRectangle(
+                &rect(
+                    MARGIN + 14.0,
+                    CARD_Y + i as f32 * ROW_H,
+                    W - 2.0 * (MARGIN + 14.0),
+                    1.0,
+                ),
+                &brush,
+            );
+        }
+        let status = v.update.text();
+        let status_color = if v.update.is_error() {
+            (crate::tokens::WARN, 1.0)
+        } else {
+            p.text
+        };
         for (i, (label, value)) in [
-            ("Build", &v.texts.build),
-            ("Configuration", &v.texts.config_file),
+            ("Build", v.texts.build.as_str()),
+            ("Made by", v.texts.author),
+            ("Updates", status.as_str()),
         ]
         .into_iter()
         .enumerate()
@@ -335,22 +397,58 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             let ry = CARD_Y + i as f32 * ROW_H;
             let r = rect(MARGIN + 14.0, ry, W - 2.0 * (MARGIN + 14.0), ROW_H);
             text(label, &fonts.label, r, p.muted);
-            text(value, &fonts.value, r, p.text);
+            if i == ROWS - 1 {
+                if matches!(v.mode, Mode::Token { .. }) {
+                    // Kolom isian tersamar: hanya titik, tidak pernah isi token.
+                    let f = rect(FIELD_X, ry + 6.0, W - MARGIN - 14.0 - FIELD_X, ROW_H - 12.0);
+                    brush.SetColor(&color(p.bg, 1.0));
+                    dc.FillRoundedRectangle(&rounded(f, CTRL_R), &brush);
+                    brush.SetColor(&color(v.accent, 1.0));
+                    dc.DrawRoundedRectangle(&rounded(f, CTRL_R), &brush, 1.0, None);
+                    let inner = rect(
+                        f.left + 8.0,
+                        f.top,
+                        f.right - f.left - 16.0,
+                        f.bottom - f.top,
+                    );
+                    if v.token_len == 0 {
+                        text("Paste token (Ctrl+V)", &fonts.label, inner, p.muted);
+                    } else {
+                        let dots = "•".repeat(v.token_len.min(SHOWN_DOTS));
+                        text(&dots, &fonts.label, inner, p.text);
+                    }
+                } else {
+                    text(value, &fonts.value, r, status_color);
+                }
+            } else {
+                text(value, &fonts.value, r, p.text);
+            }
         }
         text(
             v.texts.footer,
             &fonts.small,
-            rect(0.0, 326.0, W, 22.0),
+            rect(0.0, FOOTER_Y, W, 22.0),
             p.muted,
         );
-        // Tombol: "Open Config Folder" netral, "Close" aksen.
-        for (b, label) in [
-            (Btn::OpenFolder, "Open Config Folder"),
-            (Btn::Close, "Close"),
-        ] {
-            let r = button_rect(b);
-            let (down, over) = (v.pressed == Some(b), v.hover == Some(b));
-            if b == Btn::Close {
+        // Tombol: yang beraksen = Close (mode biasa) atau Save (mode token); sisanya netral.
+        let (action_label, close_label) = labels(v.mode, v.update);
+        let accent_btn = match v.mode {
+            Mode::Normal => Btn::Close,
+            Mode::Token { .. } => Btn::Action,
+        };
+        let action_on = action_enabled(v.mode, v.update, v.token_len);
+        for (b, r) in buttons(v.mode) {
+            let label = match b {
+                Btn::Action => action_label,
+                Btn::Remove => "Remove",
+                Btn::Close => close_label,
+            };
+            let enabled = b != Btn::Action || action_on;
+            let (down, over) = (
+                enabled && v.pressed == Some(b),
+                enabled && v.hover == Some(b),
+            );
+            if b == accent_btn && enabled {
                 let a = if down {
                     0.80
                 } else if over {
@@ -375,7 +473,12 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
                 }
                 brush.SetColor(&color(p.border.0, p.border.1));
                 dc.DrawRoundedRectangle(&rounded(r, CTRL_R), &brush, 1.0, None);
-                text(label, &fonts.button, r, p.text);
+                let ink = if enabled {
+                    p.text
+                } else {
+                    crate::tokens::disabled(p.text.0)
+                };
+                text(label, &fonts.button, r, ink);
             }
         }
     }
@@ -481,6 +584,21 @@ struct State {
     hover: Option<Btn>,
     pressed: Option<Btn>,
     tracking: bool,
+    update: UpdateState,
+    /// Some = sedang memasukkan token (isian tersamar). Dinolkan saat dibuang.
+    token: Option<Secret>,
+    /// Ada token tersimpan di Credential Manager (hanya status, bukan isinya).
+    token_saved: bool,
+    /// Generasi cek yang sedang ditunggu; hasil generasi lain dibuang.
+    gen: u64,
+}
+
+/// Tindak lanjut yang dijalankan SETELAH pinjaman state dilepas.
+enum Outer {
+    None,
+    Close,
+    Open(String),
+    Spawn(u64),
 }
 
 thread_local! {
@@ -599,6 +717,10 @@ pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
         hover: None,
         pressed: None,
         tracking: false,
+        update: UpdateState::NotChecked,
+        token: None,
+        token_saved: false,
+        gen: update::reset(),
     };
     st.paint();
     WINDOW.with(|w| {
@@ -623,6 +745,117 @@ pub fn close() {
 }
 
 impl State {
+    fn mode(&self) -> Mode {
+        if self.token.is_some() {
+            Mode::Token {
+                saved: self.token_saved,
+            }
+        } else {
+            Mode::Normal
+        }
+    }
+
+    fn token_len(&self) -> usize {
+        self.token.as_ref().map_or(0, Secret::len)
+    }
+
+    fn action_on(&self) -> bool {
+        action_enabled(self.mode(), &self.update, self.token_len())
+    }
+
+    fn hit_at(&self, x: f32, y: f32) -> Option<Btn> {
+        hit(self.mode(), self.action_on(), x, y)
+    }
+
+    fn enter_token(&mut self) {
+        self.token = Some(Secret::new());
+        self.token_saved = cred::exists(cred::GITHUB_TARGET);
+        self.hover = None;
+        self.pressed = None;
+        self.paint();
+    }
+
+    fn start_check(&mut self) -> Outer {
+        self.update = UpdateState::Checking;
+        self.gen = update::next_generation();
+        self.hover = None;
+        self.paint();
+        Outer::Spawn(self.gen)
+    }
+
+    /// Simpan token yang diketik lalu langsung cek; gagal simpan: tetap di mode token.
+    fn save_token(&mut self) -> Outer {
+        let Some(secret) = self.token.take() else {
+            return Outer::None;
+        };
+        if secret.is_empty() {
+            self.token = Some(secret);
+            return Outer::None;
+        }
+        if cred::save(cred::GITHUB_TARGET, &secret) {
+            self.token_saved = true;
+            self.start_check()
+        } else {
+            self.token = Some(secret);
+            self.update = UpdateState::Failed(update::CheckError::Storage);
+            self.paint();
+            Outer::None
+        }
+    }
+
+    fn on_action(&mut self, b: Btn) -> Outer {
+        match (self.mode(), b) {
+            (Mode::Normal, Btn::Close) => Outer::Close,
+            (Mode::Normal, Btn::Action) => match self.update.click() {
+                update::Click::Check => {
+                    if cred::exists(cred::GITHUB_TARGET) {
+                        self.start_check()
+                    } else {
+                        self.update = UpdateState::Failed(update::CheckError::NoToken);
+                        self.enter_token();
+                        Outer::None
+                    }
+                }
+                update::Click::SetToken => {
+                    self.enter_token();
+                    Outer::None
+                }
+                update::Click::OpenRelease(url) => Outer::Open(url),
+                update::Click::Ignore => Outer::None,
+            },
+            (Mode::Token { .. }, Btn::Close) => {
+                self.token = None;
+                self.paint();
+                Outer::None
+            }
+            (Mode::Token { .. }, Btn::Action) => self.save_token(),
+            (Mode::Token { .. }, Btn::Remove) => {
+                cred::delete(cred::GITHUB_TARGET);
+                self.token = None;
+                self.token_saved = false;
+                self.update = UpdateState::NotChecked;
+                self.paint();
+                Outer::None
+            }
+            (Mode::Normal, Btn::Remove) => Outer::None,
+        }
+    }
+
+    /// Hasil cek dari thread latar (dibuang bila bukan untuk cek yang sedang ditunggu).
+    fn finish_check(&mut self) {
+        let Some(outcome) = update::take_result(self.gen) else {
+            return;
+        };
+        if self.update != UpdateState::Checking {
+            return;
+        }
+        self.update = match outcome {
+            Ok(rel) => update::decide(env!("CARGO_PKG_VERSION"), &rel),
+            Err(e) => UpdateState::Failed(e),
+        };
+        self.paint();
+    }
+
     fn scale(&self) -> f32 {
         // SAFETY: hwnd milik kita.
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
@@ -642,6 +875,7 @@ impl State {
         let px = (ICON_PT * scale).round() as u32;
         let (dark, accent, hover, pressed) = (self.dark, self.accent, self.hover, self.pressed);
         let (fonts, texts) = (&self.fonts, &self.texts);
+        let (mode, upd, token_len) = (self.mode(), &self.update, self.token_len());
         let mut icon = self.icon.take();
         let ok = self.canvas.as_mut().is_some_and(|c| {
             c.frame(pw, ph, scale, |dc| {
@@ -658,6 +892,9 @@ impl State {
                         pressed,
                         icon: icon.as_ref().map(|(b, _)| b),
                         texts,
+                        mode,
+                        update: upd,
+                        token_len,
                     },
                 )
             })
@@ -679,7 +916,7 @@ impl State {
 
     fn mouse_move(&mut self, lparam: LPARAM) {
         let (x, y) = self.pos(lparam);
-        let h = hit(x, y);
+        let h = self.hit_at(x, y);
         if !self.tracking {
             self.tracking = true;
             let mut t = TRACKMOUSEEVENT {
@@ -700,17 +937,49 @@ impl State {
     }
 }
 
-fn act(b: Btn) {
-    match b {
-        Btn::Close => close(),
-        Btn::OpenFolder => {
-            // Explorer membuka folder dengan config.toml terpilih.
-            let path = Config::path();
-            if let Some(s) = path.to_str() {
-                crate::system::open("explorer.exe", Some(&format!("/select,\"{s}\"")));
+/// Jalankan aksi tombol. Pinjaman state dilepas dulu (Close menghancurkan jendela).
+fn run(hwnd: HWND, b: Btn) {
+    match with_state(|st| st.on_action(b)).unwrap_or(Outer::None) {
+        Outer::None => {}
+        Outer::Close => close(),
+        Outer::Open(url) => {
+            // Hanya HTTPS ke github.com (sudah disaring parser; dicek lagi di sini).
+            if update::safe_release_url(&url) {
+                crate::system::open(&url, None);
             }
         }
+        Outer::Spawn(gen) => update::spawn_check(hwnd, gen),
     }
+}
+
+/// Tempel dari clipboard ke isian token: hanya karakter token yang sah (spasi/baris baru dibuang).
+fn paste_into(hwnd: HWND, token: &mut Secret) -> bool {
+    let mut changed = false;
+    // SAFETY: OpenClipboard dipasangkan dengan CloseClipboard; GlobalLock dengan GlobalUnlock.
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return false;
+        }
+        if let Ok(h) = GetClipboardData(13) {
+            let hg = HGLOBAL(h.0);
+            let units = (GlobalSize(hg) / 2).min(4096);
+            let p = GlobalLock(hg) as *const u16;
+            if !p.is_null() {
+                for i in 0..units {
+                    let u = *p.add(i);
+                    if u == 0 {
+                        break;
+                    }
+                    if char::from_u32(u32::from(u)).is_some_and(|c| token.push(c)) {
+                        changed = true;
+                    }
+                }
+                let _ = GlobalUnlock(hg);
+            }
+        }
+        let _ = CloseClipboard();
+    }
+    changed
 }
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -760,7 +1029,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_LBUTTONDOWN => {
             with_state(|st| {
                 let (x, y) = st.pos(lparam);
-                st.pressed = hit(x, y);
+                st.pressed = st.hit_at(x, y);
                 st.paint();
                 let _ = SetCapture(st.hwnd);
             });
@@ -769,7 +1038,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_LBUTTONUP => {
             let clicked = with_state(|st| {
                 let (x, y) = st.pos(lparam);
-                let up = hit(x, y);
+                let up = st.hit_at(x, y);
                 let down = st.pressed.take();
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
                 st.paint();
@@ -778,16 +1047,54 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             .flatten();
             // Aksi dijalankan setelah pinjaman state dilepas (Close menghancurkan jendela).
             if let Some(b) = clicked {
-                act(b);
+                run(hwnd, b);
             }
             return LRESULT(0);
         }
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wparam.0 as u16);
+            let entering = with_state(|st| st.token.is_some()).unwrap_or(false);
+            if entering {
+                if vk == VK_RETURN {
+                    run(hwnd, Btn::Action);
+                } else if vk == VK_ESCAPE {
+                    run(hwnd, Btn::Close);
+                } else if vk == VK_BACK {
+                    with_state(|st| {
+                        if let Some(t) = st.token.as_mut() {
+                            t.pop();
+                        }
+                        st.paint();
+                    });
+                } else if vk.0 == u16::from(b'V') && GetKeyState(i32::from(VK_CONTROL.0)) < 0 {
+                    with_state(|st| {
+                        if let Some(t) = st.token.as_mut() {
+                            if paste_into(hwnd, t) {
+                                st.paint();
+                            }
+                        }
+                    });
+                }
+                return LRESULT(0);
+            }
             if vk == VK_ESCAPE || vk == VK_RETURN {
                 let _ = DestroyWindow(hwnd);
                 return LRESULT(0);
             }
+        }
+        WM_CHAR => {
+            with_state(|st| {
+                if let Some(t) = st.token.as_mut() {
+                    if char::from_u32(wparam.0 as u32).is_some_and(|c| t.push(c)) {
+                        st.paint();
+                    }
+                }
+            });
+            return LRESULT(0);
+        }
+        update::WM_UPDATE_DONE => {
+            with_state(|st| st.finish_check());
+            return LRESULT(0);
         }
         WM_DESTROY => {
             // Seluruh state (kanvas, bitmap ikon, huruf) dibuang; cache D2D dipangkas.
@@ -810,6 +1117,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::update::CheckError;
 
     #[test]
     fn version_and_build_text() {
@@ -825,86 +1133,204 @@ mod tests {
     }
 
     #[test]
-    fn config_name_has_no_folder() {
-        let p = std::path::Path::new(r"C:\Users\someone\AppData\Roaming\wictop\config.toml");
-        assert_eq!(config_file_name(p), "config.toml");
-        assert_eq!(config_file_name(std::path::Path::new("")), "config.toml");
-        let t = Texts::new("1.2.3", None, None, p);
-        assert!(!t.config_file.contains('\\') && !t.config_file.contains('/'));
+    fn author_is_a_constant_not_from_the_machine() {
+        let t = Texts::new("1.2.3", None, None);
+        assert_eq!(t.author, "@andyhap");
         assert_eq!(t.version, "Version 1.2.3");
     }
 
     #[test]
     fn buttons_are_centered_apart_and_hit_testable() {
-        let (a, b) = (button_rect(Btn::OpenFolder), button_rect(Btn::Close));
-        assert!(a.right < b.left && b.right <= W && a.left >= 0.0);
-        assert!((a.left - (W - b.right)).abs() < 0.01, "terpusat");
-        assert!(b.bottom <= H);
+        for mode in [
+            Mode::Normal,
+            Mode::Token { saved: false },
+            Mode::Token { saved: true },
+        ] {
+            let bs = buttons(mode);
+            assert!(
+                bs.windows(2).all(|w| w[0].1.right < w[1].1.left),
+                "tidak tumpang tindih"
+            );
+            let (first, last) = (bs[0].1, bs[bs.len() - 1].1);
+            assert!(first.left >= 0.0 && last.right <= W);
+            assert!((first.left - (W - last.right)).abs() < 0.01, "terpusat");
+            assert!(last.bottom <= H);
+            for (b, r) in &bs {
+                assert_eq!(
+                    hit(mode, true, (r.left + r.right) / 2.0, r.top + 2.0),
+                    Some(*b)
+                );
+            }
+            assert_eq!(hit(mode, true, 5.0, 5.0), None);
+            let gap = (bs[0].1.right + bs[1].1.left) / 2.0;
+            assert_eq!(
+                hit(mode, true, gap, bs[0].1.top + 2.0),
+                None,
+                "celah bukan tombol"
+            );
+        }
+        // Tombol utama nonaktif tidak bisa disentuh; Close tetap.
+        let a = button_rect(Mode::Normal, Btn::Action).unwrap();
         assert_eq!(
-            hit((a.left + a.right) / 2.0, a.top + 2.0),
-            Some(Btn::OpenFolder)
+            hit(Mode::Normal, false, (a.left + a.right) / 2.0, a.top + 2.0),
+            None
         );
-        assert_eq!(hit((b.left + b.right) / 2.0, b.top + 2.0), Some(Btn::Close));
-        assert_eq!(hit(5.0, 5.0), None);
-        // Celah di antara tombol bukan tombol.
-        assert_eq!(hit((a.right + b.left) / 2.0, a.top + 2.0), None);
+        let c = button_rect(Mode::Normal, Btn::Close).unwrap();
+        assert_eq!(
+            hit(Mode::Normal, false, (c.left + c.right) / 2.0, c.top + 2.0),
+            Some(Btn::Close)
+        );
+        assert!(button_rect(Mode::Normal, Btn::Remove).is_none());
+    }
+
+    /// Tata letak vertikal harus muat di jendela (dicek saat kompilasi).
+    const _: () = {
+        assert!(FOOTER_Y > CARD_Y + ROWS as f32 * ROW_H);
+        assert!(BTN_Y > FOOTER_Y + 22.0 && BTN_Y + BTN_H < H);
+    };
+
+    #[test]
+    fn button_state_follows_update_and_token_mode() {
+        let checking = UpdateState::Checking;
+        assert!(!action_enabled(Mode::Normal, &checking, 0));
+        assert!(action_enabled(Mode::Normal, &UpdateState::UpToDate, 0));
+        assert!(!action_enabled(
+            Mode::Token { saved: false },
+            &UpdateState::NotChecked,
+            0
+        ));
+        assert!(action_enabled(
+            Mode::Token { saved: false },
+            &UpdateState::NotChecked,
+            3
+        ));
+        assert_eq!(
+            labels(Mode::Normal, &UpdateState::NotChecked),
+            ("Check for Updates", "Close")
+        );
+        assert_eq!(
+            labels(
+                Mode::Normal,
+                &UpdateState::Available {
+                    version: "1.0.0".into(),
+                    url: String::new()
+                }
+            ),
+            ("Open Release Page", "Close")
+        );
+        assert_eq!(
+            labels(Mode::Token { saved: true }, &checking),
+            ("Save", "Cancel")
+        );
+        assert_eq!(
+            labels(Mode::Normal, &UpdateState::Failed(CheckError::Unauthorized)).0,
+            "Set Token"
+        );
     }
 
     #[test]
     fn user_text_stays_plain_english_without_paths() {
-        let t = Texts::new(
-            "0.1.0",
-            Some("abc1234"),
-            Some("2026-12-23"),
-            std::path::Path::new("config.toml"),
-        );
-        for s in [t.description, t.footer, &t.build, &t.config_file] {
+        let t = Texts::new("0.1.0", Some("abc1234"), Some("2026-12-23"));
+        for s in [t.description, t.footer, &t.build, t.author] {
             assert!(!s.contains('\\'), "{s}");
         }
+        for st in [
+            UpdateState::NotChecked,
+            UpdateState::Checking,
+            UpdateState::UpToDate,
+        ] {
+            assert!(!st.text().contains('\\'));
+        }
+    }
+
+    fn render_states() -> Vec<(&'static str, UpdateState, Mode, usize)> {
+        vec![
+            ("notchecked", UpdateState::NotChecked, Mode::Normal, 0),
+            ("checking", UpdateState::Checking, Mode::Normal, 0),
+            ("uptodate", UpdateState::UpToDate, Mode::Normal, 0),
+            (
+                "available",
+                UpdateState::Available {
+                    version: "0.2.0".into(),
+                    url: "https://github.com/andyhap/wictop/releases/tag/v0.2.0".into(),
+                },
+                Mode::Normal,
+                0,
+            ),
+            (
+                "error",
+                UpdateState::Failed(CheckError::Unauthorized),
+                Mode::Normal,
+                0,
+            ),
+            (
+                "token-empty",
+                UpdateState::Failed(CheckError::NoToken),
+                Mode::Token { saved: false },
+                0,
+            ),
+            (
+                "token-typed",
+                UpdateState::NotChecked,
+                Mode::Token { saved: true },
+                40,
+            ),
+        ]
     }
 
     /// `./build.sh test --release -- --ignored render_about --nocapture`; PNG di %TEMP%.
     #[test]
     #[ignore]
     fn render_about() {
-        let texts = Texts::new(
-            "0.1.0",
-            Some("c698760"),
-            Some("2026-12-23"),
-            std::path::Path::new("config.toml"),
-        );
+        let texts = Texts::new("0.1.0", Some("c698760"), Some("2026-12-23"));
         let fonts = Fonts::new("Segoe UI").expect("font");
-        for dark in [true, false] {
-            for (name, scale, hover) in [("", 1.0_f32, None), ("-150", 1.5, Some(Btn::Close))] {
-                let file = format!("about{name}-{}.png", if dark { "dark" } else { "light" });
-                crate::testutil::render_png(&file, (W * scale) as u32, (H * scale) as u32, |dc| {
-                    // SAFETY: di antara BeginDraw dan EndDraw milik render_png.
-                    unsafe {
-                        use windows_numerics::Matrix3x2;
-                        dc.SetTransform(&Matrix3x2 {
-                            M11: scale,
-                            M12: 0.0,
-                            M21: 0.0,
-                            M22: scale,
-                            M31: 0.0,
-                            M32: 0.0,
-                        });
+        for (state_name, upd, mode, token_len) in render_states() {
+            for dark in [true, false] {
+                for (name, scale, hover) in [("", 1.0_f32, None), ("-150", 1.5, Some(Btn::Close))] {
+                    if !name.is_empty() && state_name != "notchecked" && state_name != "available" {
+                        continue;
                     }
-                    let icon = icon_bitmap(dc, (ICON_PT * scale).round() as u32);
-                    draw(
-                        dc,
-                        &fonts,
-                        &View {
-                            dark,
-                            accent: Rgb(0, 120, 215),
-                            hover,
-                            pressed: None,
-                            icon: icon.as_ref(),
-                            texts: &texts,
+                    let file = format!(
+                        "about-{state_name}{name}-{}.png",
+                        if dark { "dark" } else { "light" }
+                    );
+                    crate::testutil::render_png(
+                        &file,
+                        (W * scale) as u32,
+                        (H * scale) as u32,
+                        |dc| {
+                            // SAFETY: di antara BeginDraw dan EndDraw milik render_png.
+                            unsafe {
+                                use windows_numerics::Matrix3x2;
+                                dc.SetTransform(&Matrix3x2 {
+                                    M11: scale,
+                                    M12: 0.0,
+                                    M21: 0.0,
+                                    M22: scale,
+                                    M31: 0.0,
+                                    M32: 0.0,
+                                });
+                            }
+                            let icon = icon_bitmap(dc, (ICON_PT * scale).round() as u32);
+                            draw(
+                                dc,
+                                &fonts,
+                                &View {
+                                    dark,
+                                    accent: Rgb(0, 120, 215),
+                                    hover,
+                                    pressed: None,
+                                    icon: icon.as_ref(),
+                                    texts: &texts,
+                                    mode,
+                                    update: &upd,
+                                    token_len,
+                                },
+                            )
+                            .expect("draw");
                         },
-                    )
-                    .expect("draw");
-                });
+                    );
+                }
             }
         }
     }
