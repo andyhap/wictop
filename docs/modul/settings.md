@@ -24,6 +24,14 @@ bila belum ada) → `persist::save_config` (atomik) → `Config::load()` → ref
 `WM_RELOAD_CONFIG` ke bar (hot reload). Kegagalan tulis memunculkan indikator kecil (`persist::save_failed`).
 Tes tidak menulis ke config sungguhan.
 
+## Logo kustom
+
+Halaman Menu Bar punya baris "Custom Logo" (`Control::PickLogo`; tombol berisi nama berkas, bukan path
+penuh, atau "Choose…") dan "Reset Logo" (menulis `logo_path = ""`). "Choose…" membuka dialog berkas
+(`system/imagepick.rs`, `IFileOpenDialog`) di thread sendiri, jadi bar tidak terblokir; hasilnya kembali lewat
+`WM_LOGO_PICKED` lalu ditulis dengan `write_and_reload` (path di-escape lewat `toml_string`). Path hanya
+disimpan di config lokal dan tidak dicatat di log.
+
 ## Menambah satu baris
 
 1. Pastikan kuncinya ada di `src/config.rs` (struct + `Default`), `config.toml`, dan [../config.md](../config.md).

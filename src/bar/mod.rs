@@ -11,6 +11,7 @@ mod clamp;
 pub(crate) mod clock;
 mod keyboard;
 mod layout;
+mod logo;
 mod menus;
 pub(crate) mod network;
 pub(crate) mod paint;
@@ -96,6 +97,8 @@ const TIMER_CLAMP: usize = 12;
 /// Cek ulang ABN(true) yang belum terkonfirmasi (sekali pakai, paling banyak 3 kali).
 const TIMER_FS_PENDING: usize = 13;
 const CLAMP_MS: u32 = 100;
+/// Satu kali: panel Wi-Fi menutup sendiri sesaat setelah tersambung.
+const TIMER_WIFI_CLOSE: usize = 14;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
 const TIMER_STATS: usize = 4;
@@ -263,6 +266,7 @@ pub fn run(config: Config) -> Result<bool> {
     // SAFETY: pendaftaran kelas dan message loop standar di satu thread.
     unsafe {
         let _ = OleInitialize(None);
+        logo::sync(&config.bar.logo_path);
         let instance = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
@@ -1097,6 +1101,7 @@ impl Bar {
             Ok(mut config) => {
                 apply_hidden(&mut config);
                 *self.order.borrow_mut() = load_order(&config.items.order);
+                logo::sync(&config.bar.logo_path);
                 *self.config.borrow_mut() = config;
                 self.apply();
                 pill::reconfigure(self.pill.get(), &self.config.borrow());
@@ -1660,7 +1665,7 @@ impl Bar {
             }
             Item::Wifi => {
                 let notify = Notify::new(self.hwnd, WM_RADIO_DONE);
-                let state = Rc::new(RefCell::new(panels::WifiPanel::new(notify, tag)));
+                let state = Rc::new(RefCell::new(panels::WifiPanel::for_panel(notify, tag)));
                 let spec = state.borrow().spec();
                 *self.wifi_panel.borrow_mut() = Some(state.clone());
                 (
@@ -2393,6 +2398,19 @@ impl Bar {
             TIMER_STARTUP => self.finish_startup(),
             TIMER_FULLSCREEN => self.reconcile_fullscreen(),
             TIMER_FS_PENDING => self.fullscreen_pending_timer(),
+            TIMER_WIFI_CLOSE => {
+                self.kill(TIMER_WIFI_CLOSE);
+                let due = menu::panel::open_tag() == Some(TAG_WIFI)
+                    && self
+                        .wifi_panel
+                        .borrow()
+                        .as_ref()
+                        .and_then(|wp| wp.try_borrow_mut().ok().map(|mut w| w.close_if_due()))
+                        .unwrap_or(false);
+                if due {
+                    menu::panel::close();
+                }
+            }
             TIMER_CLAMP => {
                 self.kill(TIMER_CLAMP);
                 self.clamp_foreground();
@@ -2769,6 +2787,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         if let Ok(mut w) = wp.try_borrow_mut() {
                             w.refresh();
                             menu::panel::update(w.spec());
+                            if let Some(ms) = w.take_close_delay() {
+                                SetTimer(Some(hwnd), TIMER_WIFI_CLOSE, ms, None);
+                            }
                         }
                     }
                 } else if wparam.0 == TAG_BLUETOOTH {

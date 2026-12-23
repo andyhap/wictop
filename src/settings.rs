@@ -144,6 +144,10 @@ enum Control {
     Autostart {
         on: bool,
     },
+    /// Pilih gambar logo kustom lewat dialog berkas; `label` = nama berkas atau "Choose…".
+    PickLogo {
+        label: String,
+    },
     OpenConfig,
     /// Tiga kartu pratinjau gaya visual; klik kartu memilih gaya itu.
     LookPicker {
@@ -684,6 +688,14 @@ impl State {
                     self.start_anim();
                 }
             }
+            Control::PickLogo { .. } => {
+                self.pulses.insert("bar.logo_path".into(), 1.0);
+                self.start_anim();
+                crate::system::imagepick::pick_image(
+                    self.hwnd,
+                    crate::system::Notify::new(self.hwnd, WM_LOGO_PICKED),
+                );
+            }
             Control::OpenConfig => {
                 self.pulses.insert("open_config".into(), 1.0);
                 self.start_anim();
@@ -1062,6 +1074,14 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         "items",
                         "brand",
                     ),
+                    SettingRow {
+                        title: "Custom Logo",
+                        subtitle: "Use your own image instead of the Windows logo",
+                        control: Control::PickLogo {
+                            label: logo_button_label(&c.bar.logo_path),
+                        },
+                    },
+                    reset_logo_row(),
                     toggle_row(
                         "App Name",
                         "Show the name of the active app",
@@ -1739,6 +1759,29 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
     }
 }
 
+/// Teks tombol "Custom Logo": nama berkas (bukan path penuh) bila ada, selain itu "Choose…".
+fn logo_button_label(path: &str) -> String {
+    let name = crate::system::imagepick::file_name(path);
+    if name.is_empty() {
+        "Choose…".to_string()
+    } else {
+        name
+    }
+}
+
+/// Baris yang mengosongkan logo kustom (kembali ke logo Windows).
+fn reset_logo_row() -> SettingRow {
+    SettingRow {
+        title: "Reset Logo",
+        subtitle: "Go back to the Windows logo",
+        control: Control::Choice {
+            label: "Reset".to_string(),
+            id: "bar.logo_path",
+            writes: vec![("bar", "logo_path", "\"\"".to_string())],
+        },
+    }
+}
+
 /// (teks tombol, kunci denyut) untuk kontrol bertipe siklus.
 fn cycle_view(ctrl: &Control) -> (String, String) {
     match ctrl {
@@ -1749,6 +1792,7 @@ fn cycle_view(ctrl: &Control) -> (String, String) {
             ..
         } => (label.to_string(), format!("{section}.{key}")),
         Control::Choice { label, id, .. } => (label.clone(), (*id).to_string()),
+        Control::PickLogo { label } => (label.clone(), "bar.logo_path".to_string()),
         _ => (String::new(), String::new()),
     }
 }
@@ -2229,9 +2273,10 @@ fn draw_content(
                 }
                 let ctrl_w = match &row.control {
                     Control::Toggle { .. } | Control::Autostart { .. } => TOGGLE_W,
-                    Control::Cycle { .. } | Control::Choice { .. } | Control::LookPicker { .. } => {
-                        CYCLE_W
-                    }
+                    Control::Cycle { .. }
+                    | Control::Choice { .. }
+                    | Control::PickLogo { .. }
+                    | Control::LookPicker { .. } => CYCLE_W,
                     Control::OpenConfig => OPEN_W,
                 };
                 let ctrl_r = rect(
@@ -2283,7 +2328,7 @@ fn draw_content(
                         });
                         draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
                     }
-                    Control::Cycle { .. } | Control::Choice { .. } => {
+                    Control::Cycle { .. } | Control::Choice { .. } | Control::PickLogo { .. } => {
                         let (label, pulse_key) = cycle_view(&row.control);
                         let pulse = pulses.get(&pulse_key).copied().unwrap_or(0.0);
                         let shrink = pulse * 1.5;
@@ -2969,6 +3014,9 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     })
 }
 
+/// Pesan dari thread dialog: pengguna memilih gambar logo.
+const WM_LOGO_PICKED: u32 = WM_APP + 1;
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
@@ -2977,6 +3025,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_SIZE => {
             with_state(|st| st.paint());
+            return LRESULT(0);
+        }
+        WM_LOGO_PICKED => {
+            if let Some(p) = crate::system::imagepick::take() {
+                let value = crate::system::imagepick::toml_string(&p);
+                with_state(|st| st.write_and_reload("bar", "logo_path", &value));
+            }
             return LRESULT(0);
         }
         WM_DPICHANGED => {
@@ -3482,7 +3537,7 @@ mod tests {
         for (pi, (page, _, name)) in PAGES.iter().enumerate() {
             let groups = groups_for(&cfg, *page, false);
             let h = match page {
-                Page::Bar => 1500.0,
+                Page::Bar => 1600.0,
                 Page::Island => 1250.0,
                 Page::Layout => 900.0,
                 _ => 640.0,
@@ -3792,7 +3847,7 @@ mod tests {
         let cfg = Config::default();
         for (page, _, name) in PAGES {
             let h = content_height(&groups_for(&cfg, page, false));
-            assert!(h <= 1500.0, "{name}: {h}");
+            assert!(h <= 1600.0, "{name}: {h}");
         }
     }
 

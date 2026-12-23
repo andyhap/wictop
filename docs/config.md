@@ -45,6 +45,7 @@ bawaan atau berupa komentar).
 | `inset_right` | angka | 10.0 | | tidak | jarak tepi kanan ke jam |
 | `highlight_radius` | angka | 3.0 | | tidak | sudut sorotan item terbuka |
 | `logo` | teks | `"windows"` | `"windows"`, `"wictop"` | ya | gambar logo kiri |
+| `logo_path` | teks | `""` | path gambar PNG/ICO/JPG/BMP/GIF | ya | logo kustom; kosong = logo bawaan. Dibaca sekali saat dimuat; gambar > 8 MB atau > 4 MP, hilang, atau rusak = logo bawaan |
 | `auto_hide` | bool | false | | ya | sembunyi, muncul saat kursor di tepi atas (120 ms) |
 | `hide_on_maximized` | bool | false | | ya | sembunyi saat ada jendela maximize di monitor itu |
 | `keep_windows_below` | bool | true | | ya | turunkan jendela yang puncaknya di balik bar ([arsitektur](arsitektur.md#5-penahan-jendela-srcbarclamprs)) |

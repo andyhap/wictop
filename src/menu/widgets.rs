@@ -1460,6 +1460,51 @@ pub fn spins(spec: &PanelSpec) -> bool {
     })
 }
 
+/// Arah navigasi keyboard di daftar/grid pemilih.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavDir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// Item yang bisa dinavigasi dengan keyboard (baris `CcListRow`): (indeks widget, id), berurutan.
+pub fn nav_items(spec: &PanelSpec) -> Vec<(usize, u32)> {
+    spec.widgets
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| match w {
+            Widget::CcListRow { id, .. } if *id != 0 => Some((i, *id)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Indeks item berikutnya di grid `cols` kolom berisi `count` item (urutan baris demi baris).
+/// Tidak membungkus: di tepi tetap di tempat. Tanpa seleksi (`None`): Bawah/Kanan memilih yang
+/// pertama, Atas/Kiri yang terakhir. Panah ke samping tidak berlaku di daftar satu kolom.
+pub fn nav_step(cur: Option<usize>, count: usize, cols: usize, dir: NavDir) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let cols = cols.max(1);
+    let Some(i) = cur.map(|c| c.min(count - 1)) else {
+        return Some(match dir {
+            NavDir::Down | NavDir::Right => 0,
+            NavDir::Up | NavDir::Left => count - 1,
+        });
+    };
+    let next = match dir {
+        NavDir::Left if cols > 1 && i % cols > 0 => i - 1,
+        NavDir::Right if cols > 1 && i % cols + 1 < cols && i + 1 < count => i + 1,
+        NavDir::Up if i >= cols => i - cols,
+        NavDir::Down if i + cols < count => i + cols,
+        _ => i,
+    };
+    Some(next)
+}
+
 /// Id kolom teks di panel, berurutan.
 pub fn fields(spec: &PanelSpec) -> Vec<u32> {
     spec.widgets
@@ -3983,6 +4028,72 @@ unsafe fn draw_icon(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nav_step_list_is_clamped_and_does_not_wrap() {
+        use NavDir::*;
+        assert_eq!(nav_step(None, 0, 1, Down), None);
+        assert_eq!(nav_step(None, 4, 1, Down), Some(0));
+        assert_eq!(nav_step(None, 4, 1, Up), Some(3));
+        assert_eq!(nav_step(Some(0), 4, 1, Down), Some(1));
+        assert_eq!(
+            nav_step(Some(3), 4, 1, Down),
+            Some(3),
+            "tidak membungkus di bawah"
+        );
+        assert_eq!(
+            nav_step(Some(0), 4, 1, Up),
+            Some(0),
+            "tidak membungkus di atas"
+        );
+        assert_eq!(
+            nav_step(Some(2), 4, 1, Left),
+            Some(2),
+            "satu kolom: samping diam"
+        );
+        assert_eq!(nav_step(Some(2), 4, 1, Right), Some(2));
+        assert_eq!(nav_step(Some(9), 4, 1, Up), Some(2), "indeks basi dijepit");
+    }
+
+    #[test]
+    fn nav_step_grid_edges() {
+        use NavDir::*;
+        // 3 kolom, 7 item: baris terakhir hanya satu item.
+        assert_eq!(nav_step(Some(0), 7, 3, Right), Some(1));
+        assert_eq!(nav_step(Some(2), 7, 3, Right), Some(2), "tepi kanan");
+        assert_eq!(nav_step(Some(3), 7, 3, Left), Some(3), "tepi kiri");
+        assert_eq!(nav_step(Some(1), 7, 3, Down), Some(4));
+        assert_eq!(
+            nav_step(Some(4), 7, 3, Down),
+            Some(4),
+            "tidak ada item di bawah"
+        );
+        assert_eq!(nav_step(Some(6), 7, 3, Right), Some(6), "akhir daftar");
+        assert_eq!(nav_step(Some(4), 7, 3, Up), Some(1));
+        assert_eq!(nav_step(Some(1), 7, 3, Up), Some(1));
+    }
+
+    #[test]
+    fn nav_items_lists_only_rows_with_ids() {
+        let row = |id| Widget::CcListRow {
+            id,
+            icon: "",
+            name: String::new(),
+            desc: String::new(),
+            mark: ListMark::None,
+        };
+        let spec = PanelSpec {
+            width: 300.0,
+            radius: 12.0,
+            margin: 10.0,
+            top_pad: 0.0,
+            bottom_pad: 0.0,
+            widgets: vec![Widget::Separator, row(1300), row(0), row(1301)],
+            enter_id: None,
+            anim: SpecAnim::default(),
+        };
+        assert_eq!(nav_items(&spec), vec![(1, 1300), (3, 1301)]);
+    }
+
     #[test]
     fn small_tile_labels_wrap_on_two_lines() {
         assert_eq!(super::two_line_label("Stage Manager"), "Stage\nManager");

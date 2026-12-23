@@ -21,6 +21,8 @@ use crate::system::airplane;
 use crate::system::audio::{AppSession, OutputDevice, Volume};
 use crate::system::brightness::{self, MonitorBrightness};
 use crate::system::geocode::{self, Place};
+use crate::system::hotspot::{self, Hotspot};
+use crate::system::nightlight;
 use crate::system::radios::{self, BtState, RadioPower, WifiState};
 use crate::system::tray::{self, TrayApp};
 use crate::system::trayui;
@@ -435,6 +437,12 @@ pub struct ControlCenterPanel {
     edit: Option<EditState>,
     /// Mode Pesawat menurut radio (None = tak ada radio).
     airplane: Option<bool>,
+    /// Mobile Hotspot (dibaca saat panel dibuka/disegarkan; tanpa polling).
+    hotspot: Hotspot,
+    /// Operasi hotspot terakhir gagal (klik berikutnya membuka Settings).
+    hotspot_failed: bool,
+    /// Night Light (None = kunci tak ada / bentuk tak dikenali).
+    night_light: Option<bool>,
     /// Dikirim setelah susunan tersimpan agar Bar menyegarkan `control_center` di config memori.
     saved: Option<Notify>,
 }
@@ -482,6 +490,9 @@ impl ControlCenterPanel {
             cfg: CcConfig::default(),
             edit: None,
             airplane: airplane::read(),
+            hotspot: hotspot::read(),
+            hotspot_failed: false,
+            night_light: nightlight::read(),
             saved: None,
         }
     }
@@ -514,6 +525,11 @@ impl ControlCenterPanel {
             m.refresh();
         }
         self.airplane = airplane::read();
+        if hotspot::take_failed() {
+            self.hotspot_failed = true;
+        }
+        self.hotspot = hotspot::read();
+        self.night_light = nightlight::read();
     }
 
     pub fn refresh_brightness(&mut self) {
@@ -859,6 +875,26 @@ impl ControlCenterPanel {
                 self.airplane == Some(true),
                 None,
             ),
+            "hotspot" => {
+                let n = ID_CC_ACT_BASE + action_index("hotspot");
+                (
+                    n,
+                    n,
+                    hotspot::subtitle(self.hotspot, self.hotspot_failed).to_string(),
+                    self.hotspot == Hotspot::On && !self.hotspot_failed,
+                    None,
+                )
+            }
+            "night_light" => {
+                let n = ID_CC_ACT_BASE + action_index("night_light");
+                let on = self.night_light == Some(true);
+                let sub = if self.night_light.is_some() {
+                    onoff(on)
+                } else {
+                    "Open"
+                };
+                (n, n, sub.to_string(), on, None)
+            }
             "focus" => (
                 ID_CC_FOCUS,
                 ID_CC_FOCUS,
@@ -906,7 +942,8 @@ impl ControlCenterPanel {
             id: tile_id,
             icon,
             label,
-            active: id == "dark_mode" && self.dark_mode,
+            active: (id == "dark_mode" && self.dark_mode)
+                || (id == "night_light" && self.night_light == Some(true)),
         }
     }
 
@@ -920,6 +957,38 @@ impl ControlCenterPanel {
         }
         airplane::set(on, self.notify, self.tag);
         Outcome::Update(self.spec())
+    }
+
+    /// Klik tile Hotspot: nyalakan/matikan di thread pekerja, atau buka Settings bila tak tersedia.
+    fn click_hotspot(&mut self) -> Outcome {
+        match hotspot::click_plan(self.hotspot, self.hotspot_failed) {
+            hotspot::Click::Set(on) => {
+                self.hotspot = Hotspot::Busy;
+                hotspot::set(on, self.notify, self.tag);
+                Outcome::Update(self.spec())
+            }
+            hotspot::Click::OpenSettings => {
+                self.hotspot_failed = false;
+                system::open("ms-settings:network-mobilehotspot", None);
+                Outcome::Close
+            }
+            hotspot::Click::Ignore => Outcome::Keep,
+        }
+    }
+
+    /// Klik tile Night Light: tulis blob bila dikenali, kalau tidak buka Settings.
+    fn click_night_light(&mut self) -> Outcome {
+        let Some(now) = self.night_light else {
+            system::open("ms-settings:nightlight", None);
+            return Outcome::Close;
+        };
+        if nightlight::set(!now) {
+            self.night_light = nightlight::read().or(Some(!now));
+            Outcome::Update(self.spec())
+        } else {
+            system::open("ms-settings:nightlight", None);
+            Outcome::Close
+        }
     }
 
     /// Jalankan aksi kontrol katalog yang hanya meluncurkan sesuatu.
@@ -1569,7 +1638,11 @@ impl ControlCenterPanel {
                     .contains(&id) =>
             {
                 let key = cc_layout::CATALOG[(id - ID_CC_ACT_BASE) as usize].id;
-                self.run_action(key)
+                match key {
+                    "hotspot" => self.click_hotspot(),
+                    "night_light" => self.click_night_light(),
+                    _ => self.run_action(key),
+                }
             }
             Event::Click(ID_CC_SCREENSHOT) => {
                 system::open("ms-screenclip:", None);

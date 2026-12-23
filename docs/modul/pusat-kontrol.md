@@ -19,7 +19,15 @@ letak yang bisa disunting lewat **Edit Controls**).
 
 Judul "Edit Controls" dengan **OK** dan **Reset**. Klik slot membuka daftar "Choose a control" (kontrol
 sekelas). Slider dan Now Playing punya badge "−" dan muncul di "All Controls" untuk ditambah lagi; tinggi
-panel menyesuaikan. Esc mundur satu langkah (daftar → mode sunting); Enter memilih/OK. Setiap perubahan
+panel menyesuaikan. Esc mundur satu langkah (daftar → mode sunting); Enter memilih/OK.
+
+**Keyboard di pemilih.** Daftar "Choose a control" adalah daftar satu kolom (`CcListRow`), bukan grid. Panah
+Atas/Bawah memindahkan sorotan antar baris (tidak membungkus: di ujung tetap di tempat; tanpa sorotan, Bawah
+memilih baris pertama dan Atas yang terakhir); Kiri/Kanan tidak berefek pada daftar satu kolom. Enter atau Spasi
+memilih baris yang tersorot; Esc menutup pemilih tanpa mengubah. Sorotan memakai mekanisme hover panel
+(`hover_id`), jadi tampil sama dengan sorotan mouse. Logika pindah sorotan adalah fungsi murni
+`widgets::nav_step` (mendukung `cols` > 1 bila kelak dipakai grid) dan `widgets::nav_items`. Mekanisme ini
+berlaku di panel mana pun yang memiliki baris `CcListRow` dan tidak sedang memfokuskan kolom teks. Teruji langsung oleh pemilik (23 Des 2026). Setiap perubahan
 disimpan atomik ke `[control_center]` ([../config.md](../config.md#control_center)) dan memberi tahu bar lewat
 `WM_CC_SAVED` (hanya `control_center` disalin ke config memori; panel terbuka tidak terganggu).
 Penyimpanan adalah no-op di bawah `#[cfg(test)]`.
@@ -38,8 +46,26 @@ dan perangkat D2D), tombol Edit dan Screenshot, serta halaman detail Wi-Fi, Blue
 
 ## Batas yang diketahui
 
-Toggle sungguhan Hotspot, Battery Saver, dan Night Light, serta halaman detail Wi-Fi/Bluetooth khusus di
-Pusat Kontrol dan navigasi panah di pemilih kontrol, masih roadmap ([../status.md](../status.md)).
+### Hotspot dan Night Light (toggle sungguhan)
+
+- **Hotspot** (`src/system/hotspot.rs`): API resmi `NetworkOperatorTetheringManager` dari profil koneksi
+  internet. Keadaan dibaca hanya saat panel dibuka dan saat menyegarkan (tanpa polling). Start/Stop jalan
+  di thread sekali pakai; hasilnya kembali lewat `WM_RADIO_DONE`. Tanpa profil internet / perangkat tak
+  mendukung: subtitle "Unavailable" dan klik membuka `ms-settings:network-mobilehotspot`. Operasi gagal:
+  subtitle "Failed"; klik berikutnya membuka Settings.
+- **Night Light** (`src/system/nightlight.rs`): tak ada API resmi, jadi blob biner `Data` di registry
+  pengguna (`CloudStore`) dibaca dan dimodifikasi minimal. Bentuk blob (flag 0x13/0x15, sisipan `10 00`,
+  panjang 41/43 byte) **terverifikasi dari dua sampel nyata** yang ditulis Windows. Ada **dua cap waktu**:
+  detik Unix (varint 5 byte) dan FILETIME 100 ns (varint 9 byte); Windows memperbarui keduanya tiap
+  toggle, jadi kita juga memperbarui keduanya dan membuatnya naik tegas (maks. waktu sekarang dan nilai
+  lama + 1). Parser menolak apa pun yang tak persis cocok (termasuk blob awal 13 byte); dalam kasus itu
+  tidak ada yang ditulis dan klik membuka `ms-settings:nightlight`. Tes memakai kedua sampel sebagai
+  konstanta, tidak menyentuh registry.
+- Kedua tile bekerja juga setelah disunting lewat Edit Controls (klik lewat id katalog).
+- **Teruji langsung** di Windows nyata oleh pemilik (23 Des 2026): Hotspot nyala/mati dan Night Light mengikuti toggle dengan andal setelah kedua cap waktu diperbarui.
+
+Battery Saver tetap membuka halaman Settings. Halaman detail Wi-Fi dan Bluetooth sudah ada (membuka panel
+Wi-Fi/Bluetooth dari kapsulnya; lihat [jaringan-bluetooth.md](jaringan-bluetooth.md)).
 Perilaku mode Edit di desktop **belum teruji langsung**.
 
 ## Tes

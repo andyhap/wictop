@@ -422,6 +422,40 @@ impl Conn {
     }
 }
 
+/// Jeda sebelum panel Wi-Fi menutup sendiri setelah tersambung (supaya status "Connected" sempat terlihat).
+pub const AUTO_CLOSE_MS: u64 = 700;
+
+/// Jadwalkan tutup otomatis? Hanya pada transisi menyambung -> tersambung (SSID yang sama sudah
+/// dijamin `Conn::on_result`), bukan bila pengguna sedang mengisi form lain (`busy`) atau jaringan
+/// terbuka (hasil cek captive portal mungkin perlu dibaca).
+pub fn should_schedule_close(
+    before: &Phase,
+    after: &Phase,
+    busy: bool,
+    open_network: bool,
+) -> bool {
+    *before == Phase::Connecting && *after == Phase::Success && !busy && !open_network
+}
+
+/// Langkah saat jadwal tutup diperiksa.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoClose {
+    /// Belum waktunya (atau tidak ada jadwal).
+    Wait,
+    Close,
+    /// Pengguna mulai berinteraksi: batalkan.
+    Cancel,
+}
+
+pub fn auto_close(due: Option<u64>, now: u64, busy: bool) -> AutoClose {
+    match due {
+        None => AutoClose::Wait,
+        Some(_) if busy => AutoClose::Cancel,
+        Some(d) if now >= d => AutoClose::Close,
+        Some(_) => AutoClose::Wait,
+    }
+}
+
 /// Tahap awal profil yang gagal karena password: tawarkan memasukkan password baru.
 pub fn offer_new_password(had_profile: bool, failure: Failure) -> bool {
     had_profile && failure == Failure::Auth
@@ -435,6 +469,50 @@ pub fn captive_ok(body: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_close_only_after_confirmed_connect() {
+        let (c, s) = (Phase::Connecting, Phase::Success);
+        assert!(should_schedule_close(&c, &s, false, false));
+        assert!(
+            !should_schedule_close(&Phase::Idle, &s, false, false),
+            "sudah tersambung sebelum dibuka"
+        );
+        assert!(!should_schedule_close(&c, &Phase::Connecting, false, false));
+        assert!(!should_schedule_close(
+            &c,
+            &Phase::Failed(Failure::Timeout),
+            false,
+            false
+        ));
+        assert!(
+            !should_schedule_close(&c, &s, true, false),
+            "sedang mengisi form"
+        );
+        assert!(
+            !should_schedule_close(&c, &s, false, true),
+            "jaringan terbuka (captive)"
+        );
+    }
+
+    #[test]
+    fn auto_close_waits_then_closes_or_cancels() {
+        assert_eq!(auto_close(None, 1000, false), AutoClose::Wait);
+        assert_eq!(auto_close(Some(1700), 1000, false), AutoClose::Wait);
+        assert_eq!(auto_close(Some(1700), 1700, false), AutoClose::Close);
+        assert_eq!(auto_close(Some(1700), 1800, true), AutoClose::Cancel);
+    }
+
+    #[test]
+    fn auto_close_needs_same_ssid_via_conn() {
+        let mut c = Conn::default();
+        c.start(b"home".to_vec(), false, 0);
+        let before = c.phase.clone();
+        c.on_result(b"other", 0, false);
+        assert!(!should_schedule_close(&before, &c.phase, false, false));
+        c.on_result(b"home", 0, false);
+        assert!(should_schedule_close(&before, &c.phase, false, false));
+    }
 
     fn net(ssid: &str, signal: u32, sec: Security, known: bool, conn: bool) -> NetEntry {
         NetEntry {

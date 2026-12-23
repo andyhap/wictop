@@ -5,17 +5,19 @@ use std::mem::ManuallyDrop;
 
 use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
-    D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW,
+    D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_FILL_MODE_WINDING, D2D1_GRADIENT_STOP,
+    D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1Factory, ID2D1Geometry, ID2D1PathGeometry, ID2D1RenderTarget,
     ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT,
-    D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE,
-    D2D1_DASH_STYLE_SOLID, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
+    D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_ROUND, D2D1_COMBINE_MODE_EXCLUDE, D2D1_DASH_STYLE_SOLID,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+    D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -26,6 +28,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_METRICS, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use super::battery::{self, Badge, Status, Tint};
@@ -410,6 +413,9 @@ fn windows_logo_rects(cx: f32, cy: f32, scale: f32) -> [(f32, f32, f32); 4] {
     [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)]
 }
 
+/// Sisi kotak logo kustom (pt); sedikit lebih besar dari logo Windows agar gambar terbaca.
+const CUSTOM_LOGO_PT: f32 = 15.0;
+
 pub fn draw_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, size: f32) -> Result<()> {
     let half = size / 2.0;
     let body = rect(cx - half, cy - half, size, size);
@@ -595,10 +601,15 @@ impl Painter<'_> {
         let middle = f.height / 2.0;
         let view = f.view;
         match slot.item {
-            Item::Brand => match f.config.bar.logo {
-                Logo::Wictop => self.brand((slot.left + slot.right) / 2.0, middle)?,
-                Logo::Windows => self.windows_logo((slot.left + slot.right) / 2.0, middle),
-            },
+            Item::Brand => {
+                let cx = (slot.left + slot.right) / 2.0;
+                if !self.custom_logo(cx, middle) {
+                    match f.config.bar.logo {
+                        Logo::Wictop => self.brand(cx, middle)?,
+                        Logo::Windows => self.windows_logo(cx, middle),
+                    }
+                }
+            }
             Item::App => {
                 self.fg(1.0);
                 self.text(&view.app, &self.fonts.app, left, right);
@@ -724,6 +735,47 @@ impl Painter<'_> {
     fn brand(&self, cx: f32, cy: f32) -> Result<()> {
         let (cx, cy) = (self.snap(cx), self.snap(cy));
         draw_logo(self.dc, cx, cy, 15.0)
+    }
+
+    /// Logo kustom dari berkas gambar (warna asli, aspect fit di kotak logo bawaan). False bila
+    /// tak ada gambar atau bitmap gagal dibuat; pemanggil lalu memakai logo bawaan.
+    fn custom_logo(&self, cx: f32, cy: f32) -> bool {
+        let Some(img) = super::logo::current() else {
+            return false;
+        };
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U {
+            width: img.w,
+            height: img.h,
+        };
+        let (l, t, r, b) = super::logo::fit_rect(cx, cy, CUSTOM_LOGO_PT, img.w, img.h);
+        let dest = rect(l, t, r - l, b - t);
+        // SAFETY: di antara BeginDraw dan EndDraw; buffer seukuran w×h×4.
+        unsafe {
+            let Ok(target) = self.dc.cast::<ID2D1RenderTarget>() else {
+                return false;
+            };
+            let Ok(bitmap) =
+                target.CreateBitmap(size, Some(img.pixels.as_ptr().cast()), img.w * 4, &props)
+            else {
+                return false;
+            };
+            target.DrawBitmap(
+                &bitmap,
+                Some(&dest),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                None,
+            );
+        }
+        true
     }
 
     /// Logo Windows 11: empat kotak tajam, warna teks bar (putih di bar gelap, hitam di terang).

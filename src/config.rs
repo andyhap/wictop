@@ -38,6 +38,8 @@ pub struct Bar {
     pub highlight_radius: f32,
     /// Gambar logo di kiri bar.
     pub logo: Logo,
+    /// Berkas gambar logo kustom (PNG/ICO/JPG/BMP); kosong = logo Windows bawaan.
+    pub logo_path: String,
     /// Sembunyikan bar otomatis; muncul saat kursor di tepi atas 120 ms.
     pub auto_hide: bool,
     /// Sembunyikan bar saat ada jendela yang dimaksimalkan di monitor itu.
@@ -61,6 +63,7 @@ impl Default for Bar {
             inset_right: 10.0,
             highlight_radius: 3.0,
             logo: Logo::Windows,
+            logo_path: String::new(),
             auto_hide: false,
             hide_on_maximized: false,
             keep_windows_below: true,
@@ -736,6 +739,7 @@ mod tests {
         assert_eq!(c.bar.height, d.bar.height);
         assert_eq!(c.bar.inset_right, d.bar.inset_right);
         assert_eq!(c.bar.logo, d.bar.logo);
+        assert_eq!(c.bar.logo_path, d.bar.logo_path);
         assert_eq!(c.appearance.backdrop, Backdrop::Auto);
         assert_eq!(c.appearance.effective_backdrop(), Backdrop::Acrylic);
         assert_eq!(c.appearance.theme, Theme::Auto);
@@ -877,6 +881,13 @@ mod tests {
         let c = Config::parse("[startup]\nhello = false\nhello_duration_ms = 2000").unwrap();
         assert!(!c.startup.hello && c.startup.hello_duration_ms == 2000);
         assert!(Config::parse("[startup]\nhelo = true").is_err());
+    }
+
+    #[test]
+    fn custom_logo_path_defaults_empty_and_parses() {
+        assert_eq!(Config::default().bar.logo_path, "");
+        let c = Config::parse("[bar]\nlogo_path = 'C:\\Pics\\a.png'").unwrap();
+        assert_eq!(c.bar.logo_path, "C:\\Pics\\a.png");
     }
 
     #[test]

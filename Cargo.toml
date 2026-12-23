@@ -33,6 +33,7 @@ features = [
     "Media",
     "Media_Control",
     "Networking_Connectivity",
+    "Networking_NetworkOperators",
     "Storage_Streams",
     "UI_Notifications",
     "UI_Notifications_Management",

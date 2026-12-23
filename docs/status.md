@@ -11,6 +11,7 @@ Keadaan saat ini.
 - Panel: Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol (dengan mode Edit Controls, Airplane Mode), Focus,
   Cuaca (dengan pencarian kota dan lokasi tersimpan), Pusat Notifikasi, Tray.
 - Settings bawaan (5 halaman), konfirmasi daya, sapaan "hello", autostart per pengguna, instance tunggal.
+- Panel Wi-Fi menutup sendiri 700 ms setelah tersambung; pemilih kontrol bisa dinavigasi dengan panah/Enter/Spasi/Esc.
 - Stabilisasi: deteksi fullscreen tervalidasi dan dilacak, penahan jendela di bawah bar, `Settle` untuk media.
 
 Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap berkas di [modul/](modul/).
@@ -49,10 +50,6 @@ dan perilaku game borderless tertentu (lihat batas di atas).
 
 ## Roadmap sisa
 
-- Toggle sungguhan untuk Hotspot, Battery Saver, dan Night Light.
-- Halaman detail Wi-Fi/Bluetooth khusus di Pusat Kontrol.
-- Navigasi panah di pemilih kontrol (Edit Controls).
-- Tutup otomatis panel setelah Wi-Fi tersambung.
-- Logo kustom.
+- Toggle sungguhan Battery Saver (Hotspot dan Night Light sudah ada dan teruji langsung).
 - Uji CPU idle dan kebocoran handle yang bersih.
 - Installer (terakhir).

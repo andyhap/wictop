@@ -15,6 +15,14 @@ mana saja) + **pekerja Win32/WinRT** di thread pekerja + **manajer UI** di `bar/
 
 Alur: panel dibuka → sesi WLAN → `scan` → daftar diperbarui di UI → sambung via profil tersimpan
 (`connect_profile`) atau profil baru dari model (`connect_new`) → fase koneksi di model → hasil ke panel.
+**Tutup otomatis** (hanya panel Wi-Fi, `WifiManager::for_panel`; halaman Pusat Kontrol tidak): saat fase koneksi
+berpindah `Connecting → Success` untuk SSID yang sama (`Conn::on_result` mengabaikan SSID lain), manajer menjadwalkan
+penutupan 700 ms kemudian (`wifi_model::AUTO_CLOSE_MS`) lewat timer sekali pakai bar (`TIMER_WIFI_CLOSE`);
+ketika berbunyi, `close_if_due` menutup panel. Tidak menutup bila: sudah tersambung sebelum panel dibuka (tak ada
+transisi), gagal/timeout, perlu password (mode Password), pengguna sedang di form lain (mode bukan List), jaringan
+terbuka (cek captive portal mungkin perlu dibaca), atau pengguna berinteraksi sebelum waktunya (event apa pun selain
+Refresh membatalkan jadwal). Keputusan murni: `should_schedule_close`, `auto_close` (`AutoClose`). Teruji langsung oleh pemilik (23 Des 2026).
+
 SSID dan password **tidak pernah dicatat**; password hanya di `textedit` dan ditimpa nol.
 
 ## Bluetooth

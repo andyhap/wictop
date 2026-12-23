@@ -16,8 +16,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
-    TRACKMOUSEEVENT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_HOME,
-    VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB,
+    TRACKMOUSEEVENT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -1346,9 +1346,39 @@ impl Session {
                 _ => false,
             };
         }
+        let dir = match key {
+            VK_UP => Some(widgets::NavDir::Up),
+            VK_DOWN => Some(widgets::NavDir::Down),
+            VK_LEFT => Some(widgets::NavDir::Left),
+            VK_RIGHT => Some(widgets::NavDir::Right),
+            _ => None,
+        };
+        if let Some(dir) = dir {
+            // Pemilih (daftar kontrol): panah memindahkan sorotan; sama dengan hover mouse.
+            let items = widgets::nav_items(&self.spec);
+            let cur = self
+                .hover_id
+                .and_then(|id| items.iter().position(|&(_, x)| x == id));
+            if let Some(next) = widgets::nav_step(cur, items.len(), 1, dir) {
+                let (row, id) = items[next];
+                if self.hover != Some(row) || self.hover_id != Some(id) {
+                    self.hover = Some(row);
+                    self.hover_id = Some(id);
+                    self.paint();
+                }
+            }
+            return false;
+        }
         match key {
             VK_ESCAPE if self.spec.anim.esc_cancel => self.emit(Event::Cancel),
             VK_ESCAPE => true,
+            VK_RETURN | VK_SPACE if self.hover_id.is_some() && self.spec.anim.esc_cancel => {
+                match self.hover_id {
+                    Some(id) => self.emit(Event::Click(id)),
+                    None => false,
+                }
+            }
+            VK_SPACE => false,
             VK_RETURN => {
                 if let (true, Some(id)) = (self.spec.anim.esc_cancel, self.hover_id) {
                     self.emit(Event::Click(id))

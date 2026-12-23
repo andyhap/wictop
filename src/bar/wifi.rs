@@ -9,6 +9,7 @@ use crate::menu::panel::{Event, Outcome};
 use crate::menu::textedit;
 use crate::menu::widgets::{PanelSpec, SpecAnim, Widget};
 use crate::system::radios::{self, RadioPower, WifiState};
+use crate::system::wifi_model;
 use crate::system::wifi_model::{
     bars, dedupe_sort, offer_new_password, profile_name, validate_password, zeroize, Act, Conn,
     Failure, NetEntry, Phase, Security, MAX_VISIBLE_OTHER,
@@ -107,6 +108,11 @@ pub struct WifiManager {
     gen: u32,
     notify: Notify,
     tag: usize,
+    /// Panel Wi-Fi (bukan halaman Pusat Kontrol): tutup sendiri setelah tersambung.
+    close_on_connect: bool,
+    /// Waktu (frame::now_ms) panel boleh menutup sendiri; None = tidak ada jadwal.
+    close_due: Option<u64>,
+    close_scheduled: bool,
 }
 
 fn now() -> u64 {
@@ -123,6 +129,34 @@ impl WifiManager {
         let mut m = Self::blank(notify, tag, max_other, radios::read_wifi());
         m.start_open();
         m
+    }
+
+    /// Bentuk panel Wi-Fi sendiri: menutup otomatis setelah tersambung.
+    pub fn for_panel(notify: Notify, tag: usize) -> Self {
+        let mut m = Self::new(notify, tag);
+        m.close_on_connect = true;
+        m
+    }
+
+    /// Satu kali setelah jadwal tutup dibuat: sisa ms sampai waktunya (untuk timer bar).
+    pub fn take_close_delay(&mut self) -> Option<u32> {
+        let due = self.close_due?;
+        if self.close_scheduled {
+            return None;
+        }
+        self.close_scheduled = true;
+        Some(due.saturating_sub(now()).min(u64::from(u32::MAX)) as u32)
+    }
+
+    /// Dipanggil saat timer tutup berbunyi: true bila panel harus ditutup sekarang.
+    pub fn close_if_due(&mut self) -> bool {
+        let busy = self.mode != Mode::List;
+        let step = wifi_model::auto_close(self.close_due, now(), busy);
+        if step != wifi_model::AutoClose::Wait {
+            self.close_due = None;
+            self.close_scheduled = false;
+        }
+        step == wifi_model::AutoClose::Close
     }
 
     fn blank(notify: Notify, tag: usize, max_other: usize, base: WifiState) -> Self {
@@ -144,6 +178,9 @@ impl WifiManager {
             gen: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             notify,
             tag,
+            close_on_connect: false,
+            close_due: None,
+            close_scheduled: false,
         }
     }
 
@@ -242,7 +279,23 @@ impl WifiManager {
     }
 
     fn on_conn_result(&mut self, ssid_raw: &[u8], reason: u32, attempt_failed: bool) {
+        let before = self.conn.phase.clone();
         let act = self.conn.on_result(ssid_raw, reason, attempt_failed);
+        let open_network = self
+            .target
+            .as_ref()
+            .is_some_and(|t| t.security == Security::Open);
+        if self.close_on_connect
+            && wifi_model::should_schedule_close(
+                &before,
+                &self.conn.phase,
+                self.mode != Mode::List,
+                open_network,
+            )
+        {
+            self.close_due = Some(now() + wifi_model::AUTO_CLOSE_MS);
+            self.close_scheduled = false;
+        }
         if act == Act::DeleteProfile {
             if let Some(w) = &self.wlan {
                 w.delete_profile(profile_name(&self.conn.ssid_raw));
@@ -733,6 +786,11 @@ impl WifiManager {
     }
 
     pub fn handle(&mut self, ev: Event) -> Outcome {
+        // Interaksi pengguna membatalkan tutup otomatis.
+        if !matches!(ev, Event::Refresh) {
+            self.close_due = None;
+            self.close_scheduled = false;
+        }
         match ev {
             Event::Refresh => {
                 self.refresh();
