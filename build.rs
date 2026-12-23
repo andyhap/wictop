@@ -21,6 +21,9 @@ fn civil_date(secs: u64) -> String {
 fn build_info() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=.git/HEAD");
+    // Commit baru memindahkan ref cabang, bukan HEAD: pantau juga ref supaya hash di About tak basi.
+    println!("cargo:rerun-if-changed=.git/refs/heads");
+    println!("cargo:rerun-if-changed=.git/packed-refs");
     let git = Command::new("git")
         .args(["rev-parse", "--short=7", "HEAD"])
         .output()
