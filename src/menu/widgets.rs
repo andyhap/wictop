@@ -1779,6 +1779,11 @@ thread_local! {
 }
 
 /// Lapisan opasitas seragam untuk baris yang memudar (dipasangkan dengan `PopLayer`).
+/// Lapisan opasitas hanya bila baris benar-benar transparan.
+fn opacity_layer_needed(alpha: f32) -> bool {
+    alpha < 0.999
+}
+
 unsafe fn push_opacity(dc: &ID2D1DeviceContext, alpha: f32) {
     dc.PushLayer(
         &windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
@@ -1838,6 +1843,7 @@ fn floating_look(look: &PanelLook, notif: bool) -> PanelLook {
         dark: true,
         text: (white, 0.96),
         secondary: (white, 0.72),
+        disabled: tokens::disabled(white),
         separator: (white, 0.18),
         hover: (white, 0.10),
         ..*look
@@ -1931,6 +1937,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 })
             });
             let moved = !fx.is_none();
+            let layered = moved && opacity_layer_needed(fx.alpha);
             if moved {
                 TILE_GLASS.with(|t| {
                     if let Some(g) = t.borrow_mut().as_mut() {
@@ -1953,7 +1960,10 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     M32: cy * (1.0 - sc) + fx.dy,
                 };
                 dc.SetTransform(&(local * base));
-                push_opacity(dc, fx.alpha);
+                // alpha penuh tidak butuh lapisan offscreen (hasil gambar sama).
+                if layered {
+                    push_opacity(dc, fx.alpha);
+                }
             }
             match widget {
                 Widget::Title {
@@ -2547,7 +2557,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             rect(ax - 9.0, mid_y - 9.0, 18.0, 18.0),
                         );
                     } else if !right_icon.is_empty() {
-                        pen.set(if *enabled { look.text } else { look.secondary });
+                        pen.set(if *enabled { look.text } else { look.disabled });
                         pen.text(
                             right_icon,
                             &fonts.icon_sm,
@@ -3543,7 +3553,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         }
                     }
                     if on < 1.0 {
-                        pen.set((look.secondary.0, look.secondary.1 * 0.7 * (1.0 - on)));
+                        pen.set((look.disabled.0, look.disabled.1 * (1.0 - on)));
                         pen.centered(ok_label, &fonts.subtitle_center, ok);
                     }
                     pen.set((look.accent_text, on));
@@ -3620,7 +3630,9 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 }
             }
             if moved {
-                dc.PopLayer();
+                if layered {
+                    dc.PopLayer();
+                }
                 let mut cur = Matrix3x2::default();
                 dc.GetTransform(&mut cur);
                 dc.SetTransform(&(Matrix3x2::translation(-fx.dx, -fx.dy) * cur));
@@ -4141,6 +4153,52 @@ fn notif_close_center(margin: f32) -> (f32, f32) {
 }
 
 /// Gambar ikon PBGRA ke `dst` (bitmap dibuat per gambar; panel hanya digambar ulang saat berubah).
+/// Cache kecil berurutan (FIFO) dengan batas jumlah; yang tertua dibuang saat penuh.
+struct Fifo<K, V> {
+    items: Vec<(K, V)>,
+    max: usize,
+}
+
+impl<K: PartialEq, V> Fifo<K, V> {
+    const fn new(max: usize) -> Self {
+        Self {
+            items: Vec::new(),
+            max,
+        }
+    }
+
+    fn get(&self, key: &K) -> Option<&V> {
+        self.items.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.items.len() >= self.max {
+            self.items.remove(0);
+        }
+        self.items.push((key, value));
+    }
+
+    fn clear(&mut self) {
+        self.items.clear();
+    }
+}
+
+/// Kunci bitmap ikon: pemilik piksel (Arc dipegang agar alamatnya tidak dipakai ulang), ukuran, dan
+/// perangkat D2D (bitmap terikat pada perangkat).
+type IconKey = (usize, u32, usize);
+
+type IconEntry = (Arc<[u8]>, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1);
+
+thread_local! {
+    /// Bitmap ikon notifikasi per perangkat; dibuat sekali, bukan tiap frame tiap kartu.
+    static ICON_CACHE: RefCell<Fifo<IconKey, IconEntry>> = const { RefCell::new(Fifo::new(24)) };
+}
+
+/// Lepas bitmap ikon (dipanggil saat panel ditutup supaya memori kembali).
+pub fn release_caches() {
+    ICON_CACHE.with(|c| c.borrow_mut().clear());
+}
+
 unsafe fn draw_icon(
     dc: &ID2D1DeviceContext,
     icon: &crate::system::tray::TrayIcon,
@@ -4154,26 +4212,40 @@ unsafe fn draw_icon(
         D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
     };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-    let props = D2D1_BITMAP_PROPERTIES1 {
-        pixelFormat: D2D1_PIXEL_FORMAT {
-            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-        },
-        dpiX: 96.0,
-        dpiY: 96.0,
-        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-        colorContext: std::mem::ManuallyDrop::new(None),
+    let device = dc.GetDevice()?.as_raw() as usize;
+    let key: IconKey = (
+        Arc::as_ptr(&icon.pixels) as *const u8 as usize,
+        icon.size,
+        device,
+    );
+    let cached = ICON_CACHE.with(|c| c.borrow().get(&key).map(|(_, b)| b.clone()));
+    let bitmap = match cached {
+        Some(b) => b,
+        None => {
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                colorContext: std::mem::ManuallyDrop::new(None),
+            };
+            let size = D2D_SIZE_U {
+                width: icon.size,
+                height: icon.size,
+            };
+            let b = dc.CreateBitmap(
+                size,
+                Some(icon.pixels.as_ptr().cast()),
+                icon.size * 4,
+                &props,
+            )?;
+            ICON_CACHE.with(|c| c.borrow_mut().insert(key, (icon.pixels.clone(), b.clone())));
+            b
+        }
     };
-    let size = D2D_SIZE_U {
-        width: icon.size,
-        height: icon.size,
-    };
-    let bitmap = dc.CreateBitmap(
-        size,
-        Some(icon.pixels.as_ptr().cast()),
-        icon.size * 4,
-        &props,
-    )?;
     dc.DrawBitmap(
         &bitmap,
         Some(&dst),
@@ -4679,6 +4751,25 @@ mod tests {
         );
         assert_eq!(hit(&spec, &l, 100.0, l.rows[2].0 + 10.0, 0.0), None);
         assert!(!spins(&spec));
+    }
+
+    #[test]
+    fn fifo_cache_is_bounded_and_drops_oldest() {
+        let mut c: Fifo<u32, u32> = Fifo::new(3);
+        for i in 0..5 {
+            c.insert(i, i * 10);
+        }
+        assert!(c.get(&0).is_none() && c.get(&1).is_none());
+        assert_eq!(c.get(&4), Some(&40));
+        c.clear();
+        assert!(c.get(&4).is_none());
+    }
+
+    #[test]
+    fn opacity_layer_only_for_visible_fade() {
+        assert!(!opacity_layer_needed(1.0));
+        assert!(opacity_layer_needed(0.5));
+        assert!(opacity_layer_needed(0.0));
     }
 
     #[test]

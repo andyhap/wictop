@@ -427,7 +427,7 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         glass: mat,
         tint,
         text: (ink, if dark { 0.92 } else { 0.88 }),
-        disabled: (ink, 0.30),
+        disabled: crate::tokens::disabled(ink),
         // Kaca Tahoe lebih bening (P2): teks sekunder terang sedikit dipertebal agar terbaca.
         secondary: (
             ink,
@@ -455,6 +455,8 @@ pub struct PanelLook {
     pub tint: (Rgb, f32),
     pub text: (Rgb, f32),
     pub secondary: (Rgb, f32),
+    /// Teks/ikon nonaktif (`tokens::DISABLED_ALPHA`; kontras tinggi: warna GrayText).
+    pub disabled: (Rgb, f32),
     pub separator: (Rgb, f32),
     pub hover: (Rgb, f32),
     /// Biru aksen (0.04, 0.52, 1.0), atau aksen pengguna / kontras tinggi.
@@ -487,6 +489,7 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
             tint: (hc.window, 1.0),
             text: (hc.text, 1.0),
             secondary: (hc.disabled, 1.0),
+            disabled: (hc.disabled, 1.0),
             separator: (hc.text, 1.0),
             hover: (hc.highlight, 0.30),
             accent: hc.highlight,
@@ -522,6 +525,7 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         tint,
         text: (ink, if dark { 0.92 } else { 0.86 }),
         secondary: (ink, secondary_alpha(dark, mat)),
+        disabled: crate::tokens::disabled(ink),
         separator: (ink, if dark { 0.12 } else { 0.10 }),
         hover: (ink, if dark { 0.10 } else { 0.07 }),
         accent,

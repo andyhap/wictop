@@ -1127,8 +1127,14 @@ impl Bar {
                 apply_hidden(&mut config);
                 *self.order.borrow_mut() = load_order(&config.items.order);
                 logo::sync(&config.bar.logo_path);
+                let style_changed = panel_style_changed(&self.config.borrow(), &config);
                 *self.config.borrow_mut() = config;
                 self.apply();
+                if style_changed {
+                    // Look, skala, dan font panel/About ditetapkan saat dibuka: tutup, jangan bangun ulang.
+                    menu::panel::close();
+                    crate::about::close();
+                }
                 pill::reconfigure(self.pill.get(), &self.config.borrow());
             }
             Err(e) => error_box(&e),
@@ -2435,9 +2441,19 @@ impl Bar {
         }
         if area == "ImmersiveColorSet" || action == SPI_SETHIGHCONTRAST {
             self.restyle();
+            self.close_stale_on_theme_change();
         }
         // Zona waktu, jam, atau bahasa (nama hari/bulan) bisa berubah.
         self.tick_clock();
+    }
+
+    /// Tema/warna sistem berubah: panel yang terbuka (kecuali Pusat Kontrol, yang menyegarkan
+    /// dirinya sendiri) dan About masih memakai look lama, jadi ditutup.
+    fn close_stale_on_theme_change(&self) {
+        if close_panel_on_theme_change(menu::panel::open_tag()) {
+            menu::panel::close();
+        }
+        crate::about::close();
     }
 
     fn timer(&self, id: usize) {
@@ -3052,6 +3068,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DWMCOLORIZATIONCOLORCHANGED | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             bar.restyle();
+            bar.close_stale_on_theme_change();
             if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
                 if let Some(cc) = bar.cc_panel.borrow().as_ref() {
                     if let Ok(mut c) = cc.try_borrow_mut() {
@@ -3166,6 +3183,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
+/// Config baru mengubah look/skala/font panel? (gaya, tema, latar, transparansi, atau menu.)
+/// Panel dan About memakai nilai itu sejak dibuka, jadi perubahan ini menutupnya.
+fn panel_style_changed(old: &Config, new: &Config) -> bool {
+    let (a, b) = (&old.appearance, &new.appearance);
+    a.look != b.look
+        || a.theme != b.theme
+        || a.backdrop != b.backdrop
+        || a.color != b.color
+        || a.opacity != b.opacity
+        || a.transparency != b.transparency
+        || a.reduce_transparency != b.reduce_transparency
+        || old.menu != new.menu
+}
+
+/// Perubahan tema sistem: tutup panel terbuka kecuali Pusat Kontrol (ia memuat ulang temanya
+/// sendiri, dan tile Dark Mode-nya memicu perubahan ini).
+fn close_panel_on_theme_change(open_tag: Option<usize>) -> bool {
+    open_tag.is_some_and(|t| t != TAG_CONTROL_CENTER)
+}
+
 #[cfg(test)]
 mod place_tests {
     use super::*;
@@ -3194,5 +3231,35 @@ mod place_tests {
         for r in ["apply", "abn_poschanged", "displaychange"] {
             assert!(!place_is_transition(r), "{r}");
         }
+    }
+
+    #[test]
+    fn panel_style_change_detection() {
+        let base = Config::default();
+        assert!(!panel_style_changed(&base, &Config::default()));
+        let mut c = Config::default();
+        c.appearance.look = crate::config::LookStyle::Tahoe;
+        assert!(panel_style_changed(&base, &c));
+        let mut c = Config::default();
+        c.appearance.theme = if base.appearance.theme == crate::config::Theme::Dark {
+            crate::config::Theme::Light
+        } else {
+            crate::config::Theme::Dark
+        };
+        assert!(panel_style_changed(&base, &c));
+        let mut c = Config::default();
+        c.menu.font_size += 1.0;
+        assert!(panel_style_changed(&base, &c));
+        // Pengaturan bar yang tidak memengaruhi panel tidak menutupnya.
+        let mut c = Config::default();
+        c.bar.height += 4;
+        assert!(!panel_style_changed(&base, &c));
+    }
+
+    #[test]
+    fn theme_change_closes_every_panel_except_control_center() {
+        assert!(!close_panel_on_theme_change(None));
+        assert!(!close_panel_on_theme_change(Some(TAG_CONTROL_CENTER)));
+        assert!(close_panel_on_theme_change(Some(TAG_WIFI)));
     }
 }

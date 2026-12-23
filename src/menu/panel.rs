@@ -392,6 +392,7 @@ pub fn close() {
     if let Some(s) = session {
         finish(s, true);
     }
+    widgets::release_caches();
 }
 
 pub fn is_open() -> bool {

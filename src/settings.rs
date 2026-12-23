@@ -139,6 +139,8 @@ enum Control {
         label: String,
         id: &'static str,
         writes: Vec<(&'static str, &'static str, String)>,
+        /// Nonaktif: digambar redup (`tokens::DISABLED_ALPHA`), tanpa hit/hover/tekan.
+        enabled: bool,
     },
     Autostart {
         on: bool,
@@ -553,7 +555,8 @@ impl State {
             self.animating = true;
             // Detak per vblank layar (mengikuti refresh rate), berhenti begitu animasi selesai.
             self.last_tick = frame::now_ms();
-            frame::start(self.hwnd);
+            // Settings tetap di laju vblank: animasinya berbasis dt dan menggulir bitmap cache yang murah.
+            frame::start_uncapped(self.hwnd);
         }
     }
 
@@ -1103,7 +1106,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                             name: crate::system::imagepick::file_name(&c.bar.logo_path),
                         },
                     },
-                    reset_logo_row(),
+                    reset_logo_row(!c.bar.logo_path.trim().is_empty()),
                     toggle_row(
                         "App Name",
                         "Show the name of the active app",
@@ -1638,6 +1641,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                     label: label.to_string(),
                     id,
                     writes: vec![("clock", "format", next.toml())],
+                    enabled: true,
                 },
             };
             let base = fmt.unwrap_or_default();
@@ -1883,8 +1887,8 @@ fn row_subtitle(row: &SettingRow, fonts: &Fonts, width: f32) -> String {
     }
 }
 
-/// Baris yang mengosongkan logo kustom (kembali ke logo Windows).
-fn reset_logo_row() -> SettingRow {
+/// Baris yang mengosongkan logo kustom (kembali ke logo Windows). Nonaktif bila tidak ada logo kustom.
+fn reset_logo_row(has_custom: bool) -> SettingRow {
     SettingRow {
         title: "Reset Logo",
         subtitle: "Go back to the Windows logo",
@@ -1892,6 +1896,7 @@ fn reset_logo_row() -> SettingRow {
             label: "Reset".to_string(),
             id: "bar.logo_path",
             writes: vec![("bar", "logo_path", "\"\"".to_string())],
+            enabled: has_custom,
         },
     }
 }
@@ -1929,6 +1934,7 @@ fn opt_row(
             label: current.map_or("Custom", |i| table[i].label).to_string(),
             id: key_id(section, key),
             writes: vec![(section, key, table[next].toml.to_string())],
+            enabled: true,
         },
     }
 }
@@ -2415,10 +2421,18 @@ fn draw_content(
                     ctrl_w,
                     CTRL_H,
                 );
-                hits.push(HitItem {
-                    rect: rect(cx, ry, cw, ROW_H),
-                    kind: HitKind::Control(row.control.clone()),
-                });
+                let row_enabled = !matches!(row.control, Control::Choice { enabled: false, .. });
+                if row_enabled {
+                    hits.push(HitItem {
+                        rect: rect(cx, ry, cw, ROW_H),
+                        kind: HitKind::Control(row.control.clone()),
+                    });
+                }
+                let dim = if row_enabled {
+                    1.0
+                } else {
+                    crate::tokens::DISABLED_ALPHA
+                };
 
                 let text_w = (cw - ctrl_w - 3.0 * inner).max(80.0);
                 draw_text(
@@ -2474,13 +2488,20 @@ fn draw_content(
                             Rgb(0, 0, 0)
                         };
                         let base_a = if dark { 0.12 } else { 0.08 };
-                        brush.SetColor(&color(base_rgb, base_a * page_ease));
+                        brush.SetColor(&color(base_rgb, base_a * page_ease * dim));
                         dc.FillRoundedRectangle(&rounded(pr, CTRL_R), &brush);
                         if pulse > 0.01 {
                             brush.SetColor(&color(accent, 0.45 * pulse * page_ease));
                             dc.FillRoundedRectangle(&rounded(pr, CTRL_R), &brush);
                         }
-                        draw_text(dc, &brush, &label, &fonts.pill, pr, text_a);
+                        draw_text(
+                            dc,
+                            &brush,
+                            &label,
+                            &fonts.pill,
+                            pr,
+                            (text_a.0, text_a.1 * dim),
+                        );
                     }
                     Control::LookPicker { .. } => {}
                     Control::OpenConfig => {
@@ -3782,6 +3803,18 @@ mod tests {
             steps as f32 / 180.0 < 0.5,
             "terlalu lambat: {steps} langkah"
         );
+    }
+
+    #[test]
+    fn reset_logo_is_disabled_without_custom_logo() {
+        assert!(matches!(
+            reset_logo_row(false).control,
+            Control::Choice { enabled: false, .. }
+        ));
+        assert!(matches!(
+            reset_logo_row(true).control,
+            Control::Choice { enabled: true, .. }
+        ));
     }
 
     #[test]

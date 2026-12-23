@@ -115,6 +115,13 @@ enum Drag {
 }
 
 const EQUALIZER_MS: u32 = 33;
+
+/// Bentuk region jendela dalam piksel (poligon + strip tepi atas); sama = tak perlu SetWindowRgn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RegionKey {
+    points: Vec<(i32, i32)>,
+    strip: Option<(i32, i32, i32)>,
+}
 const OUTSIDE_MS: u32 = 50;
 
 /// Cara thread lain membangunkan pill.
@@ -157,6 +164,8 @@ struct Pill {
     window: (f32, f32),
     placed: bool,
     region: Option<Shape>,
+    /// Region piksel yang terakhir diterapkan ke jendela.
+    region_key: Option<RegionKey>,
 
     hold: MediaHold,
     /// Lagu terakhir yang diketahui; tetap ada selama masa tahan musik.
@@ -297,6 +306,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             window: sizes.window(bar),
             placed: false,
             region: None,
+            region_key: None,
             hold: MediaHold::default(),
             track: None,
             live: false,
@@ -1304,6 +1314,22 @@ impl Pill {
                 .map(|&(x, y)| POINT { x: px(x), y: px(y) })
                 .collect()
         };
+        // Ujung telinga di baris piksel teratas lebih tipis dari setengah piksel, jadi tidak
+        // masuk poligon; tanpa strip ini tepi halusnya terpotong.
+        let strip = (points.len() >= 3 && shape.top <= 0.01).then(|| {
+            let o = grown.resolve(self.cx());
+            (px(o.left), px(o.right), px(1.0).max(1))
+        });
+        // Bentuk pegas merayap di bawah 1 piksel; region dalam piksel yang sama tidak perlu
+        // diterapkan ulang (SetWindowRgn memaksa DWM menyusun ulang jendela).
+        let key = RegionKey {
+            points: points.iter().map(|p| (p.x, p.y)).collect(),
+            strip,
+        };
+        if self.region_key.as_ref() == Some(&key) {
+            return;
+        }
+        self.region_key = Some(key);
         // SAFETY: region diserahkan ke sistem setelah SetWindowRgn; region bantu dihapus sendiri.
         unsafe {
             let region = if points.len() >= 3 {
@@ -1311,11 +1337,8 @@ impl Pill {
             } else {
                 CreateRectRgn(0, 0, 0, 0)
             };
-            // Ujung telinga di baris piksel teratas lebih tipis dari setengah piksel, jadi tidak
-            // masuk poligon; tanpa strip ini tepi halusnya terpotong.
-            if points.len() >= 3 && shape.top <= 0.01 {
-                let o = grown.resolve(self.cx());
-                let strip = CreateRectRgn(px(o.left), 0, px(o.right), px(1.0).max(1));
+            if let Some((left, right, height)) = strip {
+                let strip = CreateRectRgn(left, 0, right, height);
                 CombineRgn(Some(region), Some(region), Some(strip), RGN_OR);
                 let _ = DeleteObject(strip.into());
             }
@@ -1949,7 +1972,24 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 #[cfg(test)]
 mod z_tests {
-    use super::sits_above;
+    #[test]
+    fn region_key_equal_for_same_pixels_and_differs_on_any_change() {
+        let a = RegionKey {
+            points: vec![(0, 0), (10, 0), (10, 5)],
+            strip: Some((0, 10, 1)),
+        };
+        assert_eq!(a, a.clone());
+        let mut b = a.clone();
+        b.points[2] = (10, 6);
+        assert_ne!(a, b);
+        let c = RegionKey {
+            strip: None,
+            ..a.clone()
+        };
+        assert_ne!(a, c);
+    }
+
+    use super::{sits_above, RegionKey};
     use windows::Win32::Foundation::HWND;
 
     fn h(n: usize) -> HWND {

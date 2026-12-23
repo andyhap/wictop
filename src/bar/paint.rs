@@ -888,7 +888,7 @@ impl Painter<'_> {
                 self.dc.DrawRoundedRectangle(
                     &rounded(rect(cx - 7.35, y - 2.7, 14.7, 5.4), 2.7),
                     &self.brush,
-                    1.3,
+                    crate::tokens::ICON_STROKE,
                     None,
                 );
                 self.dc.FillEllipse(
@@ -904,8 +904,8 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Ikon robot AI sederhana: kepala kotak membulat bergaris, dua mata, antena kecil. Gaya garis
-    /// 1.3 pt sama dengan ikon Control Center; warna ikut teks bar (terang/gelap).
+    /// Ikon robot AI sederhana: kepala kotak membulat bergaris, dua mata, antena kecil. Garis
+    /// `ICON_STROKE` sama dengan ikon bar lain; warna ikut teks bar (terang/gelap).
     fn ai_robot(&self, cx: f32, cy: f32) -> Result<()> {
         let (cx, cy) = (self.snap(cx), self.snap(cy + 0.5));
         let caps = self.round_caps()?;
@@ -915,14 +915,14 @@ impl Painter<'_> {
             self.dc.DrawRoundedRectangle(
                 &rounded(rect(cx - 6.0, cy - 3.2, 12.0, 9.4), 2.6),
                 &self.brush,
-                1.3,
+                crate::tokens::ICON_STROKE,
                 None,
             );
             self.dc.DrawLine(
                 point(cx, cy - 3.2),
                 point(cx, cy - 5.6),
                 &self.brush,
-                1.3,
+                crate::tokens::ICON_STROKE,
                 &caps,
             );
             for (x, y, r) in [
@@ -981,7 +981,8 @@ impl Painter<'_> {
                 } else {
                     dim
                 });
-                self.dc.DrawGeometry(&path, &self.brush, 1.7, &caps);
+                self.dc
+                    .DrawGeometry(&path, &self.brush, crate::tokens::ICON_STROKE, &caps);
             }
             if offline {
                 self.fg(1.0);
@@ -989,7 +990,7 @@ impl Painter<'_> {
                     point(cx - 6.0, base - 10.5),
                     point(cx + 6.0, base + 0.5),
                     &self.brush,
-                    1.5,
+                    crate::tokens::ICON_STROKE,
                     &caps,
                 );
             }
@@ -1393,6 +1394,75 @@ mod startup_tests {
                 dc.PopAxisAlignedClip();
             }
         });
+    }
+
+    /// Bar utama dengan semua ikon pada DPI 100/125/150 (gelap lalu terang), ke PNG, untuk
+    /// memeriksa ketebalan garis ikon: `./build.sh test --release -- --ignored render_bar_icon_dpi`
+    #[test]
+    #[ignore]
+    fn render_bar_icon_dpi() {
+        let config = Config::default();
+        let fonts = Fonts::new(&config).expect("font");
+        let v = view(true);
+        let scales = [1.0f32, 1.25, 1.5];
+        let (w, h, row_h) = (900.0f32, 28.0f32, 42u32);
+        crate::testutil::render_png(
+            "wictop-bar-icon-dpi.png",
+            (w * 1.5) as u32,
+            row_h * 6,
+            |dc| unsafe {
+                for (i, (dark, scale)) in [true, false]
+                    .iter()
+                    .flat_map(|d| scales.iter().map(move |s| (*d, *s)))
+                    .enumerate()
+                {
+                    let (bg, ink) = if dark {
+                        (Rgb(34, 36, 44), Rgb(245, 245, 245))
+                    } else {
+                        (Rgb(226, 228, 232), Rgb(20, 20, 20))
+                    };
+                    let look = BarLook {
+                        material: crate::theme::Material::Solid,
+                        dark,
+                        fill: (bg, 1.0),
+                        text: (ink, 1.0),
+                        border: (Rgb(0, 0, 0), 0.0),
+                        highlight: 0.2,
+                        capsule: false,
+                    };
+                    let slots = slots_for(&fonts, &config, &v, w);
+                    let frame = Frame {
+                        config: &config,
+                        look: &look,
+                        view: &v,
+                        slots: &slots,
+                        open: None,
+                        dragging: None,
+                        width: w,
+                        height: h,
+                        scale,
+                        clock_in_notch: false,
+                    };
+                    let mut base = Matrix3x2::default();
+                    dc.GetTransform(&mut base);
+                    let top = (i as u32 * row_h) as f32;
+                    dc.PushAxisAlignedClip(
+                        &rect(0.0, top, w * 1.5, row_h as f32),
+                        windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    );
+                    dc.SetTransform(&Matrix3x2 {
+                        M11: scale,
+                        M22: scale,
+                        M31: 0.0,
+                        M32: top,
+                        ..Default::default()
+                    });
+                    let _ = paint(dc, &fonts, &frame);
+                    dc.SetTransform(&base);
+                    dc.PopAxisAlignedClip();
+                }
+            },
+        );
     }
 
     /// Ikon robot AI di bar (terang/gelap, tanpa dan dengan kapsul Tahoe), ke PNG.

@@ -245,6 +245,7 @@ fn notice(id: u32, app: &str, title: &str, body: &str, mins: i64) -> NoticeItem 
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
     NoticeItem {
+        key: Default::default(),
         id,
         app: app.into(),
         title: title.into(),

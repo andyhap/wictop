@@ -29,6 +29,23 @@ pub const DANGER: Rgb = Rgb(255, 69, 58);
 /// Peringatan (oranye sistem).
 pub const WARN: Rgb = Rgb(255, 159, 10);
 
+// ---- Ikon bar ----
+
+/// Tebal garis ikon vektor bar (Control Center, AI, Wi-Fi). Baterai (garis tepi 1.0 redup, bentuk
+/// wadah) dan tepi sorotan item (0.8) berperan lain dan tidak memakainya.
+pub const ICON_STROKE: f32 = 1.5;
+
+// ---- Disabled ----
+
+/// Opasitas teks/ikon/kontrol yang nonaktif (semua permukaan). Nonaktif juga berarti tanpa
+/// hover/tekan dan tanpa hit (kursor tetap panah).
+pub const DISABLED_ALPHA: f32 = 0.35;
+
+/// Warna (ink, alpha) untuk teks/ikon nonaktif.
+pub fn disabled(ink: Rgb) -> (Rgb, f32) {
+    (ink, DISABLED_ALPHA)
+}
+
 // ---- Skala font panel (pt, dihitung dari ukuran dasar menu) ----
 
 /// Lantai ukuran font teks sekunder di panel (pt); tidak ada teks sekunder yang lebih kecil.
@@ -91,6 +108,14 @@ mod tests {
         assert_eq!(heading(b), 14.0);
         assert_eq!(heading_large(b), 16.0);
         assert_eq!(stat(b), 20.0);
+    }
+
+    #[test]
+    fn disabled_policy_is_dimmer_than_secondary_text() {
+        let (c, a) = disabled(Rgb(10, 20, 30));
+        assert_eq!((c.0, c.1, c.2), (10, 20, 30));
+        assert_eq!(a, DISABLED_ALPHA);
+        assert!((0.3..=0.4).contains(&a));
     }
 
     #[test]

@@ -17,6 +17,19 @@ pub const LEAVE_MS: f64 = 160.0;
 pub const LEAVE_SLIDE: f32 = 36.0;
 /// Jeda antar kartu saat beberapa kartu keluar bersamaan (Clear).
 pub const LEAVE_STEP_MS: f64 = 30.0;
+/// Total jeda bertahap (ms) yang diizinkan antar baris pertama dan terakhir pada transisi
+/// halaman; dengan banyak baris, langkah antar-baris mengecil agar animasi tidak memanjang.
+pub const STAGGER_TOTAL_MS: f64 = 240.0;
+
+/// Langkah efektif antar baris untuk `n` baris yang bergantian: `step` bila totalnya muat
+/// dalam `STAGGER_TOTAL_MS`, kalau tidak dikecilkan.
+pub fn stagger_step(step: f64, n: usize) -> f64 {
+    if n <= 1 {
+        step
+    } else {
+        step.min(STAGGER_TOTAL_MS / (n - 1) as f64)
+    }
+}
 /// Baris di bawah kartu yang keluar mulai naik sesudah jeda ini.
 pub const CLOSE_GAP_MS: f64 = 80.0;
 /// Umpan balik tekan: waktu menuju/dari tekan penuh.
@@ -305,6 +318,12 @@ pub fn plan_transition(old: &[KeyedRow], new: &[KeyedRow]) -> Transition {
         }
         found.push(m);
     }
+    let leave_n = matched.iter().filter(|m| !**m).count();
+    let enter_n = found.iter().filter(|m| m.is_none()).count();
+    let (leave_step, enter_step) = (
+        stagger_step(LEAVE_STEP_MS, leave_n),
+        stagger_step(ENTER_STEP_MS, enter_n),
+    );
     let leaving: Vec<LeaveAnim> = matched
         .iter()
         .enumerate()
@@ -312,7 +331,7 @@ pub fn plan_transition(old: &[KeyedRow], new: &[KeyedRow]) -> Transition {
         .enumerate()
         .map(|(n, (i, _))| LeaveAnim {
             old_index: i,
-            delay: n as f64 * LEAVE_STEP_MS,
+            delay: n as f64 * leave_step,
             dur: LEAVE_MS,
             slide: LEAVE_SLIDE,
         })
@@ -336,7 +355,7 @@ pub fn plan_transition(old: &[KeyedRow], new: &[KeyedRow]) -> Transition {
             },
             None => {
                 let a = RowAnim {
-                    delay: rise_after + entering as f64 * ENTER_STEP_MS,
+                    delay: rise_after + entering as f64 * enter_step,
                     dur: MOVE_MS,
                     dy0: ENTER_RISE,
                     alpha0: 0.0,
@@ -413,6 +432,31 @@ pub fn needs_repaint<T: PartialEq>(current: &T, next: &T) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stagger_step_shrinks_so_total_stays_bounded() {
+        assert_eq!(stagger_step(28.0, 0), 28.0);
+        assert_eq!(stagger_step(28.0, 1), 28.0);
+        assert_eq!(stagger_step(28.0, 5), 28.0);
+        for n in [9usize, 13, 20, 50] {
+            let step = stagger_step(28.0, n);
+            assert!(step * (n - 1) as f64 <= STAGGER_TOTAL_MS + 1e-9);
+            assert!(step <= 28.0);
+        }
+        assert!(stagger_step(30.0, 20) < 30.0);
+    }
+
+    #[test]
+    fn many_new_rows_enter_within_the_stagger_budget() {
+        let old: Vec<KeyedRow> = Vec::new();
+        let new: Vec<KeyedRow> = (0..20u64)
+            .map(|i| (i, (i as f32 * 60.0, i as f32 * 60.0 + 55.0)))
+            .collect();
+        let t = plan_transition(&old, &new);
+        let last = t.rows.iter().map(|r| r.delay).fold(0.0, f64::max);
+        assert!(last <= STAGGER_TOTAL_MS + 1e-6, "{last}");
+        assert_eq!(t.rows[0].delay, 0.0);
+    }
 
     #[test]
     fn enter_is_staggered_rises_and_fades_in() {

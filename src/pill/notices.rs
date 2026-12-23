@@ -29,9 +29,85 @@ pub enum NoticeAccess {
     Denied,
 }
 
+/// Kunci stabil sebuah notifikasi: Id Windows (bisa dipakai ulang), waktu pembuatan, dan hash
+/// identitas aplikasi (bukan nama). Dua notifikasi berbeda hampir pasti punya kunci berbeda.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct NoticeKey {
+    pub id: u32,
+    pub time: i64,
+    pub app: u64,
+}
+
+/// Batas atas himpunan kunci yang sudah dibersihkan pengguna.
+const DISMISSED_MAX: usize = 2000;
+/// Kunci dibuang setelah sekian bacaan berturut-turut tidak lagi muncul di daftar Windows.
+const DISMISSED_PRUNE_AFTER: u32 = 3;
+
+/// Notifikasi yang sudah dibersihkan pengguna (hanya di RAM). Windows kadang tetap menyimpannya
+/// (Clear/Remove gagal diam-diam), jadi setiap bacaan disaring dengan himpunan ini.
+#[derive(Default)]
+pub struct Dismissed {
+    /// Kunci -> jumlah bacaan berturut-turut tanpa kunci itu.
+    missed: HashMap<NoticeKey, u32>,
+    /// Urutan masuk, untuk membuang yang tertua saat penuh.
+    order: std::collections::VecDeque<NoticeKey>,
+}
+
+impl Dismissed {
+    pub fn add(&mut self, key: NoticeKey) {
+        if self.missed.insert(key, 0).is_none() {
+            self.order.push_back(key);
+            while self.order.len() > DISMISSED_MAX {
+                if let Some(old) = self.order.pop_front() {
+                    self.missed.remove(&old);
+                }
+            }
+        }
+    }
+
+    pub fn contains(&self, key: &NoticeKey) -> bool {
+        self.missed.contains_key(key)
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.missed.len()
+    }
+
+    /// Setelah satu bacaan: `present` = kunci semua notifikasi yang Windows kembalikan. Kunci yang
+    /// sudah beberapa bacaan tidak ada lagi dibuang (Windows benar-benar menghapusnya).
+    pub fn prune(&mut self, present: &HashSet<NoticeKey>) {
+        let mut gone = Vec::new();
+        for (key, missed) in self.missed.iter_mut() {
+            if present.contains(key) {
+                *missed = 0;
+            } else {
+                *missed += 1;
+                if *missed >= DISMISSED_PRUNE_AFTER {
+                    gone.push(*key);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            for key in &gone {
+                self.missed.remove(key);
+            }
+            self.order.retain(|k| self.missed.contains_key(k));
+        }
+    }
+}
+
+static DISMISSED: Mutex<Option<Dismissed>> = Mutex::new(None);
+
+fn with_dismissed<R>(f: impl FnOnce(&mut Dismissed) -> R) -> Option<R> {
+    let mut g = DISMISSED.lock().ok()?;
+    Some(f(g.get_or_insert_with(Dismissed::default)))
+}
+
 /// Satu entri notifikasi lengkap untuk Notification Center.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoticeItem {
+    pub key: NoticeKey,
     pub id: u32,
     pub app: String,
     pub title: String,
@@ -122,6 +198,14 @@ pub fn snapshot() -> NoticeSnapshot {
 /// Hapus satu notifikasi dari Windows Action Center secara asinkron.
 pub fn dismiss(id: u32) {
     if let Ok(mut g) = SNAPSHOT.lock() {
+        // Ingat kuncinya dulu: bacaan berikutnya menyaring yang sudah dibersihkan.
+        let keys: Vec<NoticeKey> = g
+            .items
+            .iter()
+            .filter(|n| n.id == id)
+            .map(|n| n.key)
+            .collect();
+        with_dismissed(|d| keys.into_iter().for_each(|k| d.add(k)));
         g.items.retain(|n| n.id != id);
     }
     let _ = std::thread::Builder::new()
@@ -137,9 +221,24 @@ pub fn dismiss(id: u32) {
         });
 }
 
+/// Rencana cadangan Clear: ClearNotifications bisa gagal (ERROR_NOT_FOUND) sementara Windows
+/// tetap menyimpan semuanya; hanya bila gagal, hapus satu per satu semua id snapshot.
+/// Fungsi murni (tanpa WinRT) agar bisa diuji.
+fn clear_fallback_plan(clear_ok: bool, ids: &[u32]) -> Vec<u32> {
+    if clear_ok {
+        Vec::new()
+    } else {
+        ids.to_vec()
+    }
+}
+
 /// Hapus semua notifikasi dari Windows Action Center secara asinkron.
 pub fn clear_all() {
+    let mut ids: Vec<u32> = Vec::new();
     if let Ok(mut g) = SNAPSHOT.lock() {
+        // Ingat kunci semuanya dulu: bacaan berikutnya menyaring yang sudah dibersihkan.
+        ids = g.items.iter().map(|n| n.id).collect();
+        with_dismissed(|d| g.items.iter().for_each(|n| d.add(n.key)));
         g.items.clear();
     }
     let _ = std::thread::Builder::new()
@@ -150,7 +249,12 @@ pub fn clear_all() {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
             if let Ok(listener) = Listener::Current() {
-                let _ = listener.ClearNotifications();
+                let r = listener.ClearNotifications();
+                // ClearNotifications bisa gagal (ERROR_NOT_FOUND) sementara Windows tetap menyimpan
+                // semuanya; kalau begitu hapus satu per satu.
+                for id in clear_fallback_plan(r.is_ok(), &ids) {
+                    let _ = listener.RemoveNotification(id);
+                }
             }
         });
 }
@@ -263,6 +367,12 @@ impl Notices {
                         .iter()
                         .filter_map(|n| read_item(n, WANT_LOGOS.load(Ordering::Relaxed)))
                         .collect();
+                    // Saring yang sudah dibersihkan pengguna walau Windows masih menyimpannya.
+                    let present: HashSet<NoticeKey> = all.iter().filter_map(key_of).collect();
+                    with_dismissed(|d| {
+                        d.prune(&present);
+                        items.retain(|i| !d.contains(&i.key));
+                    });
                     items.sort_by_key(|a| std::cmp::Reverse(a.time));
                     if let Ok(mut g) = SNAPSHOT.lock() {
                         g.access = NoticeAccess::Allowed;
@@ -337,9 +447,25 @@ fn read(n: &UserNotification) -> Result<Notice> {
     })
 }
 
-fn read_item(n: &UserNotification, with_logo: bool) -> Option<NoticeItem> {
+/// Kunci stabil dari notifikasi Windows.
+fn key_of(n: &UserNotification) -> Option<NoticeKey> {
+    use std::hash::{Hash, Hasher};
     let id = n.Id().ok()?;
     let time = n.CreationTime().map(|t| t.UniversalTime).unwrap_or(0);
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Ok(aumid) = n.AppInfo().and_then(|a| a.AppUserModelId()) {
+        aumid.to_string().hash(&mut hasher);
+    }
+    Some(NoticeKey {
+        id,
+        time,
+        app: hasher.finish(),
+    })
+}
+
+fn read_item(n: &UserNotification, with_logo: bool) -> Option<NoticeItem> {
+    let key = key_of(n)?;
+    let (id, time) = (key.id, key.time);
     let app = n
         .AppInfo()
         .and_then(|a| a.DisplayInfo()?.DisplayName())
@@ -364,6 +490,7 @@ fn read_item(n: &UserNotification, with_logo: bool) -> Option<NoticeItem> {
     };
     let icon = if with_logo { logo(n, &app) } else { None };
     Some(NoticeItem {
+        key,
         id,
         app,
         title,
@@ -371,6 +498,90 @@ fn read_item(n: &UserNotification, with_logo: bool) -> Option<NoticeItem> {
         time,
         icon,
     })
+}
+
+#[cfg(test)]
+mod dismissed_tests {
+    use super::*;
+
+    fn k(id: u32, time: i64) -> NoticeKey {
+        NoticeKey { id, time, app: 7 }
+    }
+
+    #[test]
+    fn clear_fallback_runs_only_when_clear_failed() {
+        assert!(clear_fallback_plan(true, &[1, 2, 3]).is_empty());
+        assert_eq!(clear_fallback_plan(false, &[7, 3, 9]), vec![7, 3, 9]);
+        assert!(clear_fallback_plan(false, &[]).is_empty());
+    }
+
+    #[test]
+    fn dismissed_key_is_filtered_but_new_ones_pass() {
+        let mut d = Dismissed::default();
+        d.add(k(1, 100));
+        d.add(k(2, 200));
+        assert!(d.contains(&k(1, 100)) && d.contains(&k(2, 200)));
+        assert!(!d.contains(&k(3, 300)));
+    }
+
+    #[test]
+    fn reused_id_with_new_creation_time_passes() {
+        let mut d = Dismissed::default();
+        d.add(k(1, 100));
+        assert!(!d.contains(&k(1, 999)));
+        // Aplikasi lain dengan Id dan waktu sama juga tidak ikut tersaring.
+        assert!(!d.contains(&NoticeKey {
+            app: 8,
+            ..k(1, 100)
+        }));
+    }
+
+    #[test]
+    fn keys_gone_from_windows_are_pruned_after_a_few_reads() {
+        let mut d = Dismissed::default();
+        d.add(k(1, 100));
+        d.add(k(2, 200));
+        let only_two: HashSet<NoticeKey> = [k(2, 200)].into_iter().collect();
+        for _ in 0..DISMISSED_PRUNE_AFTER - 1 {
+            d.prune(&only_two);
+            assert!(d.contains(&k(1, 100)), "belum waktunya dibuang");
+        }
+        d.prune(&only_two);
+        assert!(!d.contains(&k(1, 100)));
+        assert!(
+            d.contains(&k(2, 200)),
+            "yang masih ada di Windows tetap disaring"
+        );
+        assert_eq!(d.len(), 1);
+    }
+
+    #[test]
+    fn reappearing_key_resets_its_miss_counter() {
+        let mut d = Dismissed::default();
+        d.add(k(1, 100));
+        let none = HashSet::new();
+        let with: HashSet<NoticeKey> = [k(1, 100)].into_iter().collect();
+        d.prune(&none);
+        d.prune(&none);
+        d.prune(&with);
+        d.prune(&none);
+        d.prune(&none);
+        assert!(d.contains(&k(1, 100)));
+    }
+
+    #[test]
+    fn set_size_is_capped_dropping_oldest() {
+        let mut d = Dismissed::default();
+        for i in 0..(DISMISSED_MAX as u32 + 50) {
+            d.add(k(i, i64::from(i)));
+        }
+        assert_eq!(d.len(), DISMISSED_MAX);
+        assert!(!d.contains(&k(0, 0)));
+        assert!(d.contains(&k(DISMISSED_MAX as u32 + 49, DISMISSED_MAX as i64 + 49)));
+        // Menambah kunci yang sama dua kali tidak menggandakan.
+        d.add(k(60, 60));
+        assert_eq!(d.len(), DISMISSED_MAX);
+    }
 }
 
 #[cfg(test)]

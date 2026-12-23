@@ -21,6 +21,20 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, RegisterWindowMessag
 
 /// Jarak minimum antar-detak (batas ~500 Hz) bila vblank kembali terlalu cepat (layar mati, dsb.).
 const MIN_INTERVAL: Duration = Duration::from_millis(2);
+/// Batas laju frame animasi konten (fps). Layar 180 Hz menggambar ulang panel/pill 180x per detik
+/// tanpa batas ini (GPU wictop 25-56% saat animasi); animasi memakai jam nyata sehingga batas
+/// tidak membuat gerak melompat. Animasi Composition (DWM) tidak terpengaruh.
+pub const MAX_FPS: u32 = 60;
+
+/// Berapa vblank per satu frame agar laju ≤ `cap_fps`: bilangan bulat terdekat dari
+/// refresh/cap, minimal 1 (180 Hz/60 = 3; 144 Hz/60 = 2 -> 72 fps; 60 Hz/60 = 1; cap 0 = 1).
+pub fn vblanks_per_frame(period_ms: f64, cap_fps: u32) -> u32 {
+    if cap_fps == 0 || period_ms <= 0.0 {
+        return 1;
+    }
+    ((1000.0 / (period_ms * f64::from(cap_fps))).round() as u32).max(1)
+}
+
 /// Detak cadangan bila vblank dan DwmFlush sama-sama gagal.
 const FALLBACK: Duration = Duration::from_millis(16);
 
@@ -29,6 +43,10 @@ struct Sub {
     pending: bool,
     /// Sejak kapan `pending` (untuk membuang pelanggan yang tak pernah membalas).
     since: Instant,
+    /// Kena batas fps (Settings tidak: ia menggulir bitmap cache yang murah).
+    capped: bool,
+    /// Vblank sejak frame terakhir dikirim ke pelanggan ini.
+    skipped: u32,
 }
 
 static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -85,6 +103,15 @@ pub fn step(last: &mut f64) -> f32 {
 
 /// Mulai menerima `message()` tiap frame layar. Aman dipanggil berulang.
 pub fn start(hwnd: HWND) {
+    start_with(hwnd, true);
+}
+
+/// Seperti [`start`] tetapi tanpa batas fps (hanya untuk animasi yang murah, mis. gulir Settings).
+pub fn start_uncapped(hwnd: HWND) {
+    start_with(hwnd, false);
+}
+
+fn start_with(hwnd: HWND, capped: bool) {
     let c = clock();
     let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
     if !subs.iter().any(|s| s.hwnd == hwnd.0 as isize) {
@@ -92,6 +119,8 @@ pub fn start(hwnd: HWND) {
             hwnd: hwnd.0 as isize,
             pending: false,
             since: Instant::now(),
+            capped,
+            skipped: 0,
         });
     }
     c.wake.notify_one();
@@ -137,6 +166,9 @@ fn run() {
     let msg = message();
     let mut vblank = VBlank::default();
     let mut last = Instant::now();
+    // Periode vblank terukur (ms).
+    let mut period_ms = 0.0f64;
+    let mut last_vblank = Instant::now();
     loop {
         let monitor = {
             let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
@@ -150,6 +182,18 @@ fn run() {
             unsafe { MonitorFromWindow(HWND(subs[0].hwnd as *mut _), MONITOR_DEFAULTTOPRIMARY) }
         };
         vblank.wait(monitor);
+        // Ukur periode vblank; pelanggan yang kena batas fps melewati sebagian vblank di bawah.
+        let vb = Instant::now();
+        let dt = vb.duration_since(last_vblank).as_secs_f64() * 1000.0;
+        last_vblank = vb;
+        if dt > 0.5 && dt < 40.0 {
+            period_ms = if period_ms == 0.0 {
+                dt
+            } else {
+                0.9 * period_ms + 0.1 * dt
+            };
+        }
+        let per_frame = vblanks_per_frame(period_ms, MAX_FPS);
         let since = last.elapsed();
         if since < MIN_INTERVAL {
             std::thread::sleep(MIN_INTERVAL - since);
@@ -162,6 +206,13 @@ fn run() {
                     return false;
                 }
                 return true;
+            }
+            if s.capped {
+                s.skipped += 1;
+                if s.skipped < per_frame {
+                    return true;
+                }
+                s.skipped = 0;
             }
             // SAFETY: PostMessage ke HWND yang mungkin sudah mati hanya gagal.
             let posted =
@@ -246,6 +297,18 @@ impl VBlank {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    #[test]
+    fn frame_cap_skips_vblanks_by_refresh_rate() {
+        use super::vblanks_per_frame as n;
+        assert_eq!(n(1000.0 / 180.0, 60), 3);
+        assert_eq!(n(1000.0 / 144.0, 60), 2);
+        assert_eq!(n(1000.0 / 60.0, 60), 1);
+        assert_eq!(n(1000.0 / 30.0, 60), 1);
+        assert_eq!(n(1000.0 / 180.0, 0), 1);
+        assert_eq!(n(0.0, 60), 1);
+        assert_eq!(n(1000.0 / 180.0, 90), 2);
+    }
 
     #[test]
     fn idle_only_when_every_subscriber_is_waiting() {

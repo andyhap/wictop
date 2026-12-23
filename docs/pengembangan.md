@@ -56,6 +56,20 @@ jadi pratinjau kaca hanya perkiraan.
 - Radius, warna status (bahaya/peringatan), dan ukuran font panel diambil dari `src/tokens.rs`; jangan menulis
   literal baru di tempat lain. Helper `rect`/`rounded` ada di `src/ui_util.rs`, jangan disalin per berkas.
 
+## Performa animasi
+
+- **Batas frame** (`frame.rs`): animasi konten (panel, pill, bar, alert) dibatasi 60 fps. Jam frame mengukur
+  periode vblank dan melewati vblank per pelanggan (`vblanks_per_frame`: 180 Hz = tiap 3, 144 Hz = tiap 2,
+  60 Hz = tiap 1). Settings tidak dibatasi (`start_uncapped`, gulir bitmap cache). Semua animasi memakai
+  waktu nyata, jadi gerak tidak melompat. Animasi buka/tutup panel memakai Composition (DWM), tidak terpengaruh.
+  Batas = konstanta `MAX_FPS` (60) di `frame.rs`.
+- **Notch**: `SetWindowRgn` hanya dipanggil bila region piksel berubah (`RegionKey`), bukan tiap frame.
+- **Notification Center**: bitmap ikon di-cache per perangkat (FIFO 24, dilepas saat panel ditutup); lapisan
+  opasitas dilewati bila alpha penuh; jeda bertahap antar baris dikecilkan agar total ≤ 240 ms
+  (`anim::stagger_step`).
+- Mengukur: tidak ada logger bawaan. Pakai counter GPU per-pid (Task Manager atau counter performa
+  "GPU Engine" per proses wictop) sambil membuka panel/notch, lalu bandingkan sebelum dan sesudah.
+
 ## Cara menambah
 
 - **Kunci config**: `src/config.rs` (field + `Default`) → `config.toml` (nilai bawaan + komentar) →

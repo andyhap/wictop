@@ -95,3 +95,20 @@ dipakai juga oleh Settings, About, dan panel bar. Opasitas teks tetap di `theme.
 Helper gambar `rect`, `rounded`, `rounded_clamped` ada di `src/ui_util.rs`. `rounded` memakai radius apa
 adanya (Settings, About, alert); `rounded_clamped` menjepit radius ke setengah sisi terpendek (bar, menu,
 panel, pill, liquid). Dua varian itu berbeda semantik dan sengaja tidak digabung.
+
+### Nonaktif dan ikon bar
+
+- `tokens::DISABLED_ALPHA` (0,35) dan `tokens::disabled(ink)` adalah satu kebijakan teks/ikon nonaktif.
+  `PanelLook.disabled` (panel) dan `MenuLook.disabled` (dropdown) berasal darinya; kontras tinggi memakai
+  GrayText penuh. Nonaktif berarti tanpa hover/tekan/hit. Dipakai: item menu, tombol OK panel (memudar ke
+  `disabled`), ikon kanan slider, dan baris "Reset Logo" di Settings saat belum ada logo kustom
+  (`Control::Choice.enabled`).
+- `tokens::ICON_STROKE` (1,5) adalah tebal garis ikon vektor bar (Control Center, AI, Wi-Fi). Garis tepi
+  baterai (1,0, redup) dan tepi sorotan item (0,8) berbeda peran dan tidak memakainya.
+
+### Panel dan About saat tema/gaya berubah
+
+Look, skala, dan font panel/About ditetapkan saat dibuka. Karena itu bar menutupnya (tidak membangun ulang):
+`reload()` menutup panel dan About bila `panel_style_changed` (gaya, tema, latar, transparansi, atau menu
+berubah); perubahan tema/warna sistem menutup panel kecuali Pusat Kontrol (yang menyegarkan diri) dan About;
+DPI/layar sudah menutup panel sebelumnya.
