@@ -53,6 +53,8 @@ jadi pratinjau kaca hanya perkiraan.
 - Jangan mencatat nama perangkat, alamat, PIN, password, SSID, atau teks pencarian.
 - Jangan menyentuh taskbar/dock bawah; AppBar dilepas di setiap jalur keluar.
 - Komentar kode berbahasa Indonesia; teks UI Settings berbahasa Inggris tanpa istilah teknis.
+- Radius, warna status (bahaya/peringatan), dan ukuran font panel diambil dari `src/tokens.rs`; jangan menulis
+  literal baru di tempat lain. Helper `rect`/`rounded` ada di `src/ui_util.rs`, jangan disalin per berkas.
 
 ## Cara menambah
 

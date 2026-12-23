@@ -15,11 +15,12 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D1_GRADIENT_STO
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1LinearGradientBrush, ID2D1RenderTarget,
     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
 };
 use windows_numerics::Vector2;
 
 use crate::theme::GlassMaterial;
+use crate::ui_util::rounded_clamped as rr;
 
 /// Kekuatan lapisan kaca per gaya.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,18 +86,6 @@ impl Recipe {
 /// Lebar pita bevel (pt) dan jumlah cincinnya.
 const BEVEL_WIDTH: f32 = 9.0;
 const BEVEL_RINGS: usize = 9;
-
-fn rr(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    let radius = radius
-        .min((r.bottom - r.top) / 2.0)
-        .min((r.right - r.left) / 2.0)
-        .max(0.0);
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
-    }
-}
 
 fn inset(r: D2D_RECT_F, d: f32) -> D2D_RECT_F {
     D2D_RECT_F {

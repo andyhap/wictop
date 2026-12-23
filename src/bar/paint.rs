@@ -40,6 +40,7 @@ use super::volume::{self, Speaker};
 use crate::config::{Config, Logo, Rgb};
 use crate::render::{color, font_family};
 use crate::theme::BarLook;
+use crate::ui_util::{rect, rounded_clamped as rounded};
 
 /// Ukuran huruf ikon dan lebar isi item status.
 const ICON_SIZE: f32 = 15.0;
@@ -379,27 +380,6 @@ pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    let radius = radius
-        .min((r.bottom - r.top) / 2.0)
-        .min((r.right - r.left) / 2.0)
-        .max(0.0);
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
-    }
 }
 
 fn point(x: f32, y: f32) -> Vector2 {

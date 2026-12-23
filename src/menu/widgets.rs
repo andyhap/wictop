@@ -8,7 +8,7 @@ use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -25,6 +25,8 @@ use super::anim::RowFx;
 use crate::config::Rgb;
 use crate::render::{color, font_family};
 use crate::theme::{GlassMaterial, PanelLook};
+use crate::tokens;
+use crate::ui_util::{rect, rounded_clamped as rounded};
 
 const WHITE_RGB: Rgb = Rgb(255, 255, 255);
 
@@ -37,7 +39,7 @@ pub const SLIDER_H: f32 = 28.0;
 pub const LABELED_SLIDER_H: f32 = 30.0;
 pub const CIRCLE_ROW_H: f32 = 32.0;
 pub const HOVER_INSET: f32 = 6.0;
-pub const HOVER_RADIUS: f32 = 6.0;
+pub const HOVER_RADIUS: f32 = tokens::HOVER_R;
 pub const TOGGLE_W: f32 = 38.0;
 pub const TOGGLE_H: f32 = 22.0;
 pub const LABELED_TRACK_X: f32 = 128.0;
@@ -171,8 +173,6 @@ unsafe fn measure_text(format: &IDWriteTextFormat, s: &str) -> f32 {
 }
 const NC_WIDGET_GAP: f32 = 16.0;
 /// Kolom teks 30 pt + jarak 6.
-/// Lantai ukuran font teks sekunder di panel (pt); tidak ada teks sekunder yang lebih kecil.
-pub const MIN_SECONDARY_PT: f32 = 11.5;
 const FIELD_H: f32 = 36.0;
 const HEADING_LARGE_H: f32 = 34.0;
 const HEADING_H: f32 = 30.0;
@@ -1304,12 +1304,12 @@ impl PanelFonts {
                 f.SetTrimming(&trimming, &ellipsis)?;
                 Ok::<_, windows::core::Error>(f)
             };
-            let base = font_size.clamp(9.0, 20.0);
+            let base = tokens::body(font_size);
             Ok(Self {
                 title: format(
                     &text,
                     DWRITE_FONT_WEIGHT_BOLD,
-                    (base + 0.5).clamp(11.0, 20.0),
+                    tokens::title(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 right: format(
@@ -1327,20 +1327,20 @@ impl PanelFonts {
                 subtitle: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.0).max(MIN_SECONDARY_PT),
+                    tokens::secondary(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 subtitle_center: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.0).max(MIN_SECONDARY_PT),
+                    tokens::secondary(base),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 para: {
                     let f = format(
                         &text,
                         DWRITE_FONT_WEIGHT_NORMAL,
-                        (base - 1.0).max(MIN_SECONDARY_PT),
+                        tokens::secondary(base),
                         DWRITE_TEXT_ALIGNMENT_LEADING,
                     )?;
                     f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
@@ -1356,61 +1356,61 @@ impl PanelFonts {
                 header: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base - 1.5).max(MIN_SECONDARY_PT),
+                    tokens::caption(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 tile_title: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base - 1.0).max(MIN_SECONDARY_PT),
+                    tokens::secondary(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 tile_sub: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.5).max(MIN_SECONDARY_PT),
+                    tokens::caption(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 tile_center: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.5).max(MIN_SECONDARY_PT),
+                    tokens::caption(base),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 button: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base - 1.0).max(MIN_SECONDARY_PT),
+                    tokens::secondary(base),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 tile_center_bold: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base + 3.0).clamp(14.0, 22.0),
+                    tokens::emphasis(base),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 tile_right: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.5).max(MIN_SECONDARY_PT),
+                    tokens::caption(base),
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 )?,
                 heading_large: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base + 3.0).clamp(13.0, 24.0),
+                    tokens::heading_large(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 heading: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base + 1.0).clamp(12.0, 22.0),
+                    tokens::heading(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 stat: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base + 7.0).clamp(16.0, 28.0),
+                    tokens::stat(base),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 temp_big: format(
@@ -1462,30 +1462,9 @@ fn soft_text(look: &PanelLook) -> (Rgb, f32) {
 /// Warna isi kapsul progres: aksen; dengan `warn` kuning mulai 75% dan merah mulai 90%.
 pub fn meter_tone(fraction: f32, warn: bool, accent: Rgb) -> Rgb {
     match fraction {
-        f if warn && f >= 0.9 => Rgb(255, 69, 58),
-        f if warn && f >= 0.75 => Rgb(255, 159, 10),
+        f if warn && f >= 0.9 => tokens::DANGER,
+        f if warn && f >= 0.75 => tokens::WARN,
         _ => accent,
-    }
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    let radius = radius
-        .min((r.bottom - r.top) / 2.0)
-        .min((r.right - r.left) / 2.0)
-        .max(0.0);
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
     }
 }
 
@@ -2270,7 +2249,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     if *back_id != 0 && c.hover_id == Some(*back_id) {
                         pen.set(look.hover);
                         dc.FillRoundedRectangle(
-                            &rounded(rect(left - 6.0, y + 1.0, 24.0, h - 2.0), 6.0),
+                            &rounded(rect(left - 6.0, y + 1.0, 24.0, h - 2.0), HOVER_RADIUS),
                             &pen.brush,
                         );
                     }
@@ -3037,7 +3016,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     if hovered {
                         pen.set(look.hover);
                         dc.FillRoundedRectangle(
-                            &rounded(rect(left - 6.0, y, tw - 28.0, 26.0), 7.0),
+                            &rounded(rect(left - 6.0, y, tw - 28.0, 26.0), tokens::CTRL_R),
                             &pen.brush,
                         );
                     }
@@ -3436,7 +3415,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     } else {
                         (Rgb(0, 0, 0), 0.06)
                     });
-                    dc.FillRoundedRectangle(&rounded(box_r, 7.0), &pen.brush);
+                    dc.FillRoundedRectangle(&rounded(box_r, tokens::CTRL_R), &pen.brush);
                     pen.set(look.separator);
                     dc.DrawRoundedRectangle(
                         &rounded(
@@ -3535,10 +3514,10 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let cancel = rect(x0 + l, by, mid - 4.0 - l, bh);
                     let ok = rect(x0 + mid + 4.0, by, r - mid - 4.0, bh);
                     pen.set(inactive_circle);
-                    dc.FillRoundedRectangle(&rounded(cancel, 7.0), &pen.brush);
+                    dc.FillRoundedRectangle(&rounded(cancel, tokens::CTRL_R), &pen.brush);
                     if c.hover_id == Some(*cancel_id) {
                         pen.set(look.hover);
-                        dc.FillRoundedRectangle(&rounded(cancel, 7.0), &pen.brush);
+                        dc.FillRoundedRectangle(&rounded(cancel, tokens::CTRL_R), &pen.brush);
                     }
                     pen.set(look.text);
                     pen.centered("Cancel", &fonts.subtitle_center, cancel);
@@ -3554,13 +3533,13 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         }
                     };
                     pen.set(inactive_circle);
-                    dc.FillRoundedRectangle(&rounded(ok, 7.0), &pen.brush);
+                    dc.FillRoundedRectangle(&rounded(ok, tokens::CTRL_R), &pen.brush);
                     if on > 0.0 {
                         pen.set((look.accent, on));
-                        dc.FillRoundedRectangle(&rounded(ok, 7.0), &pen.brush);
+                        dc.FillRoundedRectangle(&rounded(ok, tokens::CTRL_R), &pen.brush);
                         if *ok_enabled && c.hover_id == Some(*ok_id) {
                             pen.set((Rgb(255, 255, 255), 0.14 * on));
-                            dc.FillRoundedRectangle(&rounded(ok, 7.0), &pen.brush);
+                            dc.FillRoundedRectangle(&rounded(ok, tokens::CTRL_R), &pen.brush);
                         }
                     }
                     if on < 1.0 {
@@ -3572,7 +3551,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 }
                 Widget::Paragraph { text, error } => {
                     pen.set(if *error {
-                        (Rgb(255, 69, 58), 1.0)
+                        (tokens::DANGER, 1.0)
                     } else {
                         look.secondary
                     });
@@ -3595,7 +3574,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let half = (total - gap) / 2.0;
                     let cal_r = rect(x0 + m, y, half, NC_WIDGETS_H);
                     draw_tile(dc, &pen, cal_r, look, false);
-                    pen.set((Rgb(255, 69, 58), 1.0));
+                    pen.set((tokens::DANGER, 1.0));
                     pen.text(
                         cal_weekday,
                         &fonts.header,
@@ -4973,22 +4952,25 @@ mod tests {
         );
         let acc = Rgb(1, 2, 3);
         assert_eq!(meter_tone(0.5, true, acc), acc);
-        assert_eq!(meter_tone(0.75, true, acc), Rgb(255, 159, 10));
-        assert_eq!(meter_tone(0.9, true, acc), Rgb(255, 69, 58));
+        assert_eq!(meter_tone(0.75, true, acc), tokens::WARN);
+        assert_eq!(meter_tone(0.9, true, acc), tokens::DANGER);
         assert_eq!(meter_tone(0.95, false, acc), acc);
     }
 
     #[test]
     fn secondary_font_floor_is_enforced_at_any_menu_size() {
-        // Font sekunder dibentuk dari (base - k).max(MIN_SECONDARY_PT): untuk base terkecil tetap >= lantai.
-        for base in [9.0_f32, 11.0, 13.0, 16.0] {
-            for k in [1.0_f32, 1.5, 2.5] {
-                assert!((base - k).max(MIN_SECONDARY_PT) >= 11.5);
-            }
+        // Semua font sekunder dibentuk lewat tokens::secondary/caption (lantai MIN_SECONDARY_PT).
+        for font in [0.0_f32, 9.0, 11.0, 13.0, 16.0, 30.0] {
+            let base = tokens::body(font);
+            assert!(tokens::secondary(base) >= tokens::MIN_SECONDARY_PT);
+            assert!(tokens::caption(base) >= tokens::MIN_SECONDARY_PT);
         }
-        assert!(!include_str!("widgets.rs")
+        // Tidak ada pembentukan font sekunder manual di widgets.rs (harus lewat token).
+        let src = include_str!("widgets.rs");
+        let manual = src
             .lines()
             .filter(|l| l.contains("(base -") && l.contains(".max(") && !l.contains(".filter("))
-            .any(|l| !l.contains("MIN_SECONDARY_PT")));
+            .count();
+        assert_eq!(manual, 0);
     }
 }

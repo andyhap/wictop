@@ -24,6 +24,8 @@ mod system;
 #[cfg(test)]
 mod testutil;
 mod theme;
+mod tokens;
+mod ui_util;
 mod wallpaper;
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};

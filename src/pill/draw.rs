@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1BitmapBrush, ID2D1DeviceContext, ID2D1Factory, ID2D1PathGeometry, ID2D1RenderTarget,
     ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
     D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DASH_STYLE_CUSTOM,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -41,6 +41,7 @@ use crate::bar::privacy::Privacy;
 use crate::config::{Rgb, Text};
 use crate::render::{color, font_family};
 use crate::system::tray::TrayIcon;
+use crate::ui_util::{rect, rounded_clamped as round};
 
 const ICON_VOLUME: &str = "\u{E767}";
 const ICON_MUTE: &str = "\u{E74F}";
@@ -241,27 +242,6 @@ pub struct Cache {
     art: Option<(usize, ID2D1BitmapBrush)>,
     /// Logo aplikasi banner notifikasi terakhir (kunci = alamat piksel).
     logo: Option<(usize, ID2D1BitmapBrush)>,
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn round(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    let radius = radius
-        .min((r.bottom - r.top) / 2.0)
-        .min((r.right - r.left) / 2.0)
-        .max(0.0);
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
-    }
 }
 
 /// Garis patah (atau poligon tertutup) dari titik-titik `shape::outline`.

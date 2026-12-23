@@ -136,7 +136,7 @@ pub fn battery_spec(status: Option<battery::Status>) -> PanelSpec {
     };
     PanelSpec {
         width: 320.0,
-        radius: 12.0,
+        radius: crate::tokens::PANEL_R,
         margin: 14.0,
         top_pad: 10.0,
         bottom_pad: 6.0,
@@ -366,7 +366,7 @@ pub fn sound_spec(
     });
     PanelSpec {
         width: 320.0,
-        radius: 12.0,
+        radius: crate::tokens::PANEL_R,
         margin: 14.0,
         top_pad: 10.0,
         bottom_pad: 6.0,
@@ -1115,7 +1115,7 @@ impl ControlCenterPanel {
         let focus_active = self.focus != FocusMode::Off;
         PanelSpec {
             width: 320.0,
-            radius: 18.0,
+            radius: crate::tokens::PANEL_XL_R,
             margin: 10.0,
             top_pad: 10.0,
             bottom_pad: 10.0,
@@ -1236,7 +1236,7 @@ impl ControlCenterPanel {
         let Some(m) = self.wifi_mgr.as_ref() else {
             return PanelSpec {
                 width: 320.0,
-                radius: 18.0,
+                radius: crate::tokens::PANEL_XL_R,
                 margin: 14.0,
                 top_pad: 10.0,
                 bottom_pad: 6.0,
@@ -1261,7 +1261,7 @@ impl ControlCenterPanel {
             }
         }
         base.width = 320.0;
-        base.radius = 18.0;
+        base.radius = crate::tokens::PANEL_XL_R;
         base
     }
 
@@ -1269,7 +1269,7 @@ impl ControlCenterPanel {
         let Some(m) = self.bt_mgr.as_ref() else {
             return PanelSpec {
                 width: 320.0,
-                radius: 18.0,
+                radius: crate::tokens::PANEL_XL_R,
                 margin: 14.0,
                 top_pad: 10.0,
                 bottom_pad: 6.0,
@@ -1294,7 +1294,7 @@ impl ControlCenterPanel {
             }
         }
         base.width = 320.0;
-        base.radius = 18.0;
+        base.radius = crate::tokens::PANEL_XL_R;
         base
     }
 
@@ -1330,7 +1330,7 @@ impl ControlCenterPanel {
         });
         PanelSpec {
             width: 320.0,
-            radius: 18.0,
+            radius: crate::tokens::PANEL_XL_R,
             margin: 14.0,
             top_pad: 10.0,
             bottom_pad: 8.0,
@@ -1400,7 +1400,7 @@ impl ControlCenterPanel {
         });
         PanelSpec {
             width: 320.0,
-            radius: 18.0,
+            radius: crate::tokens::PANEL_XL_R,
             margin: 14.0,
             top_pad: 10.0,
             bottom_pad: 8.0,
@@ -1461,7 +1461,7 @@ impl ControlCenterPanel {
         });
         PanelSpec {
             width: 320.0,
-            radius: 18.0,
+            radius: crate::tokens::PANEL_XL_R,
             margin: 14.0,
             top_pad: 10.0,
             bottom_pad: 8.0,
@@ -1812,7 +1812,7 @@ pub fn focus_spec(s: &FocusState) -> PanelSpec {
     });
     PanelSpec {
         width: 295.0,
-        radius: 12.0,
+        radius: crate::tokens::PANEL_R,
         margin: 13.0,
         top_pad: 10.0,
         bottom_pad: 6.0,
@@ -1942,7 +1942,7 @@ pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
     }
     PanelSpec {
         width: 330.0,
-        radius: 12.0,
+        radius: crate::tokens::PANEL_R,
         margin: 14.0,
         top_pad: 10.0,
         bottom_pad: 12.0,
@@ -2067,7 +2067,7 @@ impl WeatherPanel {
         }
         PanelSpec {
             width: 330.0,
-            radius: 12.0,
+            radius: crate::tokens::PANEL_R,
             margin: 14.0,
             top_pad: 10.0,
             bottom_pad: 8.0,
@@ -2384,7 +2384,7 @@ impl NotificationCenterPanel {
 
         PanelSpec {
             width: 364.0,
-            radius: 16.0,
+            radius: crate::tokens::PANEL_LG_R,
             margin: 10.0,
             top_pad: 10.0,
             bottom_pad: 10.0,
@@ -2541,7 +2541,7 @@ pub fn tray_spec(apps: &[TrayApp]) -> PanelSpec {
     });
     PanelSpec {
         width: 270.0,
-        radius: 12.0,
+        radius: crate::tokens::PANEL_R,
         margin: 14.0,
         top_pad: 10.0,
         bottom_pad: 6.0,

@@ -294,7 +294,7 @@ impl BtManager {
         };
         PanelSpec {
             width: 298.0,
-            radius: 12.0,
+            radius: crate::tokens::PANEL_R,
             margin: 14.0,
             top_pad: 10.0,
             bottom_pad: 6.0,

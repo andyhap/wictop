@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1DeviceContext, ID2D1RenderTarget, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -43,6 +43,7 @@ use crate::config::{Config, Rgb};
 use crate::render::{color, font_family, Canvas, Gpu};
 use crate::settings::{pal, Pal};
 use crate::theme;
+use crate::ui_util::{rect, rounded};
 
 const CLASS: PCWSTR = w!("WictopAbout");
 const MOUSELEAVE: u32 = 0x02A3;
@@ -57,8 +58,7 @@ const BTN_Y: f32 = 360.0;
 const ICON_PT: f32 = 72.0;
 const CARD_Y: f32 = 236.0;
 const ROW_H: f32 = 40.0;
-const CARD_R: f32 = 10.0;
-const CTRL_R: f32 = 7.0;
+use crate::tokens::{CARD_R, CTRL_R};
 const MARGIN: f32 = 24.0;
 
 // ---------- teks (murni) ----------
@@ -130,23 +130,6 @@ impl Texts {
 pub enum Btn {
     OpenFolder,
     Close,
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
-    }
 }
 
 /// Persegi tombol (piksel logis), terpusat di lebar `W`.

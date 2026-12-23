@@ -14,8 +14,7 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F, D2D_S
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
     D2D1_COMPATIBLE_RENDER_TARGET_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
-    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_ROUNDED_RECT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -48,6 +47,7 @@ use crate::render::{color, font_family, Canvas, Gpu};
 use crate::settings_opts::{self as opts, ClockFmt, DateFmt, Opt};
 use crate::system;
 use crate::theme;
+use crate::ui_util::{rect, rounded};
 
 pub const CLASS: PCWSTR = w!("WictopSettings");
 const DEFAULT_W: i32 = 715;
@@ -65,8 +65,7 @@ const S1: f32 = 4.0;
 const S2: f32 = 8.0;
 const S4: f32 = 16.0;
 const S6: f32 = 24.0;
-const CARD_R: f32 = 10.0;
-const CTRL_R: f32 = 7.0;
+use crate::tokens::{CARD_R, CTRL_R};
 const CTRL_H: f32 = 28.0;
 const CYCLE_W: f32 = 116.0;
 const OPEN_W: f32 = 76.0;
@@ -2637,7 +2636,7 @@ fn draw_overlays(
             dc.FillRoundedRectangle(&rounded(plate, 13.0), &brush);
             brush.SetColor(&color(p.border.0, p.border.1));
             dc.DrawRoundedRectangle(&rounded(plate, 13.0), &brush, 1.0, None);
-            brush.SetColor(&color(Rgb(255, 159, 10), 0.95));
+            brush.SetColor(&color(crate::tokens::WARN, 0.95));
             dc.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
@@ -3054,23 +3053,6 @@ unsafe fn draw_look_preview(
     // Garis tepi kartu.
     brush.SetColor(&color(if dark { white } else { black }, 0.12 * ease));
     dc.DrawRoundedRectangle(&rounded(r, PREVIEW_RADIUS), brush, 1.0, None);
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
-    }
 }
 
 unsafe fn draw_text(

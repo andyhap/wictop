@@ -128,7 +128,7 @@ fn tool_rows(w: &mut Vec<Widget>, t: &ToolSummary, now_ms: i64) {
 fn frame(widgets: Vec<Widget>) -> PanelSpec {
     PanelSpec {
         width: 328.0,
-        radius: 12.0,
+        radius: crate::tokens::PANEL_R,
         margin: 16.0,
         top_pad: 12.0,
         bottom_pad: 8.0,

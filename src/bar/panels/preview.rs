@@ -25,6 +25,7 @@ use crate::pill::notices::{NoticeAccess, NoticeItem, NoticeSnapshot};
 use crate::render::color;
 use crate::system::Notify;
 use crate::theme::{menu_look, panel_look, Theme};
+use crate::ui_util::rect;
 
 const LOOKS: [(LookStyle, &str); 3] = [
     (LookStyle::Sequoia, "sequoia"),
@@ -115,15 +116,6 @@ unsafe fn backdrop(dc: &ID2D1DeviceContext, cell: D2D_RECT_F, dark: bool, look: 
             },
             &rb,
         );
-    }
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
     }
 }
 

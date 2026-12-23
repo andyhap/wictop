@@ -24,8 +24,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE,
-    D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_LINE_JOIN_ROUND, D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -52,6 +51,7 @@ use crate::motion::Motion;
 use crate::render::{color, font_family, Gpu};
 use crate::system::session::{PowerBackend, PowerKind};
 use crate::theme::{GlassMaterial, PanelLook};
+use crate::ui_util::{rect, rounded};
 
 const CLASS: PCWSTR = w!("WictopAlert");
 const CLASS_SCRIM: PCWSTR = w!("WictopScrim");
@@ -232,7 +232,7 @@ pub fn accent_for(kind: PowerKind, look: &PanelLook) -> Rgb {
         PowerKind::Restart => look.accent,
         PowerKind::ShutDown => {
             if look.dark {
-                Rgb(255, 69, 58)
+                crate::tokens::DANGER
             } else {
                 Rgb(255, 59, 48)
             }
@@ -342,23 +342,6 @@ impl Fonts {
                 button: make(DWRITE_FONT_WEIGHT_SEMI_BOLD, size)?,
             })
         }
-    }
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
     }
 }
 

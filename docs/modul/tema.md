@@ -73,3 +73,25 @@ jalur buka/ubah panel lewat `Session`.
 
 `motion::reduced()` adalah satu-satunya pembaca `SPI_GETCLIENTAREAANIMATION`. Hasilnya di-cache paling lama
 1 detik (tanpa timer/polling; dibaca saat ada yang bertanya), jadi tidak ada panggilan API per frame.
+
+## Token desain (`src/tokens.rs`)
+
+Modul tingkat atas yang murni (tanpa Win32) berisi nilai desain bersama. Dipilih di luar `menu/` karena
+dipakai juga oleh Settings, About, dan panel bar. Opasitas teks tetap di `theme.rs` (`secondary_alpha`,
+`PanelLook`), token tidak menggandakannya.
+
+| Token | Nilai | Dipakai |
+|---|---|---|
+| `CTRL_R` | 7 | kontrol Settings/About, tombol/kolom dialog di panel |
+| `CARD_R` | 10 | kartu Settings/About |
+| `PANEL_R` | 12 | spec panel dasar (Baterai, Suara, Cuaca, Wi-Fi, Bluetooth, AI) |
+| `PANEL_LG_R` | 16 | Pusat Notifikasi |
+| `PANEL_XL_R` | 18 | Pusat Kontrol |
+| `HOVER_R` | 6 | sorotan baris panel (`widgets::HOVER_RADIUS`); sengaja tidak disamakan dengan `CTRL_R` |
+| `DANGER` / `WARN` | (255,69,58) / (255,159,10) | meter, tombol bahaya alert, indikator Settings |
+| `MIN_SECONDARY_PT` | 11.5 | lantai font sekunder |
+| `body/title/secondary/caption/emphasis/heading/heading_large/stat(base)` | lihat kode | skala font panel dari ukuran dasar menu |
+
+Helper gambar `rect`, `rounded`, `rounded_clamped` ada di `src/ui_util.rs`. `rounded` memakai radius apa
+adanya (Settings, About, alert); `rounded_clamped` menjepit radius ke setengah sisi terpendek (bar, menu,
+panel, pill, liquid). Dua varian itu berbeda semantik dan sengaja tidak digabung.

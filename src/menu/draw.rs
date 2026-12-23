@@ -12,8 +12,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_LINEAR,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND, D2D1_PRIMITIVE_BLEND_COPY,
     D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_PROPERTY_TYPE_FLOAT, D2D1_PROPERTY_TYPE_VECTOR4,
-    D2D1_ROUNDED_RECT, D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, D2D1_SHADOW_PROP_COLOR,
-    D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, D2D1_SHADOW_PROP_COLOR, D2D1_STROKE_STYLE_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -29,6 +28,7 @@ use super::model::{Font, Kind, Layout, Menu, Metrics};
 use crate::config::Rgb;
 use crate::render::{color, font_family};
 use crate::theme::{GlassMaterial, MenuLook};
+use crate::ui_util::{rect, rounded_clamped as rounded};
 
 const ICON_CHECK: &str = "\u{E73E}";
 
@@ -119,27 +119,6 @@ pub struct Card<'a> {
     pub look: &'a MenuLook,
     pub metrics: &'a Metrics,
     pub scale: f32,
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
-    D2D_RECT_F {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-
-fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
-    let radius = radius
-        .min((r.bottom - r.top) / 2.0)
-        .min((r.right - r.left) / 2.0)
-        .max(0.0);
-    D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: radius,
-        radiusY: radius,
-    }
 }
 
 fn point(x: f32, y: f32) -> Vector2 {
