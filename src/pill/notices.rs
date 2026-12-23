@@ -45,6 +45,8 @@ pub struct NoticeItem {
 pub const LOGO_PX: u32 = 56;
 
 /// Logo per aplikasi (kunci AppUserModelId/nama); `None` = sudah dicoba dan tidak ada.
+/// Batas jumlah logo yang disimpan.
+const LOGOS_MAX: usize = 128;
 static LOGOS: Mutex<Option<HashMap<String, Option<TrayIcon>>>> = Mutex::new(None);
 /// Logo daftar notifikasi baru dimuat setelah Notification Center pertama kali dibuka: memuat ikon
 /// shell menarik DLL shell/codec (~5 MB privat) yang tidak perlu selama NC belum pernah dilihat.
@@ -92,7 +94,11 @@ fn logo(n: &UserNotification, fallback_key: &str) -> Option<TrayIcon> {
             })
     });
     if let Ok(mut g) = LOGOS.lock() {
-        g.get_or_insert_with(HashMap::new).insert(key, icon.clone());
+        let map = g.get_or_insert_with(HashMap::new);
+        if map.len() >= LOGOS_MAX {
+            map.clear(); // dibangun ulang saat dibutuhkan
+        }
+        map.insert(key, icon.clone());
     }
     icon
 }
@@ -154,6 +160,23 @@ const TICK: Duration = Duration::from_secs(1);
 const FALLBACK_TICKS: u32 = 30;
 /// Tanpa penghitung: polling biasa.
 const BLIND_TICKS: u32 = 3;
+/// Tanpa penghitung dan daftar tak berubah beberapa kali berturut-turut: jarangkan polling.
+const BLIND_IDLE_TICKS: u32 = 6;
+const BLIND_IDLE_AFTER: u32 = 5;
+
+/// Thread pembaca tidur di sini (bukan sleep 1 detik) selama notifikasi dimatikan.
+static PARK: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
+
+/// Jarak (dalam TICK) sampai pembacaan paksa berikutnya.
+fn due_ticks(has_counter: bool, unchanged_reads: u32) -> u32 {
+    if has_counter {
+        FALLBACK_TICKS
+    } else if unchanged_reads >= BLIND_IDLE_AFTER {
+        BLIND_IDLE_TICKS
+    } else {
+        BLIND_TICKS
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Notice {
@@ -171,6 +194,13 @@ pub struct Notices {
 }
 
 impl Notices {
+    /// Nyalakan/matikan; saat dimatikan thread pembaca tidur total sampai dinyalakan lagi.
+    pub fn set_active(&self, on: bool) {
+        self.active.store(on, Ordering::Relaxed);
+        let _g = PARK.0.lock().unwrap_or_else(|e| e.into_inner());
+        PARK.1.notify_all();
+    }
+
     pub fn start(arrived: impl Fn() + Send + 'static) -> Self {
         let latest = Arc::new(Mutex::new(Notice::default()));
         let active = Arc::new(AtomicBool::new(true));
@@ -198,13 +228,22 @@ impl Notices {
             let index = index_path();
             let mut last: Option<[u8; 48]> = None;
             let mut ticks = 0;
+            let mut unchanged = 0u32;
             loop {
+                if !on.load(Ordering::Relaxed) {
+                    // Dimatikan: tidur sampai `set_active(true)`; yang lama tidak diputar ulang.
+                    seen = None;
+                    let g = PARK.0.lock().unwrap_or_else(|e| e.into_inner());
+                    drop(
+                        PARK.1
+                            .wait_while(g, |_| !on.load(Ordering::Relaxed))
+                            .unwrap_or_else(|e| e.into_inner()),
+                    );
+                    last = None;
+                    unchanged = 0;
+                }
                 let now = index.as_deref().and_then(read_counter);
-                let due = if now.is_some() {
-                    FALLBACK_TICKS
-                } else {
-                    BLIND_TICKS
-                };
+                let due = due_ticks(now.is_some(), unchanged);
                 ticks += 1;
                 if now == last
                     && ticks < due
@@ -215,9 +254,7 @@ impl Notices {
                     continue;
                 }
                 (last, ticks) = (now, 0);
-                if !on.load(Ordering::Relaxed) {
-                    seen = None; // saat dinyalakan lagi, yang lama tidak diputar ulang
-                } else if let Ok(list) = listener
+                if let Ok(list) = listener
                     .GetNotificationsAsync(NotificationKinds::Toast)
                     .and_then(|op| op.get())
                 {
@@ -245,6 +282,11 @@ impl Notices {
                         }
                         arrived();
                     }
+                    unchanged = if seen.as_ref() == Some(&ids) {
+                        unchanged + 1
+                    } else {
+                        0
+                    };
                     seen = Some(ids);
                 }
                 std::thread::sleep(TICK);
@@ -329,4 +371,17 @@ fn read_item(n: &UserNotification, with_logo: bool) -> Option<NoticeItem> {
         time,
         icon,
     })
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    #[test]
+    fn polling_backs_off_only_without_a_counter() {
+        assert_eq!(due_ticks(true, 0), FALLBACK_TICKS);
+        assert_eq!(due_ticks(true, 99), FALLBACK_TICKS);
+        assert_eq!(due_ticks(false, 0), BLIND_TICKS);
+        assert_eq!(due_ticks(false, BLIND_IDLE_AFTER), BLIND_IDLE_TICKS);
+    }
 }

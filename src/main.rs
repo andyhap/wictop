@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod activity;
 mod appbar;
 mod autostart;
 mod backdrop;
@@ -9,6 +10,7 @@ mod frame;
 mod hello;
 mod menu;
 mod motion;
+mod persist;
 mod pill;
 mod render;
 mod settings;

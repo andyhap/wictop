@@ -7,7 +7,8 @@ use windows::Win32::System::Power::{
     HPOWERNOTIFY, POWERBROADCAST_SETTING, SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::SystemServices::{
-    GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_POWER_SAVING_STATUS,
+    GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING, GUID_CONSOLE_DISPLAY_STATE,
+    GUID_POWER_SAVING_STATUS,
 };
 use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
 
@@ -29,6 +30,21 @@ pub fn brightness_from_lparam(lparam: isize) -> Option<u8> {
     // SAFETY: DataLength >= 4 menjamin 4 byte tersedia pada field Data.
     let val = unsafe { std::ptr::read_unaligned(setting.Data.as_ptr() as *const u32) };
     Some(val.min(100) as u8)
+}
+
+/// Status layar (0 mati, 1 menyala, 2 redup) bila lparam PBT_POWERSETTINGCHANGE adalah
+/// GUID_CONSOLE_DISPLAY_STATE.
+pub fn display_from_lparam(lparam: isize) -> Option<u32> {
+    if lparam == 0 {
+        return None;
+    }
+    // SAFETY: lparam dari WM_POWERBROADCAST(PBT_POWERSETTINGCHANGE) menunjuk POWERBROADCAST_SETTING.
+    let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
+    if setting.PowerSetting != GUID_CONSOLE_DISPLAY_STATE || setting.DataLength < 4 {
+        return None;
+    }
+    // SAFETY: DataLength >= 4 menjamin 4 byte tersedia pada field Data.
+    Some(unsafe { std::ptr::read_unaligned(setting.Data.as_ptr() as *const u32) })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -104,6 +120,7 @@ impl Watch {
             GUID_POWER_SAVING_STATUS,
             GUID_ENERGY_SAVER_STATUS,
             GUID_VIDEO_BRIGHTNESS,
+            GUID_CONSOLE_DISPLAY_STATE,
         ];
         let handles = guids
             .iter()

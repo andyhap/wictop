@@ -132,7 +132,44 @@ pub enum Command {
 
 enum Message {
     Changed,
+    /// Hanya posisi/durasi berubah: jalur ringan (tanpa baca properti, decode sampul, atau langganan ulang).
+    Timeline,
     Command(Command),
+}
+
+/// Identitas lagu untuk cache sampul.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct ArtKey {
+    artist: String,
+    title: String,
+    album: String,
+}
+
+/// Sampul terakhir yang sudah di-decode.
+#[derive(Default)]
+struct ArtCache {
+    key: Option<ArtKey>,
+    art: Option<Arc<Vec<u8>>>,
+    /// Berapa kali lagu yang sama dicoba dan sampulnya tetap kosong.
+    misses: u8,
+}
+
+/// Coba ulang sampul kosong untuk lagu yang sama paling banyak segini kali (thumbnail sering datang
+/// terlambat), setelah itu dianggap memang tak ada.
+const ART_RETRIES: u8 = 3;
+
+/// Perlu decode sampul lagi? Tidak bila lagunya sama dan sampulnya sudah ada (atau sudah dicoba
+/// cukup sering).
+fn needs_art_decode(cache: &ArtCache, key: &ArtKey) -> bool {
+    if cache.key.as_ref() != Some(key) {
+        return true;
+    }
+    cache.art.is_none() && cache.misses < ART_RETRIES
+}
+
+/// Daftar sesi berubah (perlu langganan ulang)?
+fn sessions_changed(watched: &[String], now: &[String]) -> bool {
+    watched != now
 }
 
 pub struct Media {
@@ -166,23 +203,42 @@ impl Media {
             }));
 
             let mut watched: Vec<Watch> = Vec::new();
+            let mut watched_ids: Vec<String> = Vec::new();
+            let mut art = ArtCache::default();
             let _ = events.send(Message::Changed);
             while let Ok(first) = receiver.recv() {
                 // Satu jeda pendek menggabungkan rentetan event jadi satu pembacaan.
                 let mut pending = vec![first];
                 std::thread::sleep(Duration::from_millis(50));
                 pending.extend(receiver.try_iter());
+                let timeline_only = pending.iter().all(|m| matches!(m, Message::Timeline));
                 let sessions = sessions(&manager);
                 for message in &pending {
                     if let (Message::Command(c), Some(s)) = (message, pick(&manager, &sessions)) {
                         send(&s, *c);
                     }
                 }
-                watched = sessions
+                let ids: Vec<String> = sessions
                     .iter()
-                    .filter_map(|s| Watch::new(s, &events))
+                    .map(|s| {
+                        s.SourceAppUserModelId()
+                            .map(|h| h.to_string())
+                            .unwrap_or_default()
+                    })
                     .collect();
-                let now = pick(&manager, &sessions).and_then(|s| read(&s).ok());
+                if sessions_changed(&watched_ids, &ids) {
+                    watched = sessions
+                        .iter()
+                        .filter_map(|s| Watch::new(s, &events))
+                        .collect();
+                    watched_ids = ids;
+                }
+                let picked = pick(&manager, &sessions);
+                let current = shared.lock().ok().and_then(|g| g.clone());
+                let now = match (timeline_only, current) {
+                    (true, Some(cur)) => picked.map(|s| with_timeline(&s, cur)),
+                    _ => picked.and_then(|s| read(&s, &mut art).ok()),
+                };
                 if let Ok(mut slot) = shared.lock() {
                     *slot = now;
                 }
@@ -225,7 +281,7 @@ impl Watch {
         let on = events.clone();
         let timeline = session
             .TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                let _ = on.send(Message::Changed);
+                let _ = on.send(Message::Timeline);
                 Ok(())
             }))
             .ok()
@@ -307,14 +363,70 @@ fn send(session: &Session, command: Command) {
     .and_then(|op| op.get());
 }
 
-fn read(session: &Session) -> Result<Track> {
-    let properties = session.TryGetMediaPropertiesAsync()?.get()?;
-    let art = properties
-        .Thumbnail()
-        .and_then(|t| t.OpenReadAsync()?.get())
-        .and_then(|stream| decode(&stream.cast()?))
+/// (durasi, posisi) dalam ms dari timeline sesi.
+fn timeline(session: &Session, playing: bool) -> (u64, u64) {
+    session
+        .GetTimelineProperties()
         .ok()
-        .map(Arc::new);
+        .map(|tl| {
+            let start = tl.StartTime().map(|t| t.Duration).unwrap_or(0);
+            let end = tl.EndTime().map(|t| t.Duration).unwrap_or(0);
+            let pos = tl.Position().map(|t| t.Duration).unwrap_or(start);
+            let dur = (end - start).max(0) as u64 / 10_000;
+            let mut cur = (pos - start).max(0) as u64 / 10_000;
+            // Posisi berlaku pada LastUpdatedTime, bukan saat dibaca; banyak pemutar jarang
+            // memperbaruinya, jadi tambahkan umurnya selama diputar.
+            let at = tl.LastUpdatedTime().map(|t| t.UniversalTime).unwrap_or(0);
+            if playing && at > 0 {
+                let age = (filetime_now() - at).max(0) as u64 / 10_000;
+                if age < dur {
+                    cur += age;
+                }
+            }
+            (dur, cur.min(dur))
+        })
+        .unwrap_or((0, 0))
+}
+
+/// Jalur ringan event timeline: hanya posisi/durasi/status putar yang diperbarui.
+fn with_timeline(session: &Session, mut track: Track) -> Track {
+    track.playing = status(session) == Some(Status::Playing);
+    let (duration_ms, position_ms) = timeline(session, track.playing);
+    track.duration_ms = duration_ms;
+    track.position_ms = position_ms;
+    // SAFETY: tanpa prasyarat.
+    track.updated_ms = unsafe { GetTickCount64() };
+    track
+}
+
+fn read(session: &Session, cache: &mut ArtCache) -> Result<Track> {
+    let properties = session.TryGetMediaPropertiesAsync()?.get()?;
+    let key = ArtKey {
+        artist: properties.Artist()?.to_string(),
+        title: properties.Title()?.to_string(),
+        album: properties
+            .AlbumTitle()
+            .map(|a| a.to_string())
+            .unwrap_or_default(),
+    };
+    if needs_art_decode(cache, &key) {
+        let same = cache.key.as_ref() == Some(&key);
+        let decoded = properties
+            .Thumbnail()
+            .and_then(|t| t.OpenReadAsync()?.get())
+            .and_then(|stream| decode(&stream.cast()?))
+            .ok()
+            .map(Arc::new);
+        cache.misses = if same && decoded.is_none() {
+            cache.misses.saturating_add(1)
+        } else {
+            0
+        };
+        cache.art = decoded;
+        cache.key = Some(key);
+    }
+    // Arc yang sama dipakai ulang: kunci brush bitmap dan tint di pill tidak berubah.
+    let art = cache.art.clone();
     let info = session.GetPlaybackInfo().ok();
     let playing = info
         .as_ref()
@@ -340,27 +452,7 @@ fn read(session: &Session) -> Result<Track> {
         .and_then(|r| r.Value().ok())
         .map(Repeat::from_winrt)
         .unwrap_or(Repeat::None);
-    let (duration_ms, position_ms) = session
-        .GetTimelineProperties()
-        .ok()
-        .map(|tl| {
-            let start = tl.StartTime().map(|t| t.Duration).unwrap_or(0);
-            let end = tl.EndTime().map(|t| t.Duration).unwrap_or(0);
-            let pos = tl.Position().map(|t| t.Duration).unwrap_or(start);
-            let dur = (end - start).max(0) as u64 / 10_000;
-            let mut cur = (pos - start).max(0) as u64 / 10_000;
-            // Posisi berlaku pada LastUpdatedTime, bukan saat dibaca; banyak pemutar jarang
-            // memperbaruinya, jadi tambahkan umurnya selama diputar.
-            let at = tl.LastUpdatedTime().map(|t| t.UniversalTime).unwrap_or(0);
-            if playing && at > 0 {
-                let age = (filetime_now() - at).max(0) as u64 / 10_000;
-                if age < dur {
-                    cur += age;
-                }
-            }
-            (dur, cur.min(dur))
-        })
-        .unwrap_or((0, 0));
+    let (duration_ms, position_ms) = timeline(session, playing);
     let can_seek = duration_ms > 0
         && controls
             .as_ref()
@@ -487,5 +579,52 @@ mod tests {
             ..playing
         };
         assert_eq!(paused.position_at(3500), 10_000);
+    }
+}
+
+#[cfg(test)]
+mod art_tests {
+    use super::*;
+
+    fn key(t: &str) -> ArtKey {
+        ArtKey {
+            artist: "A".into(),
+            title: t.into(),
+            album: "X".into(),
+        }
+    }
+
+    #[test]
+    fn same_track_with_art_is_not_decoded_again() {
+        let cache = ArtCache {
+            key: Some(key("lagu")),
+            art: Some(Arc::new(vec![1])),
+            misses: 0,
+        };
+        assert!(!needs_art_decode(&cache, &key("lagu")));
+        assert!(needs_art_decode(&cache, &key("lagu lain")));
+        assert!(needs_art_decode(&ArtCache::default(), &key("lagu")));
+    }
+
+    #[test]
+    fn missing_art_is_retried_a_few_times_then_given_up() {
+        let mut cache = ArtCache {
+            key: Some(key("lagu")),
+            art: None,
+            misses: 0,
+        };
+        assert!(needs_art_decode(&cache, &key("lagu")));
+        cache.misses = ART_RETRIES;
+        assert!(!needs_art_decode(&cache, &key("lagu")));
+        // Lagu baru selalu dicoba.
+        assert!(needs_art_decode(&cache, &key("baru")));
+    }
+
+    #[test]
+    fn subscriptions_only_change_with_the_session_list() {
+        let a = vec!["x".to_string(), "y".to_string()];
+        assert!(!sessions_changed(&a, &a.clone()));
+        assert!(sessions_changed(&a, &["x".to_string()]));
+        assert!(sessions_changed(&[], &a));
     }
 }

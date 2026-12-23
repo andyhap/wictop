@@ -66,6 +66,12 @@ item terbuka disorot kapsul kaca, menu radius 12 / baris 24, Pusat Kontrol berup
 saturasi, Golden Gate + blur gaussian) tanpa tangkapan layar. `backdrop = "auto"` (bawaan) memilih acrylic
 untuk Sequoia dan tanpa latar untuk Tahoe/Golden Gate.
 
+`[appearance] glass = "liquid"` (prototipe, bawaan `"classic"`) menambah ke panel menu Tahoe/Golden Gate tepi
+kaca berlekuk (cincin gelap/terang), tepi merah-biru tipis, kilau dan butiran halus. Ini tiruan visual tanpa
+tangkapan layar, jadi tidak ada refraksi latar yang sebenarnya. Terinspirasi tampilan
+[rust-glass](https://github.com/MasterKPG/rust-glass) (MIT/Apache-2.0); implementasinya ditulis sendiri,
+tidak ada kode, shader, atau aset yang disalin.
+
 Dengan `backdrop = "none"` warna teks ikut terang wallpaper di bawah bar. Wallpaper diukur saat mulai
 dan saat Windows mengumumkan wallpaper baru (bukan dicek berkala), jadi slideshow
 wallpaper bisa terlewat sampai pergantian berikutnya diumumkan.

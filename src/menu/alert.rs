@@ -1018,7 +1018,7 @@ impl Session {
             }
         }
         bring_to_front(self.hwnd);
-        frame::start(self.hwnd, "alert");
+        frame::start(self.hwnd);
     }
 
     fn set_scrim(&self, level: f32) {
@@ -1070,7 +1070,7 @@ impl Session {
                 }
             });
         }
-        frame::start(self.hwnd, "alert");
+        frame::start(self.hwnd);
     }
 
     fn destroy(self) {

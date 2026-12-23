@@ -345,6 +345,8 @@ pub struct MenuLook {
     pub highlight_text: Rgb,
     /// Opasitas bayangan (0 = tanpa bayangan).
     pub shadow: f32,
+    /// Kaca "liquid" (`[appearance] glass = "liquid"`; hanya Tahoe/Golden Gate dengan kaca aktif).
+    pub liquid: bool,
 }
 
 pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: bool) -> MenuLook {
@@ -363,6 +365,7 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
             highlight: (hc.highlight, 1.0),
             highlight_text: hc.highlight_text,
             shadow,
+            liquid: false,
         };
     }
     let dark = theme.dark;
@@ -423,6 +426,7 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         highlight,
         highlight_text: WHITE,
         shadow,
+        liquid: look.glass == config::GlassStyle::Liquid && mat != GlassMaterial::Classic,
     }
 }
 

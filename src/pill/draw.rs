@@ -641,30 +641,27 @@ fn bitmap_brush(dc: &ID2D1DeviceContext, pixels: &[u8], side: u32) -> Result<ID2
     }
 }
 
-/// Menggambar bentuk dan isinya; mengembalikan area yang bisa diklik di panel terbuka.
-pub fn paint(
+/// Isi bentuk dan garis tepinya; mengembalikan kuas yang dipakai untuk isi.
+fn body(
     dc: &ID2D1DeviceContext,
-    fonts: &Fonts,
-    scene: &Scene,
-    cache: &mut Cache,
-) -> Result<Vec<(Hit, D2D_RECT_F)>> {
-    let mut hits = Vec::new();
-    let s = scene.shape;
-    if s.alpha <= 0.004 || s.width < 1.0 || s.height < 1.0 {
-        return Ok(hits);
-    }
-    // SAFETY: di antara BeginDraw dan EndDraw; Push/PopAxisAlignedClip berpasangan.
+    s: Shape,
+    cx: f32,
+    fill: Rgb,
+    opacity: f32,
+    rim_opacity: f32,
+) -> Result<ID2D1SolidColorBrush> {
+    // SAFETY: di antara BeginDraw dan EndDraw.
     unsafe {
         let factory = dc.GetFactory()?;
-        let (outline, _) = s.outline(scene.cx);
-        let brush = dc.CreateSolidColorBrush(&color(scene.fill, scene.opacity * s.alpha), None)?;
+        let (outline, _) = s.outline(cx);
+        let brush = dc.CreateSolidColorBrush(&color(fill, opacity * s.alpha), None)?;
         dc.FillGeometry(&polyline(&factory, &outline, true)?, &brush, None);
 
         // Garis tepi di sisi dan bawah; di sudut atas dan tepi atas hanya pada pulau,
         // jadi notch yang menempel layar tidak punya garis atas.
-        if scene.rim > 0.0 {
-            let (rim, split) = s.grown(-0.5).outline(scene.cx);
-            brush.SetColor(&color(WHITE, scene.rim * s.alpha));
+        if rim_opacity > 0.0 {
+            let (rim, split) = s.grown(-0.5).outline(cx);
+            brush.SetColor(&color(WHITE, rim_opacity * s.alpha));
             dc.DrawGeometry(
                 &polyline(&factory, &rim[..split], false)?,
                 &brush,
@@ -679,11 +676,55 @@ pub fn paint(
             if cap > 0.0 {
                 let mut top = rim[split - 1..].to_vec();
                 top.push(rim[0]);
-                brush.SetColor(&color(WHITE, scene.rim * s.alpha * cap));
+                brush.SetColor(&color(WHITE, rim_opacity * s.alpha * cap));
                 dc.DrawGeometry(&polyline(&factory, &top, false)?, &brush, 1.0, None);
             }
         }
 
+        Ok(brush)
+    }
+}
+
+/// Jalur cepat saat Media diam: hanya bentuk (di dalam area kotor) dan batang equalizer. `x`/`middle`
+/// = posisi equalizer persis seperti di `content` (Mode::Media).
+#[allow(clippy::too_many_arguments)]
+pub fn paint_equalizer(
+    dc: &ID2D1DeviceContext,
+    fonts: &Fonts,
+    scene: &Scene,
+    x: f32,
+    middle: f32,
+) -> Result<()> {
+    let s = scene.shape;
+    if s.alpha <= 0.004 || s.width < 1.0 || s.height < 1.0 {
+        return Ok(());
+    }
+    let brush = body(dc, s, scene.cx, scene.fill, scene.opacity, scene.rim)?;
+    let p = Painter {
+        dc,
+        brush: &brush,
+        fonts,
+        fade: s.alpha,
+    };
+    p.equalizer(x, middle, 12.0, scene.bars, scene.tint);
+    Ok(())
+}
+
+/// Menggambar bentuk dan isinya; mengembalikan area yang bisa diklik di panel terbuka.
+pub fn paint(
+    dc: &ID2D1DeviceContext,
+    fonts: &Fonts,
+    scene: &Scene,
+    cache: &mut Cache,
+) -> Result<Vec<(Hit, D2D_RECT_F)>> {
+    let mut hits = Vec::new();
+    let s = scene.shape;
+    if s.alpha <= 0.004 || s.width < 1.0 || s.height < 1.0 {
+        return Ok(hits);
+    }
+    // SAFETY: di antara BeginDraw dan EndDraw; Push/PopAxisAlignedClip berpasangan.
+    unsafe {
+        let brush = body(dc, s, scene.cx, scene.fill, scene.opacity, scene.rim)?;
         // Isi tidak boleh keluar dari badan yang sedang berubah ukuran.
         let o = s.resolve(scene.cx);
         let (l, r) = o.body();
@@ -1537,5 +1578,158 @@ fn battery_label(b: Status) -> &'static str {
         "Baterai lemah"
     } else {
         "Memakai baterai"
+    }
+}
+
+#[cfg(test)]
+mod eq_tests {
+    use super::*;
+    use crate::pill::shelf::Shelf;
+    use crate::pill::sysmon::SysMon;
+    use crate::pill::timer::Timer;
+    use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
+
+    /// Adegan Media diam di notch 230x24 (piksel logis), batang = `bars`.
+    fn with_scene<R>(bars: [f32; 4], f: impl FnOnce(&Scene, &Fonts) -> R) -> R {
+        let fonts = Fonts::new(&Text::default()).unwrap();
+        let notice = Notice::default();
+        let clock = (String::new(), String::new());
+        let (timer, history, shelf, sysmon) = (
+            Timer::default(),
+            History::default(),
+            Shelf::default(),
+            SysMon::default(),
+        );
+        let area = Area {
+            x: 10.0,
+            y: 0.0,
+            w: 210.0,
+            h: 24.0,
+        };
+        let scene = Scene {
+            shape: Shape {
+                top: 0.0,
+                width: 230.0,
+                height: 24.0,
+                ear: 6.0,
+                radius: 0.0,
+                bottom: 10.0,
+                alpha: 1.0,
+            },
+            cx: 120.0,
+            fill: Rgb(0, 0, 0),
+            opacity: 1.0,
+            rim: 0.0,
+            layers: [
+                Layer {
+                    mode: Mode::Media,
+                    area,
+                    alpha: 0.0,
+                    scale: 1.0,
+                },
+                Layer {
+                    mode: Mode::Media,
+                    area,
+                    alpha: 1.0,
+                    scale: 1.0,
+                },
+            ],
+            track: None,
+            notice: &notice,
+            volume: (0.0, false),
+            battery: None,
+            brightness: 0.0,
+            caps_on: false,
+            privacy: Privacy::None,
+            position_ms: 0,
+            seek_hot: false,
+            bars,
+            tint: Rgb(255, 120, 60),
+            clock: &clock,
+            tab: Tab::Home,
+            tabs: &[],
+            notch_header: None,
+            hover_hit: None,
+            now_ms: 0,
+            timer: &timer,
+            clipboard: &history,
+            shelf: &shelf,
+            sysmon: &sysmon,
+            lyrics_on: false,
+            lyric: None,
+            bar_clock: None,
+            hello: None,
+        };
+        f(&scene, &fonts)
+    }
+
+    fn dirty(scene: &Scene) -> D2D_RECT_F {
+        let a = scene.layers[1].area;
+        let x = a.x + a.w - 22.5;
+        let m = a.y + a.h / 2.0;
+        rect(x - 1.0, m - 8.0, 17.5, 16.0)
+    }
+
+    fn partial(dc: &ID2D1DeviceContext, scene: &Scene, fonts: &Fonts) {
+        let a = scene.layers[1].area;
+        let (x, m) = (a.x + a.w - 22.5, a.y + a.h / 2.0);
+        // SAFETY: di antara BeginDraw dan EndDraw; Push/Pop berpasangan.
+        unsafe {
+            dc.PushAxisAlignedClip(&dirty(scene), D2D1_ANTIALIAS_MODE_ALIASED);
+            dc.Clear(None);
+            paint_equalizer(dc, fonts, scene, x, m).unwrap();
+            dc.PopAxisAlignedClip();
+        }
+    }
+
+    /// Gambar penuh (batang A) lalu perbarui hanya area equalizer (batang B) harus identik dengan
+    /// gambar penuh langsung dengan batang B. Hasil PNG dibandingkan byte per byte.
+    #[test]
+    #[ignore]
+    fn partial_equalizer_matches_full_paint() {
+        let (a, b) = ([0.2, 0.9, 0.5, 0.3], [0.8, 0.3, 0.95, 0.6]);
+        let mut cache = Cache::default();
+        crate::testutil::render_png("wictop-eq-partial.png", 240, 30, |dc| {
+            with_scene(a, |s, f| {
+                crate::render::prepare(dc, 1.0, Default::default());
+                paint(dc, f, s, &mut cache).unwrap();
+            });
+            with_scene(b, |s, f| partial(dc, s, f));
+        });
+        crate::testutil::render_png("wictop-eq-full.png", 240, 30, |dc| {
+            with_scene(b, |s, f| {
+                crate::render::prepare(dc, 1.0, Default::default());
+                paint(dc, f, s, &mut cache).unwrap();
+            });
+        });
+        let tmp = std::env::temp_dir();
+        let p = std::fs::read(tmp.join("wictop-eq-partial.png")).unwrap();
+        let f = std::fs::read(tmp.join("wictop-eq-full.png")).unwrap();
+        assert!(p == f, "equalizer parsial berbeda dari gambar penuh");
+    }
+
+    /// Biaya perekaman perintah (CPU, WARP) gambar penuh vs jalur cepat equalizer.
+    #[test]
+    #[ignore]
+    fn equalizer_paint_cost() {
+        let mut cache = Cache::default();
+        crate::testutil::render_png("wictop-eq-cost.png", 240, 30, |dc| {
+            with_scene([0.3; 4], |s, f| {
+                crate::render::prepare(dc, 1.0, Default::default());
+                let t = std::time::Instant::now();
+                for _ in 0..300 {
+                    paint(dc, f, s, &mut cache).unwrap();
+                }
+                let full = t.elapsed().as_secs_f64() * 1000.0 / 300.0;
+                let t = std::time::Instant::now();
+                for _ in 0..300 {
+                    partial(dc, s, f);
+                }
+                let part = t.elapsed().as_secs_f64() * 1000.0 / 300.0;
+                println!(
+                    "paint penuh {full:.3} ms, jalur equalizer {part:.3} ms (perekaman perintah)"
+                );
+            });
+        });
     }
 }

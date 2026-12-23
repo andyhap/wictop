@@ -442,6 +442,21 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
                 false,
                 1.0,
             )?;
+            if look.liquid {
+                let strength = if look.glass == GlassMaterial::Liquid {
+                    super::liquid::Strength::TAHOE
+                } else {
+                    super::liquid::Strength::GOLDEN_GATE
+                };
+                super::liquid::draw(
+                    dc,
+                    rect(x0, y0, w, c.view),
+                    m.radius,
+                    c.scale,
+                    look.dark,
+                    strength,
+                )?;
+            }
         }
     }
     Ok(())

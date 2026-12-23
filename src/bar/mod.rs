@@ -48,6 +48,10 @@ use crate::system::{self, audio::Volume, error_box, keys, session, Notify};
 use crate::theme::{self, BarLook, Theme};
 use crate::{backdrop, pill, wallpaper};
 use crate::{frame, hello};
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
+use windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE;
 
 pub const CLASS: PCWSTR = w!("WictopBar");
 const WM_APPBAR: u32 = WM_APP + 1;
@@ -124,6 +128,27 @@ struct Delivery {
     window: HWND,
     focus: HWND,
     tries: u32,
+}
+
+/// Alasan `place()` yang merupakan transisi nyata (bar perlu klaim puncak topmost lagi).
+fn place_is_transition(reason: &str) -> bool {
+    matches!(reason, "show" | "reveal" | "resume" | "taskbar_created")
+}
+
+/// Keputusan SetWindowPos di `place()`: `None` = lewati; `Some(flags)` = panggil dengan HWND_TOPMOST.
+/// Bar yang sudah tampak dan topmost tidak dinaikkan lagi di luar transisi nyata: tanpa SWP_NOZORDER,
+/// SetWindowPos(HWND_TOPMOST) pada jendela yang sudah topmost memindahkannya ke puncak band (di atas
+/// pill); blur acrylic bar lalu bisa menangkap pill hitam (halo gelap).
+fn place_flags(
+    visible: bool,
+    topmost: bool,
+    transition: bool,
+    rect_changed: bool,
+) -> Option<SET_WINDOW_POS_FLAGS> {
+    if visible && topmost && !transition {
+        return rect_changed.then_some(SWP_NOACTIVATE | SWP_NOZORDER);
+    }
+    Some(SWP_NOACTIVATE)
 }
 
 struct Bar {
@@ -300,7 +325,11 @@ pub fn run(config: Config) -> Result<bool> {
             brightness: Cell::new(None),
             _hooks: app::hook(hwnd, WM_FOREGROUND),
             move_hooks: RefCell::new(None),
-            _power: battery::Watch::new(hwnd),
+            _power: {
+                // Kunci/putus sesi (WM_WTSSESSION_CHANGE) untuk menjeda animasi; dilepas di WM_DESTROY.
+                let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+                battery::Watch::new(hwnd)
+            },
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*bar as *const Bar as isize);
 
@@ -389,7 +418,10 @@ impl Bar {
         *self.move_hooks.borrow_mut() = hooks;
         self.sync_visibility();
         if !self.hidden_mode.get() {
-            self.place();
+            // Bukan transisi: `apply` juga jalan pada tiap muat-ulang konfigurasi (mis. Settings menyimpan);
+            // saat bar sudah tampil ia tidak boleh naik lagi di atas pill. Saat startup bar belum tampil,
+            // jadi `place_flags` tetap memakai HWND_TOPMOST biasa.
+            self.place("apply");
         }
         self.sync_monitors();
         self.sync_stats_timer();
@@ -434,7 +466,7 @@ impl Bar {
         unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
     }
 
-    fn place(&self) {
+    fn place(&self, reason: &'static str) {
         if self.placing.replace(true) {
             return;
         }
@@ -457,15 +489,26 @@ impl Bar {
         };
         // SAFETY: hwnd milik kita.
         unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                Some(HWND_TOPMOST),
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOACTIVATE,
-            );
+            let visible = IsWindowVisible(self.hwnd).as_bool();
+            let topmost = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+            let mut cur = RECT::default();
+            let rect_changed = GetWindowRect(self.hwnd, &mut cur).is_err()
+                || cur.left != r.left
+                || cur.top != r.top
+                || cur.right != r.right
+                || cur.bottom != r.bottom;
+            let flags = place_flags(visible, topmost, place_is_transition(reason), rect_changed);
+            if let Some(flags) = flags {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    flags,
+                );
+            }
         }
         self.placing.set(false);
         self.draw();
@@ -488,7 +531,7 @@ impl Bar {
         self.reveal_start.set(Some(frame::now_ms()));
         self.restyle();
         self.sync_monitors();
-        frame::start(self.hwnd, "bar-reveal");
+        frame::start(self.hwnd);
         self.reveal_tick();
     }
 
@@ -576,7 +619,7 @@ impl Bar {
                 edge.hide();
             }
             self.appbar.register(WM_APPBAR);
-            self.place();
+            self.place("show");
             // SAFETY: hwnd milik kita.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -598,7 +641,7 @@ impl Bar {
         if let Some(edge) = &self.edge {
             edge.hide();
         }
-        self.place();
+        self.place("reveal");
         // SAFETY: hwnd milik kita.
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -732,7 +775,7 @@ impl Bar {
     }
 
     fn sync_stats_timer(&self) {
-        let want = self.wants_stats() && self.bar_visible();
+        let want = self.wants_stats() && self.bar_visible() && !crate::activity::paused();
         if want == self.stats_running.get() {
             return;
         }
@@ -983,13 +1026,26 @@ impl Bar {
     }
 
     /// Bangun dari tidur: semua bisa sudah berubah.
+    /// Sesi terkunci/terputus atau layar mati/menyala: jeda atau lanjutkan timer, frame clock dan
+    /// animasi pill; saat lanjut, gambar ulang penuh sekali.
+    fn activity_changed(&self) {
+        let paused = crate::activity::paused();
+        frame::set_paused(paused);
+        pill::set_paused(self.pill.get(), paused);
+        self.sync_stats_timer();
+        if !paused {
+            self.tick_clock();
+            self.draw();
+        }
+    }
+
     fn resume(&self) {
         network::refresh();
         self.refresh_battery();
         self.refresh_volume();
         self.refresh_app();
         self.tick_clock();
-        self.place();
+        self.place("resume");
     }
 
     fn reload(&self) {
@@ -2029,6 +2085,12 @@ impl Bar {
     fn power(&self, event: u32, lparam: LPARAM) {
         match event {
             PBT_POWERSETTINGCHANGE => {
+                if let Some(state) = battery::display_from_lparam(lparam.0) {
+                    if crate::activity::display_event(state) {
+                        self.activity_changed();
+                    }
+                    return;
+                }
                 if let Some(pct) = battery::brightness_from_lparam(lparam.0) {
                     if let Some(prev) = self.brightness.replace(Some(pct)) {
                         if prev != pct {
@@ -2222,18 +2284,11 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
 }
 
 /// Path file urutan item status (di folder yang sama dengan config.toml, agar komentar config utuh).
-fn order_path() -> std::path::PathBuf {
-    Config::path()
-        .parent()
-        .map(|d| d.join("order.txt"))
-        .unwrap_or_else(|| std::path::PathBuf::from("order.txt"))
-}
-
 fn load_order(from_config: &[String]) -> Vec<Item> {
     if !from_config.is_empty() {
         return layout::resolve_order(from_config);
     }
-    if let Ok(text) = std::fs::read_to_string(order_path()) {
+    if let Some(text) = crate::persist::read_sibling("order.txt") {
         let names: Vec<String> = text
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|s| !s.is_empty())
@@ -2253,7 +2308,7 @@ fn hidden_keys(text: &str) -> impl Iterator<Item = &str> {
 }
 
 fn apply_hidden(config: &mut Config) {
-    let Ok(text) = std::fs::read_to_string(order_path()) else {
+    let Some(text) = crate::persist::read_sibling("order.txt") else {
         return;
     };
     for item in hidden_keys(&text).filter_map(layout::item_from_key) {
@@ -2275,7 +2330,7 @@ fn hide_item(config: &mut Config, item: Item) {
 }
 
 fn save_order(order: &[Item], removed: Option<Item>) {
-    let previous = std::fs::read_to_string(order_path()).unwrap_or_default();
+    let previous = crate::persist::read_sibling("order.txt").unwrap_or_default();
     let mut names: Vec<String> = order
         .iter()
         .filter_map(|&i| layout::item_key(i))
@@ -2288,7 +2343,7 @@ fn save_order(order: &[Item], removed: Option<Item>) {
             names.push(entry);
         }
     }
-    let _ = std::fs::write(order_path(), names.join(","));
+    let _ = crate::persist::save_sibling("order.txt", &names.join(","));
 }
 
 fn syscommand(h: HWND, command: u32) {
@@ -2358,7 +2413,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_APPBAR => {
             match wparam.0 as u32 {
-                ABN_POSCHANGED => bar.place(),
+                ABN_POSCHANGED => bar.place("abn_poschanged"),
                 // Aplikasi fullscreen (game, video): bar mundur, lalu naik lagi.
                 ABN_FULLSCREENAPP => {
                     pill::fullscreen(bar.pill.get(), lparam.0 != 0);
@@ -2558,6 +2613,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         menu::WM_MENU_DONE => {
+            pill::ensure_above(bar.pill.get(), hwnd);
             bar.menu_done(wparam.0);
             LRESULT(0)
         }
@@ -2574,6 +2630,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         menu::panel::WM_PANEL_DONE => {
+            pill::ensure_above(bar.pill.get(), hwnd);
             bar.panel_done();
             LRESULT(0)
         }
@@ -2591,6 +2648,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.reveal_tick();
             LRESULT(0)
         }
+        // Bar ber-WS_EX_NOACTIVATE tapi DefWindowProc tetap mengaktifkannya saat diklik dan
+        // mengangkatnya di atas pill (akar halo). Mouse tetap sampai; menu/panel memegang capture
+        // sendiri, jadi jalur tutup-saat-klik-luar tidak bergantung pada aktivasi bar.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             bar.button_down(bar.client_x(lparam));
             LRESULT(0)
@@ -2651,6 +2712,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.setting_changed(wparam, lparam);
             default(wparam)
         }
+        WM_WTSSESSION_CHANGE => {
+            if crate::activity::session_event(wparam.0 as u32) {
+                bar.activity_changed();
+            }
+            LRESULT(0)
+        }
         WM_TIMECHANGE => {
             bar.tick_clock();
             default(wparam)
@@ -2685,6 +2752,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 menu::raise();
                 menu::panel::raise();
             }
+            if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+                pill::ensure_above(bar.pill.get(), hwnd);
+            }
             bar.appbar.window_pos_changed();
             default(wparam)
         }
@@ -2695,7 +2765,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             menu::panel::close();
             bar.sync_visibility();
             if !bar.hidden_mode.get() {
-                bar.place();
+                bar.place("displaychange");
             } else if !bar.revealed.get() {
                 if let Some(edge) = &bar.edge {
                     edge.show(appbar::primary_monitor());
@@ -2721,6 +2791,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DESTROY => {
             menu::close();
             menu::panel::close();
+            // SAFETY: didaftarkan untuk hwnd ini saat dibuat.
+            let _ = WTSUnRegisterSessionNotification(hwnd);
             bar.kill(TIMER_DELIVER);
             bar.kill(TIMER_STATS);
             bar.kill(TIMER_WEATHER);
@@ -2753,7 +2825,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             if !bar.hidden_mode.get() {
                 bar.appbar.register(WM_APPBAR);
-                bar.place();
+                bar.place("taskbar_created");
             }
             bar.sync_monitors();
             let _ = DeregisterShellHookWindow(hwnd);
@@ -2762,5 +2834,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         _ => default(wparam),
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::*;
+
+    #[test]
+    fn skips_when_rect_unchanged_and_keeps_z_when_changed() {
+        assert_eq!(place_flags(true, true, false, false), None);
+        assert_eq!(
+            place_flags(true, true, false, true),
+            Some(SWP_NOACTIVATE | SWP_NOZORDER)
+        );
+    }
+
+    #[test]
+    fn still_claims_top_on_real_transitions_or_when_not_topmost() {
+        assert_eq!(place_flags(true, true, true, false), Some(SWP_NOACTIVATE));
+        assert_eq!(place_flags(false, true, false, true), Some(SWP_NOACTIVATE));
+        assert_eq!(place_flags(true, false, false, false), Some(SWP_NOACTIVATE));
+    }
+
+    #[test]
+    fn only_expected_reasons_are_transitions() {
+        for r in ["show", "reveal", "resume", "taskbar_created"] {
+            assert!(place_is_transition(r), "{r}");
+        }
+        for r in ["apply", "abn_poschanged", "displaychange"] {
+            assert!(!place_is_transition(r), "{r}");
+        }
     }
 }

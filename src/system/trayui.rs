@@ -93,35 +93,15 @@ fn normalize(s: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Jejak waktu per langkah (`WICTOP_TRAY_TRACE=1` → `%TEMP%\\wictop-tray-trace.log`).
-fn trace(start: Instant, step: &str) {
-    use std::io::Write;
-    if std::env::var_os("WICTOP_TRAY_TRACE").is_none() {
-        return;
-    }
-    let path = std::env::temp_dir().join("wictop-tray-trace.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "{:>6} ms  {step}", start.elapsed().as_millis());
-    }
-}
-
 /// Jalankan aksi pada ikon tray yang cocok dengan `hints`. Memblokir hingga ~1,5 s; panggil di
 /// thread pekerja (bukan thread UI).
 pub fn perform(hints: &[String], action: Action) -> Outcome {
     // SAFETY: COM MTA di thread pekerja ini; dilepas di akhir.
     let init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
-    let t0 = Instant::now();
     let prev = focus_before_action();
-    trace(t0, "focus recorded");
-    let out = run(hints, action, prev, t0).unwrap_or_else(|e| Outcome::Failed(e.message()));
-    trace(t0, &format!("run done: {out:?}"));
+    let out = run(hints, action, prev).unwrap_or_else(|e| Outcome::Failed(e.message()));
     restore_overflow();
     give_back_focus(prev, action);
-    trace(t0, "focus given back");
     if init {
         // SAFETY: pasangan CoInitializeEx di atas.
         unsafe { CoUninitialize() };
@@ -129,12 +109,7 @@ pub fn perform(hints: &[String], action: Action) -> Outcome {
     out
 }
 
-fn run(
-    hints: &[String],
-    action: Action,
-    prev: HWND,
-    t0: Instant,
-) -> windows::core::Result<Outcome> {
+fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Outcome> {
     // SAFETY: panggilan COM/Win32 standar; elemen UIA dipakai di thread ini saja.
     unsafe {
         let uia: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
@@ -160,10 +135,8 @@ fn run(
             ))
         });
 
-        trace(t0, "uia ready");
         // 1) Ikon yang sudah terlihat di taskbar: langsung.
         let visible = find_item(&uia, &tray_el, hints)?;
-        trace(t0, "searched taskbar");
         if let Some((el, name)) = visible {
             act(&el, action)?;
             return Ok(Outcome::DoneVisible(name));
@@ -199,9 +172,7 @@ fn run(
         // Penjaga terpisah: bila wictop dimatikan paksa selagi flyout tersembunyi di luar layar,
         // ia menutup flyout itu supaya chevron Windows tetap sekali klik.
         spawn_guard(prev);
-        trace(t0, "guard spawned");
         invoke(&chevron)?;
-        trace(t0, "chevron invoked");
 
         let deadline = Instant::now() + Duration::from_millis(900);
         let mut found = None;
@@ -238,9 +209,7 @@ fn run(
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             ))
         });
-        trace(t0, "item found");
         let acted = act(&el, action);
-        trace(t0, "acted");
         if action == Action::Right {
             // Menu konteks aplikasi sedang terbuka: menutup flyout lewat chevron akan memindah fokus
             // dan menutup menu itu. Biarkan flyout (tetap di luar layar) tertutup sendiri saat menu
@@ -271,7 +240,6 @@ fn run(
             // Beri waktu aplikasi menerima pesan dari Windows sebelum flyout ditutup.
             pump(Duration::from_millis(120));
         }
-        trace(t0, "wait done");
         close_overflow(&chevron);
         acted?;
         Ok(Outcome::DoneOverflow(name))

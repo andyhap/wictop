@@ -16,6 +16,7 @@
 pub mod alert;
 pub(crate) mod draw;
 mod host;
+mod liquid;
 pub mod model;
 pub mod panel;
 pub mod widgets;

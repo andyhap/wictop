@@ -113,7 +113,7 @@ pub fn start(notify: Notify) {
                     break;
                 };
                 // Gabungkan rentetan tulis registry (mis. saat kamera/mikrofon mulai dipakai).
-                std::thread::sleep(Duration::from_millis(80));
+                std::thread::sleep(Duration::from_millis(400));
                 arm(key, event);
             }
         }

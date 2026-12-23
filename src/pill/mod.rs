@@ -16,7 +16,6 @@ mod timer;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use windows::core::{w, Result};
@@ -88,6 +87,7 @@ const WM_BRIGHTNESS: u32 = WM_APP + 17;
 const WM_PRIVACY: u32 = WM_APP + 18;
 const WM_LYRICS_READY: u32 = WM_APP + 19;
 const WM_FOCUS: u32 = WM_APP + 20;
+const WM_PAUSED: u32 = WM_APP + 22;
 
 const TIMER_EQUALIZER: usize = 2;
 /// Akhir sapaan "hello".
@@ -252,7 +252,7 @@ pub fn reduced_motion() -> bool {
     read.is_ok() && on == 0
 }
 
-/// Membuat jendela pill di atas bar `owner` (bukan owner Win32; urutannya diatur `raise`). Dipanggil sekali dari thread UI (COM sudah siap).
+/// Membuat jendela pill di atas bar `owner` (bukan owner Win32: pill harus tetap tampil saat bar disembunyikan). Dipanggil sekali dari thread UI (COM sudah siap).
 /// Volume dipakai bersama bar; bar meneruskan event-nya lewat `volume_changed`.
 pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>>) -> Result<HWND> {
     // SAFETY: pendaftaran kelas dan jendela biasa.
@@ -275,11 +275,12 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             0,
             0,
             0,
-            None, // tanpa owner: Windows memindahkan pasangan owned dengan urutan tak menentu
+            None, // tanpa owner: owned window ikut hilang saat bar di-SW_HIDE (auto_hide); urutan dijaga ensure_above
             None,
             Some(instance),
             None,
         )?;
+        PILL_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
         let sizes = Sizes::new(&config.pill);
         let bar = Bar {
             top: 0.0,
@@ -372,6 +373,11 @@ pub fn bar_moved(pill: HWND) {
     post(pill, WM_LAYOUT, 0);
 }
 
+/// Jeda (`true`) atau lanjutkan animasi pill saat sesi terkunci/layar mati.
+pub fn set_paused(pill: HWND, paused: bool) {
+    post(pill, WM_PAUSED, paused as usize);
+}
+
 pub fn fullscreen(pill: HWND, on: bool) {
     post(pill, WM_FULLSCREEN, on as usize);
 }
@@ -379,14 +385,88 @@ pub fn fullscreen(pill: HWND, on: bool) {
 /// Samakan urutan tumpukan pill dengan bar, dipanggil setiap bar pindah urutan: di atas bar,
 /// atau turun bersamanya (aplikasi fullscreen).
 pub fn follow(pill: HWND, topmost: bool) {
-    if pill.is_invalid() {
+    thread_local! { static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+    if pill.is_invalid() || BUSY.replace(true) {
         return;
     }
-    // SAFETY: hwnd milik kita; hanya urutan tumpukan yang diubah.
+    // SAFETY: hwnd milik kita; hanya membaca/mengubah urutan tumpukan.
+    unsafe {
+        // Sudah benar: jangan memanggil SetWindowPos (tiap panggilan memicu WM_WINDOWPOSCHANGED di
+        // pill dan bar yang bisa memanggil `follow` lagi).
+        let is_topmost = GetWindowLongW(pill, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        // Bar (pemilik logis) dari state pill; tak terbaca (sedang dipinjam) = anggap belum benar.
+        let bar = PILL.with(|slot| {
+            slot.try_borrow()
+                .ok()
+                .and_then(|p| p.as_ref().map(|p| p.owner))
+        });
+        let right = if topmost {
+            is_topmost && bar.is_some_and(|b| above_owner(pill, b))
+        } else {
+            !is_topmost
+        };
+        if !right {
+            let _ = SetWindowPos(
+                pill,
+                Some(if topmost { HWND_TOPMOST } else { HWND_BOTTOM }),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+    BUSY.set(false);
+}
+
+static PILL_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Pill ada di atas `owner` di urutan tumpukan (tanpa owner dianggap benar).
+fn above_owner(pill: HWND, owner: HWND) -> bool {
+    if owner.is_invalid() {
+        return true;
+    }
+    // SAFETY: hanya membaca urutan tumpukan.
+    let above = std::iter::successors(unsafe { GetWindow(owner, GW_HWNDPREV).ok() }, |&h| unsafe {
+        GetWindow(h, GW_HWNDPREV).ok()
+    });
+    sits_above(above, pill)
+}
+
+/// Apakah `pill` ada di antara jendela di atas bar? `above` = jendela dari tepat di atas bar naik ke
+/// puncak (urutan `GW_HWNDPREV`). Murni, supaya bisa diuji tanpa desktop.
+pub fn sits_above(above: impl IntoIterator<Item = HWND>, pill: HWND) -> bool {
+    above.into_iter().any(|h| h == pill)
+}
+
+/// Pastikan pill benar-benar di atas bar. Bar acrylic mengaburkan semua yang ada di bawahnya, jadi
+/// kalau pill sempat turun di bawah bar (urutan tumpukan berubah tanpa pesan z-order yang sampai ke
+/// `follow`), notch hitam ikut dikaburkan menjadi halo gelap melebar di sekitarnya.
+pub fn ensure_above(pill: HWND, bar: HWND) {
+    if pill.is_invalid() || bar.is_invalid() {
+        return;
+    }
+    // SAFETY: hanya membaca style jendela.
+    let bar_topmost = unsafe { GetWindowLongW(bar, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 };
+    if should_raise(bar_topmost, above_owner(pill, bar)) {
+        follow_force(pill);
+    }
+}
+
+/// Pill dinaikkan hanya bila bar ada di band topmost (saat bar turun untuk fullscreen, pill ikut turun
+/// dan tidak boleh dilawan) dan pill ternyata di bawah bar.
+fn should_raise(bar_topmost: bool, pill_above_bar: bool) -> bool {
+    bar_topmost && !pill_above_bar
+}
+
+/// Naikkan pill tanpa memeriksa dulu (dipakai setelah `above_owner` menyatakan salah).
+fn follow_force(pill: HWND) {
+    // SAFETY: hwnd milik kita.
     unsafe {
         let _ = SetWindowPos(
             pill,
-            Some(if topmost { HWND_TOPMOST } else { HWND_BOTTOM }),
+            Some(HWND_TOPMOST),
             0,
             0,
             0,
@@ -398,6 +478,7 @@ pub fn follow(pill: HWND, topmost: bool) {
 
 /// Jendela pill tidak ikut hancur sendiri bersama bar.
 pub fn destroy(pill: HWND) {
+    PILL_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
     if !pill.is_invalid() {
         // SAFETY: hwnd milik kita, di thread yang sama.
         let _ = unsafe { DestroyWindow(pill) };
@@ -592,8 +673,7 @@ impl Pill {
             self.notices = Some(Notices::start(move || notify.post(WM_NOTICE)));
         }
         if let Some(n) = &self.notices {
-            n.active
-                .store(on.enabled && on.notifications, Ordering::Relaxed);
+            n.set_active(on.enabled && on.notifications);
         }
         self.sync_listeners();
 
@@ -793,14 +873,16 @@ impl Pill {
     fn schedule(&mut self) {
         let hwnd = Some(self.hwnd);
         // Efek gerak dimatikan di Windows: equalizer diam (tanpa timer 30 Hz).
+        let paused = crate::activity::paused();
         let equalize = self.playing()
+            && !paused
             && !reduced_motion()
             && (self.mode == Mode::Media
                 || (self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_some()));
         let outside = self.mode == Mode::Open;
         let clock = self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_none();
         let countdown = self.countdown.is_running();
-        let sysmon = self.mode == Mode::Open && self.tab == Tab::System;
+        let sysmon = self.mode == Mode::Open && self.tab == Tab::System && !paused;
         // SAFETY: timer pada jendela sendiri; SetTimer dengan id yang sama hanya mengganti jadwal.
         unsafe {
             if equalize {
@@ -906,7 +988,7 @@ impl Pill {
             self.animating = true;
             self.last_frame = frame::now_ms();
             // Detak per vblank layar (180/165 Hz), bukan timer 15 ms.
-            frame::start(self.hwnd, "pill");
+            frame::start(self.hwnd);
         }
     }
 
@@ -1028,7 +1110,9 @@ impl Pill {
             self.sync_lyrics(t);
         }
         if !self.animating {
-            self.paint();
+            // Media diam: hanya batang equalizer yang berubah, jadi hanya area itu digambar ulang.
+            let steady = self.mode == Mode::Media && self.fade.done(t) && self.hello.is_none();
+            self.paint_with(steady);
         }
     }
 
@@ -1058,6 +1142,12 @@ impl Pill {
     }
 
     fn paint(&mut self) {
+        self.paint_with(false);
+    }
+
+    /// `eq_only`: hanya perbarui batang equalizer (jalur cepat Media diam); kalau tak memungkinkan
+    /// (belum ada gambar penuh / ukuran berubah) jatuh ke gambar penuh.
+    fn paint_with(&mut self, eq_only: bool) {
         let t = now();
         let scale = self.scale();
         let shape = self.morph.now();
@@ -1166,6 +1256,30 @@ impl Pill {
         let mut hits = Vec::new();
         let cache = &mut self.cache;
         let fonts = &self.fonts;
+        if eq_only {
+            let a = scene.layers[1].area;
+            let pad = if privacy != Privacy::None { 16.0 } else { 0.0 };
+            let x = a.x + (a.w - pad).max(0.0) - 22.5;
+            let middle = a.y + a.h / 2.0;
+            let px = |v: f32, up: bool| (if up { v.ceil() } else { v.floor() }) as i32;
+            let dirty = (
+                px((x - 1.0) * scale, false),
+                px((middle - 8.0) * scale, false),
+                px((x + 16.5) * scale, true),
+                px((middle + 8.0) * scale, true),
+            );
+            let done = canvas.frame_rect(w, h, scale, dirty, |dc| {
+                draw::paint_equalizer(dc, fonts, &scene, x, middle)
+            });
+            match done {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(_) => {
+                    self.canvas = None;
+                    return;
+                }
+            }
+        }
         let painted = canvas.frame(w, h, scale, |dc| {
             hits = draw::paint(dc, fonts, &scene, cache)?;
             Ok(())
@@ -1210,7 +1324,10 @@ impl Pill {
                 CombineRgn(Some(region), Some(region), Some(strip), RGN_OR);
                 let _ = DeleteObject(strip.into());
             }
-            SetWindowRgn(self.hwnd, Some(region), false);
+            // Berhasil: region milik sistem. Gagal (0): region tetap milik kita dan harus dibebaskan.
+            if SetWindowRgn(self.hwnd, Some(region), false) == 0 {
+                let _ = DeleteObject(region.into());
+            }
         }
     }
 
@@ -1679,6 +1796,13 @@ impl Pill {
                 self.paint();
             }
             WM_FULLSCREEN => self.send(Event::Fullscreen(wparam.0 != 0)),
+            WM_PAUSED => {
+                // Terkunci/layar mati: timer dijeda di schedule(); saat lanjut gambar ulang penuh sekali.
+                self.schedule();
+                if wparam.0 == 0 {
+                    self.paint();
+                }
+            }
             WM_MOUSEMOVE => self.mouse_move(lparam),
             WM_MOUSELEAVE => {
                 self.tracking_mouse = false;
@@ -1754,6 +1878,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         // Sebelum borrow: frame berikutnya boleh dikirim walau pesan ini tidak tertangani.
         frame::ack(hwnd);
     }
+    if msg == WM_WINDOWPOSCHANGED {
+        // SAFETY: lparam pesan ini selalu menunjuk WINDOWPOS.
+        let pos = &*(lparam.0 as *const WINDOWPOS);
+        if !pos.flags.contains(SWP_NOZORDER) {
+            // Pill sendiri dipindah urutannya (jendela sistem/overlay): pastikan masih di atas bar.
+            let bar = PILL.with(|slot| {
+                slot.try_borrow()
+                    .ok()
+                    .and_then(|p| p.as_ref().map(|p| p.owner))
+            });
+            if let Some(bar) = bar {
+                ensure_above(hwnd, bar);
+            }
+        }
+    }
     // Pesan yang datang bersarang (dari SetWindowPos, ReleaseCapture, dll.) diteruskan ke bawaan.
     let handled = PILL.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
@@ -1790,4 +1929,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
     });
     handled.unwrap_or_else(|| DefWindowProcW(hwnd, msg, wparam, lparam))
+}
+
+#[cfg(test)]
+mod z_tests {
+    use super::sits_above;
+    use windows::Win32::Foundation::HWND;
+
+    fn h(n: usize) -> HWND {
+        HWND(n as *mut _)
+    }
+
+    #[test]
+    fn pill_above_bar_is_detected() {
+        // Urutan naik dari bar: menu (3), pill (2).
+        assert!(sits_above([h(3), h(2)], h(2)));
+    }
+
+    #[test]
+    fn raise_only_when_bar_is_topmost_and_pill_is_below() {
+        use super::should_raise;
+        assert!(should_raise(true, false));
+        assert!(!should_raise(true, true));
+        // Bar turun (fullscreen) atau disembunyikan: pill tidak dilawan.
+        assert!(!should_raise(false, false));
+    }
+
+    #[test]
+    fn pill_below_bar_is_detected() {
+        // Di atas bar hanya menu; pill tidak ada, jadi ada di bawah bar dan harus dinaikkan.
+        assert!(!sits_above([h(3)], h(2)));
+        assert!(!sits_above(std::iter::empty(), h(2)));
+    }
 }

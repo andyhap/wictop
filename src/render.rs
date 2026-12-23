@@ -135,6 +135,93 @@ impl Canvas {
     }
 }
 
+impl Canvas {
+    /// Seperti [`Canvas::frame`] tetapi hanya memperbarui `dirty` (piksel fisik: kiri, atas, kanan,
+    /// bawah). Hanya area itu yang dikosongkan dan digambar ulang; sisanya tetap. Permukaan harus
+    /// sudah pernah digambar penuh pada ukuran ini, kalau tidak, kembali `Ok(false)` tanpa menggambar.
+    pub fn frame_rect(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        dirty: (i32, i32, i32, i32),
+        paint: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
+    ) -> Result<bool> {
+        let Some((surface, w, h)) = self.surface.as_ref() else {
+            return Ok(false);
+        };
+        if (*w, *h) != (width, height) {
+            return Ok(false);
+        }
+        let surface = surface.clone();
+        let (l, t) = (dirty.0.max(0), dirty.1.max(0));
+        let (r, b) = (dirty.2.min(width as i32), dirty.3.min(height as i32));
+        if r <= l || b <= t {
+            return Ok(true);
+        }
+        // SAFETY: BeginDraw selalu dipasangkan dengan EndDraw; tidak ada `?` di antaranya.
+        unsafe {
+            let update = RECT {
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+            };
+            let mut offset = POINT::default();
+            let dc: ID2D1DeviceContext = surface.BeginDraw(Some(&update), &mut offset)?;
+            prepare_clipped(&dc, scale, offset, update);
+            let painted = paint(&dc);
+            dc.PopAxisAlignedClip();
+            surface.EndDraw()?;
+            painted?;
+            self.gpu.0.Commit()?;
+        }
+        Ok(true)
+    }
+}
+
+/// Seperti [`prepare`] tetapi hanya mengosongkan `update` (piksel fisik, relatif ke jendela) dan
+/// menjepit semua gambar berikutnya ke sana. Pasangkan dengan `PopAxisAlignedClip`.
+fn prepare_clipped(dc: &ID2D1DeviceContext, scale: f32, offset: POINT, update: RECT) {
+    // BeginDraw(update) memberi `offset` = tempat pojok kiri-atas `update` di atlas: titik (x, y)
+    // permukaan jatuh di offset + (x - update.left, y - update.top).
+    let origin = POINT {
+        x: offset.x - update.left,
+        y: offset.y - update.top,
+    };
+    // SAFETY: dipanggil di antara BeginDraw dan EndDraw.
+    unsafe {
+        dc.SetDpi(96.0, 96.0);
+        dc.SetTransform(&Matrix3x2 {
+            M11: 1.0,
+            M12: 0.0,
+            M21: 0.0,
+            M22: 1.0,
+            M31: origin.x as f32,
+            M32: origin.y as f32,
+        });
+        dc.PushAxisAlignedClip(
+            &windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                left: update.left as f32,
+                top: update.top as f32,
+                right: update.right as f32,
+                bottom: update.bottom as f32,
+            },
+            windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
+        );
+        dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        dc.Clear(None);
+        dc.SetTransform(&Matrix3x2 {
+            M11: scale,
+            M12: 0.0,
+            M21: 0.0,
+            M22: scale,
+            M31: origin.x as f32,
+            M32: origin.y as f32,
+        });
+    }
+}
+
 /// Siapkan konteks hasil BeginDraw: satuan piksel logis (`scale` = DPI / 96) mulai dari `offset`
 /// (posisi di atlas compositor), teks grayscale (permukaan transparan), latar dikosongkan.
 pub fn prepare(dc: &ID2D1DeviceContext, scale: f32, offset: POINT) {

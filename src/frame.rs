@@ -7,11 +7,8 @@
 //! - Satu pesan menunggu per jendela (`pending`): jendela yang lambat tidak menumpuk antrean.
 //! - Kemajuan animasi tetap berbasis waktu nyata (dt), jadi dua monitor dengan refresh berbeda
 //!   aman: detak mengikuti monitor pelanggan pertama, laju gerak tetap benar di keduanya.
-//! - `WICTOP_FRAME_LOG=1`: interval antar-frame per sesi animasi (median, p95) ditulis ke
-//!   `%TEMP%\wictop-frames.log`.
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,9 +26,25 @@ const FALLBACK: Duration = Duration::from_millis(16);
 
 struct Sub {
     hwnd: isize,
-    tag: &'static str,
     pending: bool,
+    /// Sejak kapan `pending` (untuk membuang pelanggan yang tak pernah membalas).
+    since: Instant,
 }
+
+static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Jeda/lanjutkan seluruh detak (sesi terkunci, layar mati, ...): thread tidur di Condvar.
+pub fn set_paused(paused: bool) {
+    let c = clock();
+    PAUSED.store(paused, std::sync::atomic::Ordering::Relaxed);
+    let _g = c.subs.lock().unwrap_or_else(|e| e.into_inner());
+    c.wake.notify_all();
+}
+
+/// Pelanggan yang tak membalas selama ini dianggap mati dan dilepas (tanpa itu detak terus berputar).
+const STALE: Duration = Duration::from_secs(2);
+/// Bila semua pelanggan masih menunggu balasan, tidur selama ini (atau sampai `ack`) alih-alih berputar.
+const IDLE_WAIT: Duration = Duration::from_millis(50);
 
 struct Clock {
     subs: Mutex<Vec<Sub>>,
@@ -41,9 +54,7 @@ struct Clock {
 fn clock() -> &'static Clock {
     static CLOCK: OnceLock<Clock> = OnceLock::new();
     CLOCK.get_or_init(|| {
-        let _ = std::thread::Builder::new()
-            .name("wictop-frame".into())
-            .spawn(run);
+        std::thread::spawn(run);
         Clock {
             subs: Mutex::new(Vec::new()),
             wake: Condvar::new(),
@@ -73,16 +84,15 @@ pub fn step(last: &mut f64) -> f32 {
 }
 
 /// Mulai menerima `message()` tiap frame layar. Aman dipanggil berulang.
-pub fn start(hwnd: HWND, tag: &'static str) {
+pub fn start(hwnd: HWND) {
     let c = clock();
     let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
     if !subs.iter().any(|s| s.hwnd == hwnd.0 as isize) {
         subs.push(Sub {
             hwnd: hwnd.0 as isize,
-            tag,
             pending: false,
+            since: Instant::now(),
         });
-        log::begin(hwnd.0 as isize);
     }
     c.wake.notify_one();
 }
@@ -92,8 +102,7 @@ pub fn stop(hwnd: HWND) {
     let c = clock();
     let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(i) = subs.iter().position(|s| s.hwnd == hwnd.0 as isize) {
-        let sub = subs.swap_remove(i);
-        log::end(sub.hwnd, sub.tag);
+        subs.swap_remove(i);
     }
 }
 
@@ -103,8 +112,24 @@ pub fn ack(hwnd: HWND) {
     let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(s) = subs.iter_mut().find(|s| s.hwnd == hwnd.0 as isize) {
         s.pending = false;
-        log::tick(s.hwnd);
+        c.wake.notify_one();
     }
+}
+
+/// Semua pelanggan masih menunggu balasan (dan ada pelanggan): detak harus tidur, bukan berputar.
+fn all_waiting(pending: impl IntoIterator<Item = bool>) -> bool {
+    let mut any = false;
+    for p in pending {
+        if !p {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+fn is_stale(waited: Duration) -> bool {
+    waited > STALE
 }
 
 fn run() {
@@ -115,7 +140,7 @@ fn run() {
     loop {
         let monitor = {
             let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
-            while subs.is_empty() {
+            while subs.is_empty() || PAUSED.load(std::sync::atomic::Ordering::Relaxed) {
                 // Monitor bisa berubah selama tidur; factory tetap disimpan (membuat ulang factory
                 // memunculkan thread driver baru).
                 vblank.outputs.clear();
@@ -133,6 +158,9 @@ fn run() {
         let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
         subs.retain_mut(|s| {
             if s.pending {
+                if is_stale(s.since.elapsed()) {
+                    return false;
+                }
                 return true;
             }
             // SAFETY: PostMessage ke HWND yang mungkin sudah mati hanya gagal.
@@ -140,11 +168,13 @@ fn run() {
                 unsafe { PostMessageW(Some(HWND(s.hwnd as *mut _)), msg, WPARAM(0), LPARAM(0)) }
                     .is_ok();
             s.pending = posted;
-            if !posted {
-                log::end(s.hwnd, s.tag);
-            }
+            s.since = Instant::now();
             posted
         });
+        // Semua pelanggan menunggu balasan (jendela sibuk/macet): jangan berputar 500 Hz, tunggu `ack`.
+        if all_waiting(subs.iter().map(|s| s.pending)) {
+            let _ = c.wake.wait_timeout(subs, IDLE_WAIT);
+        }
     }
 }
 
@@ -213,97 +243,20 @@ impl VBlank {
     }
 }
 
-/// Catatan interval frame (hanya dengan `WICTOP_FRAME_LOG`).
-mod log {
-    use super::*;
-
-    struct Session {
-        last: Option<Instant>,
-        intervals: Vec<f32>,
-    }
-
-    fn on() -> bool {
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("WICTOP_FRAME_LOG").is_some_and(|v| v != "0"))
-    }
-
-    fn sessions() -> &'static Mutex<HashMap<isize, Session>> {
-        static S: OnceLock<Mutex<HashMap<isize, Session>>> = OnceLock::new();
-        S.get_or_init(|| Mutex::new(HashMap::new()))
-    }
-
-    pub fn begin(hwnd: isize) {
-        if on() {
-            let mut s = sessions().lock().unwrap_or_else(|e| e.into_inner());
-            s.insert(
-                hwnd,
-                Session {
-                    last: None,
-                    intervals: Vec::new(),
-                },
-            );
-        }
-    }
-
-    pub fn tick(hwnd: isize) {
-        if !on() {
-            return;
-        }
-        let now = Instant::now();
-        let mut s = sessions().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(sess) = s.get_mut(&hwnd) {
-            if let Some(prev) = sess.last.replace(now) {
-                sess.intervals.push((now - prev).as_secs_f32() * 1000.0);
-            }
-        }
-    }
-
-    pub fn end(hwnd: isize, tag: &str) {
-        if !on() {
-            return;
-        }
-        let Some(mut sess) = sessions()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&hwnd)
-        else {
-            return;
-        };
-        if sess.intervals.is_empty() {
-            return;
-        }
-        let line = summary(tag, &mut sess.intervals);
-        let path = std::env::temp_dir().join("wictop-frames.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = writeln!(f, "{line}");
-        }
-    }
-
-    /// "tag frames=N median=.. p95=.. min=.. max=.." (ms).
-    pub fn summary(tag: &str, v: &mut [f32]) -> String {
-        v.sort_by(|a, b| a.total_cmp(b));
-        let pick = |q: f32| v[((v.len() - 1) as f32 * q).round() as usize];
-        format!(
-            "{tag} frames={} median={:.2} p95={:.2} min={:.2} max={:.2}",
-            v.len(),
-            pick(0.5),
-            pick(0.95),
-            v[0],
-            v[v.len() - 1]
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     #[test]
-    fn summary_quantiles() {
-        let mut v: Vec<f32> = (1..=100).map(|i| i as f32 / 10.0).collect();
-        let s = super::log::summary("x", &mut v);
-        assert_eq!(s, "x frames=100 median=5.10 p95=9.50 min=0.10 max=10.00");
+    fn idle_only_when_every_subscriber_is_waiting() {
+        assert!(super::all_waiting([true, true]));
+        assert!(!super::all_waiting([true, false]));
+        assert!(!super::all_waiting(std::iter::empty()));
+    }
+
+    #[test]
+    fn silent_subscriber_is_dropped_after_the_stale_limit() {
+        assert!(!super::is_stale(Duration::from_millis(500)));
+        assert!(super::is_stale(Duration::from_secs(3)));
     }
 }

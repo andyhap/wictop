@@ -300,6 +300,7 @@ unsafe extern "system" fn edge_wndproc(
 ) -> LRESULT {
     let owner = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
     match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             let mut tme = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -336,6 +337,8 @@ unsafe extern "system" fn sec_wndproc(
             LRESULT(0)
         }
         WM_NCACTIVATE => DefWindowProcW(hwnd, msg, WPARAM(1), lparam),
+        // Sama seperti bar utama: klik tidak boleh mengaktifkan/mengangkat bar di atas pill.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             if !owner.is_invalid() {
                 let x = (lparam.0 & 0xFFFF) as i16 as isize;

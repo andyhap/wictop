@@ -1,6 +1,6 @@
 //! config.toml: dicari di sebelah exe, lalu %APPDATA%\wictop. Kalau tidak ada, dibuat di sebelah exe.
 
-use std::{env, fs, path::PathBuf};
+use std::{fs, path::PathBuf};
 
 use serde::Deserialize;
 
@@ -86,6 +86,16 @@ pub enum Logo {
     Windows,
 }
 
+/// Gaya permukaan kaca Tahoe/Golden Gate. `classic` = tampilan lama; `liquid` = kaca ala rust-glass
+/// (bevel, dispersi tepi, gradasi wajah, grain). Sequoia tidak terpengaruh.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassStyle {
+    #[default]
+    Classic,
+    Liquid,
+}
+
 /// Terang/gelap: ikut Windows atau dipaksa.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
@@ -111,6 +121,8 @@ pub enum LookStyle {
 pub struct Appearance {
     /// Gaya visual: "sequoia" (bawaan) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca buram macOS 27).
     pub look: LookStyle,
+    /// "classic" (bawaan) | "liquid": gaya kaca menu (hanya Tahoe/Golden Gate).
+    pub glass: GlassStyle,
     pub theme: Theme,
     pub backdrop: Backdrop,
     /// "auto" = warna bawaan sesuai terang/gelap; "#RRGGBB" = warna tetap (dengan `opacity`).
@@ -143,6 +155,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             look: LookStyle::Sequoia,
+            glass: GlassStyle::Classic,
             theme: Theme::Auto,
             backdrop: Backdrop::Auto,
             color: Paint::Auto,
@@ -646,18 +659,7 @@ impl Config {
     }
 
     pub fn path() -> PathBuf {
-        let beside_exe = env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|d| d.join("config.toml")));
-        let appdata =
-            env::var_os("APPDATA").map(|d| PathBuf::from(d).join("wictop").join("config.toml"));
-        if let Some(p) = beside_exe.as_ref().filter(|p| p.is_file()) {
-            return p.clone();
-        }
-        appdata
-            .filter(|p| p.is_file())
-            .or(beside_exe)
-            .unwrap_or_else(|| PathBuf::from("config.toml"))
+        crate::persist::config_path()
     }
 
     /// Err berisi pesan untuk ditampilkan; pemanggil memutuskan konfigurasi cadangan.
@@ -666,7 +668,8 @@ impl Config {
         match fs::read_to_string(&path) {
             Ok(text) => Self::parse(&text).map_err(|e| format!("{}\n\n{e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::write(&path, DEFAULT); // folder read-only: tetap jalan dengan bawaan
+                // Folder tak bisa ditulis: dicoba di %APPDATA%\wictop; gagal pun tetap jalan dengan bawaan.
+                let _ = crate::persist::save_config(DEFAULT);
                 Ok(Self::default())
             }
             Err(e) => Err(format!("{}\n\n{e}", path.display())),
@@ -862,5 +865,29 @@ mod tests {
         assert!(Config::parse("[appearance]\ncolor = \"red\"").is_err());
         assert!(Config::parse("[appearance]\ncolor = \"#+12345\"").is_err());
         assert!(Config::parse("[bar]\nheigth = 40").is_err());
+    }
+
+    #[test]
+    fn glass_style_defaults_to_classic_and_parses_liquid() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.appearance.glass, GlassStyle::Classic);
+        let c: Config = toml::from_str("[appearance]\nglass = \"liquid\"").unwrap();
+        assert_eq!(c.appearance.glass, GlassStyle::Liquid);
+    }
+
+    #[test]
+    fn empty_or_broken_text_never_panics() {
+        // Kosong = semua bawaan.
+        assert!(Config::parse("").is_ok());
+        // Terpotong / rusak = Err (pemanggil memakai bawaan), bukan panic.
+        for bad in [
+            "[bar\nheight =",
+            "[bar]\nheight = \"x\"",
+            "\u{0}\u{1}",
+            "[appearance]\ncolor = ",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad:?}");
+            let _ = Config::parse(bad).unwrap_or_default();
+        }
     }
 }

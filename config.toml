@@ -17,6 +17,7 @@ exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 
 [appearance]
 look = "sequoia"      # "sequoia" (bawaan) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca buram macOS 27)
+glass = "classic"    # "classic" (bawaan) | "liquid" (prototipe: tepi berlekuk + kilau + butiran; hanya panel menu Tahoe/Golden Gate)
 theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
 backdrop = "auto"     # "auto" (Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar) | "acrylic" | "mica" | "none"
 color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)

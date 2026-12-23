@@ -43,6 +43,7 @@ const EVENTS: [u32; 3] = [
 
 /// Jendela Windows yang kita pindah ke luar layar + posisi aslinya, untuk dikembalikan saat
 /// penyembunyian dimatikan, wictop keluar, atau panic (global agar hook panic bisa memakainya).
+const MOVED_MAX: usize = 128;
 static MOVED: Mutex<Vec<(isize, RECT)>> = Mutex::new(Vec::new());
 
 static HIDE_OSD: AtomicBool = AtomicBool::new(false);
@@ -159,6 +160,14 @@ pub fn restore_moved() {
 fn remember(hwnd: HWND, r: RECT) {
     if let Ok(mut v) = MOVED.lock() {
         let raw = hwnd.0 as isize;
+        // Buang jendela yang sudah tidak ada (HWND bisa dipakai ulang) dan batasi ukuran.
+        v.retain(|(h, _)| {
+            // SAFETY: IsWindow aman untuk HWND apa pun.
+            unsafe { IsWindow(Some(HWND(*h as *mut core::ffi::c_void))).as_bool() }
+        });
+        if v.len() >= MOVED_MAX {
+            v.remove(0);
+        }
         match v.iter_mut().find(|(h, _)| *h == raw) {
             Some(slot) => slot.1 = r,
             None => v.push((raw, r)),
@@ -211,12 +220,12 @@ pub fn classify(
 
 unsafe extern "system" fn on_event(
     _hook: HWINEVENTHOOK,
-    event: u32,
+    _event: u32,
     hwnd: HWND,
     id_object: i32,
     id_child: i32,
     _thread: u32,
-    time: u32,
+    _time: u32,
 ) {
     if id_object != OBJID_WINDOW.0 || id_child != 0 || hwnd.is_invalid() {
         return;
@@ -237,18 +246,12 @@ unsafe extern "system" fn on_event(
     let interesting = (want_toasts && class == "Windows.UI.Core.CoreWindow")
         || (want_osd && (class == "XamlExplorerHostIslandWindow" || class == "NativeHWNDHost"));
     if !interesting {
-        if event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_UNCLOAKED {
-            let mut r = RECT::default();
-            let _ = GetWindowRect(hwnd, &mut r);
-            log::event(event, hwnd, &class, "", &r, time, "other-class");
-        }
         return;
     }
 
     // Sudah di luar layar: hentikan agar tidak memicu LOCATIONCHANGE berulang.
     let mut r = RECT::default();
     if GetWindowRect(hwnd, &mut r).is_err() || r.left <= -30_000 {
-        log::event(event, hwnd, &class, "", &r, time, "offscreen-skip");
         return;
     }
 
@@ -303,75 +306,6 @@ unsafe extern "system" fn on_event(
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         );
         let _ = ShowWindowAsync(hwnd, SW_HIDE);
-    }
-    let verdict = match (matched, hide) {
-        (Some(Target::Toast), true) => "HIDE toast",
-        (Some(Target::Osd), true) => "HIDE osd",
-        (Some(_), false) => "match-not-wanted",
-        (None, _) => "no-match",
-    };
-    log::event(event, hwnd, &class, &title, &r, time, verdict);
-}
-
-/// Catatan diagnosis (hanya dengan `WICTOP_SUPPRESS_LOG=1`) ke `%TEMP%\wictop-suppress.log`:
-/// setiap event untuk kelas OSD/toast, rect, keputusan, dan latensi sejak event terjadi.
-mod log {
-    use std::io::Write;
-    use std::sync::OnceLock;
-
-    use windows::Win32::Foundation::{HWND, RECT};
-    use windows::Win32::System::SystemInformation::GetTickCount;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        IsWindowVisible, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
-    };
-
-    fn on() -> bool {
-        static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("WICTOP_SUPPRESS_LOG").is_some_and(|v| v != "0"))
-    }
-
-    pub fn event(
-        ev: u32,
-        hwnd: HWND,
-        class: &str,
-        title: &str,
-        r: &RECT,
-        time: u32,
-        verdict: &str,
-    ) {
-        if !on() {
-            return;
-        }
-        let name = match ev {
-            EVENT_OBJECT_SHOW => "SHOW",
-            EVENT_OBJECT_LOCATIONCHANGE => "LOC",
-            EVENT_OBJECT_UNCLOAKED => "UNCLOAK",
-            _ => "?",
-        };
-        // SAFETY: tanpa prasyarat.
-        let (now, visible) = unsafe { (GetTickCount(), IsWindowVisible(hwnd).as_bool()) };
-        static START: OnceLock<std::time::Instant> = OnceLock::new();
-        let us = START
-            .get_or_init(std::time::Instant::now)
-            .elapsed()
-            .as_micros();
-        let line = format!(
-            "{now} t={us}us lat={}ms {name} {:#x} {class} \"{title}\" [{},{} {}x{}] vis={visible} -> {verdict}\n",
-            now.wrapping_sub(time),
-            hwnd.0 as usize,
-            r.left,
-            r.top,
-            r.right - r.left,
-            r.bottom - r.top,
-        );
-        let path = std::env::temp_dir().join("wictop-suppress.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = f.write_all(line.as_bytes());
-        }
     }
 }
 

@@ -251,17 +251,36 @@ fn read_wmi_brightness() -> Option<MonitorBrightness> {
     result
 }
 
-/// Catat kegagalan WMI ke `%TEMP%\\wictop-brightness.log` (jarang; hanya saat gagal).
+/// Batas ukuran log kecerahan; lewat ini file dibuang dan ditulis ulang dari awal.
+const LOG_MAX_BYTES: u64 = 256 * 1024;
+
+/// Catat kegagalan WMI ke `%TEMP%\\wictop-brightness.log` (jarang; hanya saat gagal). Baris yang sama
+/// dengan sebelumnya tidak ditulis ulang, dan file dibatasi `LOG_MAX_BYTES`.
 fn log_failure(step: &str, e: &windows::core::Error) {
     use std::io::Write;
+    static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let line = format!("{step}: {:#010x} {}", e.code().0, e.message());
+    if let Ok(mut last) = LAST.lock() {
+        if *last == line {
+            return;
+        }
+        last.clone_from(&line);
+    }
     let path = std::env::temp_dir().join("wictop-brightness.log");
+    if oversized(&path, LOG_MAX_BYTES) {
+        let _ = std::fs::remove_file(&path);
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
-        let _ = writeln!(f, "{step}: {:#010x} {}", e.code().0, e.message());
+        let _ = writeln!(f, "{line}");
     }
+}
+
+fn oversized(path: &std::path::Path, max: u64) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.len() > max)
 }
 
 fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
@@ -583,5 +602,18 @@ mod tests {
         assert_eq!(percent_to_ddc(100, 20, 100), 100);
         assert_eq!(ddc_to_percent(50, 50, 50), 0);
         assert_eq!(percent_to_ddc(50, 50, 50), 50);
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    #[test]
+    fn oversized_log_is_detected() {
+        let p = std::env::temp_dir().join(format!("wictop-log-test-{}.log", std::process::id()));
+        std::fs::write(&p, vec![b'x'; 300]).unwrap();
+        assert!(super::oversized(&p, 100));
+        assert!(!super::oversized(&p, 1000));
+        assert!(!super::oversized(&p.with_extension("nope"), 1));
+        let _ = std::fs::remove_file(&p);
     }
 }
