@@ -1,7 +1,10 @@
 //! Widget panel status yang bisa dipakai ulang (Baterai, Suara, dan panel berikutnya: Wi-Fi,
 //! Bluetooth, Pusat Kontrol): tata letak murni, hit test, dan gambar Direct2D.
 
-use windows::core::{w, Result, HSTRING};
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -11,12 +14,14 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
+use super::anim::RowFx;
 use crate::config::Rgb;
 use crate::render::{color, font_family};
 use crate::theme::{GlassMaterial, PanelLook};
@@ -47,7 +52,13 @@ pub const CC_CARD_PAIR_H: f32 = 64.0;
 pub const CC_GRID_COL: f32 = 138.0;
 pub const CC_GRID_ROW: f32 = 62.0;
 pub const CC_GRID_GAP: f32 = 14.0;
-pub const CC_GRID_H: f32 = 4.0 * CC_GRID_ROW + 3.0 * CC_GRID_GAP;
+/// Tinggi kisi menurut ada/tidaknya Now Playing (4 baris, atau 3 baris tanpa Now Playing).
+pub fn grid_height(media: bool) -> f32 {
+    let rows = if media { 4.0 } else { 3.0 };
+    rows * CC_GRID_ROW + (rows - 1.0) * CC_GRID_GAP
+}
+pub const CC_LIST_ROW_H: f32 = 46.0;
+pub const CC_EDIT_HEADER_H: f32 = 34.0;
 pub const CC_EDIT_H: f32 = 22.0;
 pub const BACK_HEADER_H: f32 = 28.0;
 pub const WEATHER_HEADER_H: f32 = 78.0;
@@ -60,11 +71,10 @@ const NOTIF_ICON_X: f32 = 13.0;
 const NOTIF_TEXT_X: f32 = NOTIF_ICON_X + NOTIF_ICON + 10.0;
 const NOTIF_PAD_V: f32 = 11.0;
 const NOTIF_PAD_R: f32 = 14.0;
+/// Tiap lapis tumpukan menjorok sejauh ini di bawah kartu depan (pt).
+const PEEK_STEP: f32 = 5.0;
 /// Widget kecil Notification Center: persegi 164, jarak 16.
 pub const NC_WIDGETS_H: f32 = 164.0;
-/// Baris gear di bawah widget NC melayang, dan diameter tombolnya.
-const NC_FOOTER_H: f32 = 40.0;
-const NC_GEAR: f32 = 28.0;
 
 /// Jam analog: muka hitam, angka putih, jarum jam & menit putih, titik oranye.
 /// `time` = "HH:MM"; jarum detik tidak digambar (panel hanya diperbarui tiap 2 detik).
@@ -111,10 +121,103 @@ fn analog_clock(pen: &Pen<'_>, fonts: &PanelFonts, tile: D2D_RECT_F, time: &str)
     pen.circle(cx, cy, 3.0);
 }
 
+/// Padding kiri/kanan kapsul "Clear" di sekitar teks.
+const NC_CLEAR_PAD: f32 = 14.0;
+
+thread_local! {
+    /// Lebar teks "Clear" terukur (DirectWrite) dari gambar terakhir; hit test memakainya.
+    static CLEAR_TEXT_W: std::cell::RefCell<Option<(String, f32)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Lebar kapsul: lebar teks sebenarnya + padding. Sebelum teks pernah diukur (belum ada gambar),
+/// perkiraan per huruf.
 fn nc_clear_width(label: &str) -> f32 {
-    (label.chars().count() as f32 * 7.5 + 28.0).max(56.0)
+    let text = CLEAR_TEXT_W.with(|c| match &*c.borrow() {
+        Some((l, w)) if l == label => Some(*w),
+        _ => None,
+    });
+    (text.unwrap_or(label.chars().count() as f32 * 6.4) + 2.0 * NC_CLEAR_PAD).max(56.0)
+}
+
+/// Ukur lebar satu baris teks dengan `format` (DirectWrite, pembulatan ke atas).
+unsafe fn measure_text(format: &IDWriteTextFormat, s: &str) -> f32 {
+    let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else {
+        return 0.0;
+    };
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+    factory
+        .CreateTextLayout(&wide, format, 1000.0, 100.0)
+        .and_then(|l| l.GetMetrics(&mut m))
+        .map(|_| m.width.ceil())
+        .unwrap_or(0.0)
 }
 const NC_WIDGET_GAP: f32 = 16.0;
+/// Kolom teks 30 pt + jarak 6.
+const FIELD_H: f32 = 36.0;
+const DEVICE_ROW_H: f32 = 40.0;
+const BIG_CODE_H: f32 = 56.0;
+const BUTTON_PAIR_H: f32 = 38.0;
+/// Perkiraan karakter per baris paragraf (kartu ±300 pt) dan tinggi satu baris.
+const PARA_CHARS: usize = 40;
+const PARA_LINE_H: f32 = 15.0;
+
+/// Jumlah baris bila `text` dibungkus per kata dengan lebar `max` karakter (minimal 1).
+pub fn wrap_count(text: &str, max: usize) -> usize {
+    let (mut lines, mut cur) = (1usize, 0usize);
+    for word in text.split_whitespace() {
+        let n = word.chars().count();
+        if cur == 0 {
+            cur = n;
+            while cur > max {
+                lines += 1;
+                cur -= max;
+            }
+        } else if cur + 1 + n <= max {
+            cur += 1 + n;
+        } else {
+            lines += 1;
+            cur = n;
+            while cur > max {
+                lines += 1;
+                cur -= max;
+            }
+        }
+    }
+    lines
+}
+
+/// Lebar dengan spasi akhir, tanpa pembulatan (posisi caret/seleksi).
+unsafe fn measure_caret(format: &IDWriteTextFormat, s: &str) -> f32 {
+    let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else {
+        return 0.0;
+    };
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+    factory
+        .CreateTextLayout(&wide, format, 4000.0, 100.0)
+        .and_then(|l| l.GetMetrics(&mut m))
+        .map(|_| m.widthIncludingTrailingWhitespace)
+        .unwrap_or(0.0)
+}
+
+/// Rentang X (kartu) bagian dalam kolom teks dan tombol mata.
+fn field_box(spec: &PanelSpec) -> (f32, f32) {
+    (spec.margin, spec.width - spec.margin)
+}
+
+/// Lebar teks (piksel logis) sampai indeks `i` pada kolom `id` — untuk klik mouse memilih caret.
+pub fn field_caret_at(id: u32, masked: bool, x_in_text: f32, fonts: &PanelFonts) -> usize {
+    super::textedit::with(id, |t| {
+        let n = t.len();
+        // SAFETY: DirectWrite dipakai di thread UI.
+        super::textedit::caret_at(n, x_in_text, |i| unsafe {
+            measure_caret(&fonts.row, &t.display_prefix(i, masked))
+        })
+    })
+}
+/// Tinggi baris (dan kapsul + 1 pt jarak atas/bawah) tombol Clear.
+const NC_CLEAR_H: f32 = 26.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeatherHourCell {
@@ -133,6 +236,16 @@ pub struct CcConnRow {
     pub title: String,
     pub subtitle: String,
     pub active: bool,
+    /// Warna lingkaran saat aktif (mis. ungu Focus); None = warna aksen.
+    pub tint: Option<Rgb>,
+}
+
+/// Tanda di ujung kanan baris daftar Pusat Kontrol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListMark {
+    None,
+    Check,
+    Plus,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +254,115 @@ pub struct CcSmallTile {
     pub icon: &'static str,
     pub label: String,
     pub active: bool,
+}
+
+/// Piksel sampul album (BGRA premultiplied, persegi) milik pill, dibagi tanpa salinan. Dua nilai
+/// dianggap sama bila Arc-nya sama (tanpa membandingkan isi tiap pembaruan spec).
+#[derive(Clone)]
+pub struct ArtPixels(pub Arc<Vec<u8>>);
+
+impl PartialEq for ArtPixels {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for ArtPixels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ArtPixels({} bytes)", self.0.len())
+    }
+}
+
+impl ArtPixels {
+    /// Sisi persegi bila panjang buffer cocok (sisi x sisi x 4), selain itu None.
+    pub fn side(&self) -> Option<u32> {
+        let px = self.0.len() / 4;
+        let side = (px as f64).sqrt().round() as usize;
+        (side > 0 && side * side * 4 == self.0.len()).then_some(side as u32)
+    }
+}
+
+struct ArtCache {
+    pixels: Arc<Vec<u8>>,
+    device: usize,
+    brush: windows::Win32::Graphics::Direct2D::ID2D1BitmapBrush,
+    side: u32,
+}
+
+thread_local! {
+    /// Brush bitmap sampul terakhir: dibuat sekali per lagu pada perangkat host menu, dipakai ulang tiap frame.
+    static ART_CACHE: RefCell<Option<ArtCache>> = const { RefCell::new(None) };
+}
+
+/// Isi `r` (sudut membulat `radius`) dengan sampul; false bila tak bisa (pemanggil menggambar placeholder).
+///
+/// # Safety
+/// Dipanggil di antara BeginDraw dan EndDraw pada `dc`.
+unsafe fn fill_art(dc: &ID2D1DeviceContext, art: &ArtPixels, r: D2D_RECT_F, radius: f32) -> bool {
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
+    };
+    use windows::Win32::Graphics::Direct2D::{ID2D1RenderTarget, D2D1_BITMAP_PROPERTIES};
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    let Some(side) = art.side() else {
+        return false;
+    };
+    let Ok(device) = dc.GetDevice() else {
+        return false;
+    };
+    let device = device.as_raw() as usize;
+    ART_CACHE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let fresh = slot
+            .as_ref()
+            .is_some_and(|c| Arc::ptr_eq(&c.pixels, &art.0) && c.device == device);
+        if !fresh {
+            *slot = None;
+            let props = D2D1_BITMAP_PROPERTIES {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+            };
+            let brush = dc.cast::<ID2D1RenderTarget>().ok().and_then(|t| {
+                let bitmap = t
+                    .CreateBitmap(
+                        D2D_SIZE_U {
+                            width: side,
+                            height: side,
+                        },
+                        Some(art.0.as_ptr().cast()),
+                        side * 4,
+                        &props,
+                    )
+                    .ok()?;
+                t.CreateBitmapBrush(&bitmap, None, None).ok()
+            });
+            *slot = brush.map(|brush| ArtCache {
+                pixels: art.0.clone(),
+                device,
+                brush,
+                side,
+            });
+        }
+        let Some(c) = slot.as_ref() else {
+            return false;
+        };
+        let s = (r.right - r.left) / c.side as f32;
+        c.brush.SetTransform(&Matrix3x2 {
+            M11: s,
+            M12: 0.0,
+            M21: 0.0,
+            M22: s,
+            M31: r.left,
+            M32: r.top,
+        });
+        c.brush.SetOpacity(1.0);
+        dc.FillRoundedRectangle(&rounded(r, radius), &c.brush);
+        true
+    })
 }
 
 /// Isi Now Playing untuk kisi Tahoe.
@@ -153,6 +375,7 @@ pub struct CcMedia {
     pub play_id: u32,
     pub next_id: u32,
     pub tint: Option<Rgb>,
+    pub art: Option<ArtPixels>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,6 +456,8 @@ pub enum Widget {
         enabled: bool,
         left_icon: &'static str,
         right_icon: &'static str,
+        /// Mode sunting: != 0 = badge "−" (hapus) dan kartu bergaris putus; header = pilih ulang.
+        remove_id: u32,
     },
     /// Ubin Now Playing Pusat Kontrol (art 44x44, judul/artis, play/pause, next).
     CcMediaTile {
@@ -242,18 +467,37 @@ pub enum Widget {
         play_id: u32,
         next_id: u32,
         tint: Option<Rgb>,
+        art: Option<ArtPixels>,
     },
     /// Baris bawah Pusat Kontrol: tombol edit 40x40 + tombol Screenshot.
     CcBottomRow { edit_id: u32, shot_id: u32 },
     /// Kisi Pusat Kontrol Tahoe/Golden Gate: kapsul Wi-Fi / Bluetooth / AirDrop di kiri, Now Playing
     /// persegi di kanan atas, dua tombol bulat di baris 3 kanan dan baris 4 kiri, kapsul Focus.
     CcGrid {
-        conn: Box<[CcConnRow; 3]>,
-        media: CcMedia,
-        /// [baris 3 kanan ×2, baris 4 kiri ×2].
+        /// Tiga kapsul kiri lalu kapsul keempat (slot Focus).
+        caps: Box<[CcConnRow; 4]>,
+        /// None = tanpa Now Playing (kisi 3 baris).
+        media: Option<CcMedia>,
         circles: Box<[CcSmallTile; 4]>,
-        focus_id: u32,
-        focus_active: bool,
+        /// Mode sunting: tiap slot bergaris putus; `media_remove` != 0 = badge "−" di Now Playing.
+        edit: bool,
+        media_remove: u32,
+    },
+    /// Kepala halaman sunting/pilih: judul kiri, tombol teks opsional (Reset) dan tombol utama (OK).
+    CcEditHeader {
+        title: String,
+        ok_label: String,
+        ok_id: u32,
+        side_label: String,
+        side_id: u32,
+    },
+    /// Baris daftar kontrol (daftar pilih dan "All Controls"): ikon, nama, keterangan, tanda.
+    CcListRow {
+        id: u32,
+        icon: &'static str,
+        name: String,
+        desc: String,
+        mark: ListMark,
     },
     /// Tombol kapsul kecil di tengah ("Edit Controls").
     CcEditButton { id: u32, label: String },
@@ -287,8 +531,48 @@ pub enum Widget {
     },
     /// Pill kaca "Clear" kecil di tengah (Pusat Notifikasi melayang); hanya pill yang bisa diklik.
     NcClear { id: u32, label: String },
-    /// Tombol gear (Settings) di bawah widget Pusat Notifikasi Tahoe/Golden Gate.
-    NcFooter { gear_id: u32 },
+    /// Catatan satu baris rata tengah (mis. "3 more notifications").
+    Note { text: String },
+    /// Baris jaringan Wi-Fi (tinggi 32): lingkaran dengan bar sinyal 1-4, nama, gembok/ceklis di
+    /// kanan; `busy` = "Connecting…" dengan spinner; `forget_id` != 0 = tombol "lupakan" saat di-hover.
+    WifiRow {
+        id: u32,
+        label: String,
+        bars: u8,
+        locked: bool,
+        connected: bool,
+        busy: bool,
+        forget_id: u32,
+    },
+    /// Baris perangkat Bluetooth (tinggi 40): lingkaran ikon, nama, dan status di bawahnya;
+    /// `busy` = spinner + "Connecting…"; `forget_id` != 0 = tombol "lupakan" saat di-hover.
+    DeviceRow {
+        id: u32,
+        label: String,
+        icon: &'static str,
+        status: String,
+        active: bool,
+        busy: bool,
+        forget_id: u32,
+    },
+    /// Kode besar rata tengah (PIN 6 digit pairing).
+    BigCode { text: String },
+    /// Kolom teks satu baris (isi di `textedit::with(id)`); `masked` = bullet; `eye_id` != 0 = tombol mata.
+    TextField {
+        id: u32,
+        placeholder: String,
+        masked: bool,
+        eye_id: u32,
+    },
+    /// Dua tombol sejajar: Cancel (kiri) dan tombol utama (kanan).
+    ButtonPair {
+        cancel_id: u32,
+        ok_id: u32,
+        ok_label: String,
+        ok_enabled: bool,
+    },
+    /// Paragraf yang dibungkus (pesan galat atau keterangan panjang).
+    Paragraph { text: String, error: bool },
     /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
     NcWidgets {
         cal_weekday: String,
@@ -319,7 +603,9 @@ impl Widget {
             Widget::CcMediaTile { .. } => CC_MEDIA_TILE_H + CC_GAP,
             Widget::CcBottomRow { .. } => CC_BOTTOM_H,
             Widget::CcCardPair { .. } => CC_CARD_PAIR_H + 8.0,
-            Widget::CcGrid { .. } => CC_GRID_H + CC_GRID_GAP,
+            Widget::CcGrid { media, .. } => grid_height(media.is_some()) + CC_GRID_GAP,
+            Widget::CcEditHeader { .. } => CC_EDIT_HEADER_H + 6.0,
+            Widget::CcListRow { .. } => CC_LIST_ROW_H + 6.0,
             Widget::CcEditButton { .. } => CC_EDIT_H + 8.0,
             Widget::WeatherHeader { .. } => WEATHER_HEADER_H,
             Widget::WeatherHourly { .. } => WEATHER_HOURLY_H,
@@ -327,8 +613,16 @@ impl Widget {
                 NOTIF_CARD_H + if *stack_count > 1 { 14.0 } else { 8.0 }
             }
             Widget::NcWidgets { .. } => NC_WIDGETS_H,
-            Widget::NcFooter { .. } => NC_FOOTER_H,
-            Widget::NcClear { .. } => 26.0,
+            Widget::Note { .. } => SUBTITLE_H,
+            Widget::NcClear { .. } => NC_CLEAR_H,
+            Widget::WifiRow { .. } => CIRCLE_ROW_H,
+            Widget::DeviceRow { .. } => DEVICE_ROW_H,
+            Widget::BigCode { .. } => BIG_CODE_H,
+            Widget::TextField { .. } => FIELD_H,
+            Widget::ButtonPair { .. } => BUTTON_PAIR_H,
+            Widget::Paragraph { text, .. } => {
+                wrap_count(text, PARA_CHARS) as f32 * PARA_LINE_H + 4.0
+            }
         }
     }
 
@@ -340,6 +634,9 @@ impl Widget {
                 | Widget::TrayRow { .. }
                 | Widget::NotifCard { .. }
                 | Widget::NcClear { .. }
+                | Widget::WifiRow { .. }
+                | Widget::DeviceRow { .. }
+                | Widget::CcListRow { .. }
         )
     }
 }
@@ -355,6 +652,19 @@ pub struct PanelSpec {
     pub widgets: Vec<Widget>,
     /// ID aksi bawaan saat Enter ditekan (mis. Battery Settings…).
     pub enter_id: Option<u32>,
+    /// Petunjuk animasi isi (layar/mode dan getar); bawaan = tanpa animasi layar.
+    pub anim: SpecAnim,
+}
+
+/// Petunjuk animasi dari pemilik spec ke penggambar panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpecAnim {
+    /// Nomor layar (mode) bila panel ikut animasi pergantian layar; lebih besar = lebih dalam.
+    pub screen: Option<u8>,
+    /// Penghitung getar: naik = kolom teks bergetar sekali (password salah).
+    pub shake: u32,
+    /// Esc tanpa kolom berfokus mengirim `Event::Cancel` (mundur satu langkah) alih-alih menutup.
+    pub esc_cancel: bool,
 }
 
 /// Hasil tata letak widget di dalam kartu (koordinat kartu, piksel logis).
@@ -415,30 +725,55 @@ pub fn cc_slider_track(width: f32, margin: f32, has_action: bool) -> (f32, f32) 
 
 /// Sel kisi Tahoe (x, y, w, h; relatif ke kartu, y dari atas widget).
 pub struct GridCells {
-    pub caps: [[f32; 4]; 3],
-    pub media: [f32; 4],
+    /// Tiga kapsul kiri lalu kapsul keempat (slot Focus).
+    pub caps: [[f32; 4]; 4],
+    pub media: Option<[f32; 4]>,
     pub circles: [[f32; 4]; 4],
-    pub focus: [f32; 4],
 }
 
-pub fn grid_cells(margin: f32) -> GridCells {
+/// Dengan Now Playing: media kanan atas (2 baris), bulat 0/1 kanan baris 3, bulat 2/3 kiri baris 4,
+/// kapsul keempat kanan baris 4. Tanpa Now Playing: kolom kanan = kapsul keempat, lalu dua pasang bulat.
+pub fn grid_cells(margin: f32, media: bool) -> GridCells {
     let (c, r, g) = (CC_GRID_COL, CC_GRID_ROW, CC_GRID_GAP);
     let row = |i: f32| i * (r + g);
     let right = margin + c + g;
-    GridCells {
-        caps: [
-            [margin, row(0.0), c, r],
-            [margin, row(1.0), c, r],
-            [margin, row(2.0), c, r],
-        ],
-        media: [right, 0.0, c, 2.0 * r + g],
-        circles: [
-            [right, row(2.0), r, r],
-            [right + c - r, row(2.0), r, r],
-            [margin, row(3.0), r, r],
-            [margin + c - r, row(3.0), r, r],
-        ],
-        focus: [right, row(3.0), c, r],
+    let left_caps = [
+        [margin, row(0.0), c, r],
+        [margin, row(1.0), c, r],
+        [margin, row(2.0), c, r],
+    ];
+    if media {
+        GridCells {
+            caps: [
+                left_caps[0],
+                left_caps[1],
+                left_caps[2],
+                [right, row(3.0), c, r],
+            ],
+            media: Some([right, 0.0, c, 2.0 * r + g]),
+            circles: [
+                [right, row(2.0), r, r],
+                [right + c - r, row(2.0), r, r],
+                [margin, row(3.0), r, r],
+                [margin + c - r, row(3.0), r, r],
+            ],
+        }
+    } else {
+        GridCells {
+            caps: [
+                left_caps[0],
+                left_caps[1],
+                left_caps[2],
+                [right, row(0.0), c, r],
+            ],
+            media: None,
+            circles: [
+                [right, row(1.0), r, r],
+                [right + c - r, row(1.0), r, r],
+                [right, row(2.0), r, r],
+                [right + c - r, row(2.0), r, r],
+            ],
+        }
     }
 }
 
@@ -553,16 +888,61 @@ pub fn hit(
         }
         Widget::NcClear { id, label } => {
             let pw = nc_clear_width(label);
-            if (x - spec.width / 2.0).abs() <= pw / 2.0 {
+            if (x - spec.width / 2.0).abs() <= pw / 2.0 && ly > 1.0 && ly < NC_CLEAR_H - 1.0 {
                 Some((i, Hit::Click(*id)))
             } else {
                 None
             }
         }
-        Widget::NcFooter { gear_id } => {
-            let cx = spec.width / 2.0;
-            if (x - cx).abs() <= NC_GEAR / 2.0 + 4.0 {
-                Some((i, Hit::Click(*gear_id)))
+        Widget::WifiRow {
+            id,
+            forget_id,
+            busy,
+            ..
+        } => {
+            let right = spec.width - spec.margin;
+            if *forget_id != 0 && !*busy && x >= right - 50.0 && x <= right - 26.0 {
+                return Some((i, Hit::Click(*forget_id)));
+            }
+            Some((i, Hit::Click(*id)))
+        }
+        Widget::DeviceRow {
+            id,
+            forget_id,
+            busy,
+            ..
+        } => {
+            let right = spec.width - spec.margin;
+            if *forget_id != 0 && !*busy && x >= right - 30.0 && x <= right {
+                return Some((i, Hit::Click(*forget_id)));
+            }
+            Some((i, Hit::Click(*id)))
+        }
+        Widget::TextField { id, eye_id, .. } => {
+            let (l, r) = field_box(spec);
+            if x < l || x > r || ly < 2.0 || ly > FIELD_H - 4.0 {
+                return None;
+            }
+            if *eye_id != 0 && x >= r - 28.0 {
+                return Some((i, Hit::Click(*eye_id)));
+            }
+            Some((i, Hit::Click(*id)))
+        }
+        Widget::ButtonPair {
+            cancel_id,
+            ok_id,
+            ok_enabled,
+            ..
+        } => {
+            let (l, r) = field_box(spec);
+            let mid = (l + r) / 2.0;
+            if ly < 4.0 || ly > BUTTON_PAIR_H - 4.0 || x < l || x > r {
+                return None;
+            }
+            if x < mid - 3.0 {
+                Some((i, Hit::Click(*cancel_id)))
+            } else if x > mid + 3.0 && *ok_enabled {
+                Some((i, Hit::Click(*ok_id)))
             } else {
                 None
             }
@@ -625,15 +1005,15 @@ pub fn hit(
             None
         }
         Widget::CcGrid {
-            conn,
+            caps,
             media,
             circles,
-            focus_id,
-            ..
+            edit,
+            media_remove,
         } => {
-            let g = grid_cells(spec.margin);
+            let g = grid_cells(spec.margin, media.is_some());
             let id = |v: u32| (v != 0).then_some((i, Hit::Click(v)));
-            for (cell, item) in g.caps.iter().zip(conn.iter()) {
+            for (cell, item) in g.caps.iter().zip(caps.iter()) {
                 if inside(*cell, x, ly) {
                     if x <= cell[0] + 56.0 && item.circle_id != 0 {
                         return id(item.circle_id);
@@ -641,24 +1021,51 @@ pub fn hit(
                     return id(item.detail_id).or(id(item.circle_id));
                 }
             }
-            if inside(g.media, x, ly) {
-                let ids = [media.prev_id, media.play_id, media.next_id];
-                for ((bx, by), bid) in grid_media_buttons(g.media).into_iter().zip(ids) {
-                    if (x - bx).abs() <= 16.0 && (ly - by).abs() <= 16.0 {
-                        return id(bid);
+            if let (Some(cell), Some(m)) = (g.media, media) {
+                if inside(cell, x, ly) {
+                    if *edit {
+                        return (x <= cell[0] + 26.0 && ly <= cell[1] + 26.0)
+                            .then(|| id(*media_remove))
+                            .flatten();
                     }
+                    let ids = [m.prev_id, m.play_id, m.next_id];
+                    for ((bx, by), bid) in grid_media_buttons(cell).into_iter().zip(ids) {
+                        if (x - bx).abs() <= 16.0 && (ly - by).abs() <= 16.0 {
+                            return id(bid);
+                        }
+                    }
+                    return None;
                 }
-                return None;
             }
             for (cell, tile) in g.circles.iter().zip(circles.iter()) {
                 if inside(*cell, x, ly) {
                     return id(tile.id);
                 }
             }
-            if inside(g.focus, x, ly) {
-                return id(*focus_id);
+            None
+        }
+        Widget::CcEditHeader {
+            ok_id,
+            side_id,
+            side_label,
+            ..
+        } => {
+            if ly > CC_EDIT_HEADER_H {
+                return None;
+            }
+            let right = spec.width - spec.margin;
+            let (ok, side) = edit_header_buttons(right, side_label);
+            if *ok_id != 0 && x >= ok.0 && x <= ok.1 {
+                return Some((i, Hit::Click(*ok_id)));
+            }
+            if *side_id != 0 && x >= side.0 && x <= side.1 {
+                return Some((i, Hit::Click(*side_id)));
             }
             None
+        }
+        Widget::CcListRow { id, .. } => {
+            (ly <= CC_LIST_ROW_H && x >= spec.margin && x <= spec.width - spec.margin && *id != 0)
+                .then_some((i, Hit::Click(*id)))
         }
         Widget::CcEditButton { id, .. } => {
             let cx = spec.width / 2.0;
@@ -670,10 +1077,18 @@ pub fn hit(
             mute_id,
             action_id,
             enabled,
+            remove_id,
             ..
         } => {
             if ly > CC_SLIDER_TILE_H || x < spec.margin || x > spec.width - spec.margin {
                 return None;
+            }
+            if *remove_id != 0 {
+                // Mode sunting: badge "−" di kiri atas menghapus, bagian lain memilih ulang.
+                if x <= spec.margin + 26.0 && ly <= 26.0 {
+                    return Some((i, Hit::Click(*remove_id)));
+                }
+                return (*header_id != 0).then_some((i, Hit::Click(*header_id)));
             }
             if ly < 28.0 {
                 return (*header_id != 0).then_some((i, Hit::Click(*header_id)));
@@ -765,11 +1180,16 @@ pub struct PanelFonts {
     right: IDWriteTextFormat,
     row: IDWriteTextFormat,
     subtitle: IDWriteTextFormat,
+    subtitle_center: IDWriteTextFormat,
+    para: IDWriteTextFormat,
+    code: IDWriteTextFormat,
     header: IDWriteTextFormat,
     tile_title: IDWriteTextFormat,
     tile_sub: IDWriteTextFormat,
     tile_center: IDWriteTextFormat,
     tile_center_bold: IDWriteTextFormat,
+    /// Tombol kapsul (OK): semibold rata tengah.
+    button: IDWriteTextFormat,
     tile_right: IDWriteTextFormat,
     temp_big: IDWriteTextFormat,
     icon_xs: IDWriteTextFormat,
@@ -836,6 +1256,29 @@ impl PanelFonts {
                     (base - 1.0).max(9.0),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
+                subtitle_center: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    (base - 1.0).max(9.0),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                para: {
+                    let f = format(
+                        &text,
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        (base - 1.0).max(9.0),
+                        DWRITE_TEXT_ALIGNMENT_LEADING,
+                    )?;
+                    f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                    f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+                    f
+                },
+                code: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    30.0,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
                 header: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -858,6 +1301,12 @@ impl PanelFonts {
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     (base - 2.5).max(9.0),
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
+                )?,
+                button: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (base - 1.0).max(10.0),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 tile_center_bold: format(
@@ -967,6 +1416,12 @@ impl Pen<'_> {
         }
     }
 
+    /// Teks di tengah `pill` (rect kapsul/tombol apa adanya): `format` harus rata tengah; rata tengah
+    /// vertikal datang dari paragraf DirectWrite, jadi tanpa offset manual.
+    fn centered(&self, s: &str, format: &IDWriteTextFormat, pill: D2D_RECT_F) {
+        self.text(s, format, pill);
+    }
+
     fn circle(&self, cx: f32, cy: f32, r: f32) {
         let e = D2D1_ELLIPSE {
             point: Vector2 { X: cx, Y: cy },
@@ -988,7 +1443,130 @@ impl Pen<'_> {
     }
 }
 
+/// Ada spinner "Connecting…" yang perlu frame clock.
+pub fn spins(spec: &PanelSpec) -> bool {
+    spec.widgets.iter().any(|w| {
+        matches!(
+            w,
+            Widget::WifiRow { busy: true, .. } | Widget::DeviceRow { busy: true, .. }
+        )
+    })
+}
+
+/// Id kolom teks di panel, berurutan.
+pub fn fields(spec: &PanelSpec) -> Vec<u32> {
+    spec.widgets
+        .iter()
+        .filter_map(|w| match w {
+            Widget::TextField { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// (masked, eye_id) kolom `id`.
+pub fn field_info(spec: &PanelSpec, id: u32) -> Option<bool> {
+    spec.widgets.iter().find_map(|w| match w {
+        Widget::TextField {
+            id: fid, masked, ..
+        } if *fid == id => Some(*masked),
+        _ => None,
+    })
+}
+
+/// Pangkal kolom teks: (kiri teks, lebar terlihat) dalam koordinat kartu untuk baris `row`.
+pub fn field_text_origin(spec: &PanelSpec) -> (f32, f32) {
+    let (l, r) = field_box(spec);
+    let eye = spec
+        .widgets
+        .iter()
+        .any(|w| matches!(w, Widget::TextField { eye_id, .. } if *eye_id != 0));
+    (l + 9.0, (r - l) - 18.0 - if eye { 22.0 } else { 0.0 })
+}
+
+/// Panel Pusat Notifikasi (kartu atau widget kalender/jam): satu-satunya yang isinya dianimasikan.
+pub fn animates(spec: &PanelSpec) -> bool {
+    spec.widgets
+        .iter()
+        .any(|w| matches!(w, Widget::NotifCard { .. } | Widget::NcWidgets { .. }))
+}
+
+/// Isi spec yang berubah dianimasikan (Pusat Notifikasi atau panel dengan layar bernomor).
+pub fn animates_content(spec: &PanelSpec) -> bool {
+    animates(spec) || spec.anim.screen.is_some()
+}
+
+/// Baris yang sudah ada tetapi baru menjadi tersambung: ceklisnya muncul dengan skala.
+pub fn pop_state(w: &Widget) -> bool {
+    matches!(
+        w,
+        Widget::WifiRow {
+            connected: true,
+            ..
+        }
+    )
+}
+
+/// Awal vertikal baris yang masuk bila bukan naik 8 pt (pesan galat turun dari atas).
+pub fn enter_dy(w: &Widget) -> Option<f32> {
+    matches!(w, Widget::Paragraph { error: true, .. }).then_some(-super::anim::ERROR_DROP)
+}
+
+/// Skala awal baris yang masuk (kode PIN besar).
+pub fn enter_scale(w: &Widget) -> Option<f32> {
+    matches!(w, Widget::BigCode { .. }).then_some(super::anim::CODE_FROM)
+}
+
+/// Kunci identitas baris untuk mencocokkan baris lama dan baru saat spec berubah (isi seperti waktu
+/// relatif dan ikon tidak ikut, jadi baris yang sama tetap dikenali).
+pub fn row_key(w: &Widget) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    match w {
+        Widget::NotifCard {
+            app, title, body, ..
+        } => ("card", app, title, body).hash(&mut h),
+        Widget::ActionRow { id, label, .. } => ("action", id, label).hash(&mut h),
+        Widget::Subtitle { text } | Widget::Note { text } => ("text", text).hash(&mut h),
+        Widget::NcClear { id, .. } => ("clear", id).hash(&mut h),
+        Widget::CcSliderTile { title, .. } => ("slider", title).hash(&mut h),
+        Widget::CcListRow { name, .. } => ("cclist", name).hash(&mut h),
+        // Menurut nama saja (bukan id/posisi) agar baris yang pindah bagian atau urutan bergeser.
+        Widget::WifiRow { label, .. } | Widget::DeviceRow { label, .. } => {
+            ("dev", label).hash(&mut h)
+        }
+        other => std::mem::discriminant(other).hash(&mut h),
+    }
+    h.finish()
+}
+
+/// Baris yang sedang keluar (sudah tak ada di spec): digambar di posisi lamanya dengan `fx`.
+pub struct Leaving<'a> {
+    pub widget: &'a Widget,
+    pub rows: (f32, f32),
+    pub fx: RowFx,
+}
+
+/// Baris yang sedang ditekan (umpan balik tekan): `id` = id elemen yang kena (tombol x, dll).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Press {
+    pub row: usize,
+    pub id: Option<u32>,
+    pub amount: f32,
+}
+
 pub struct PanelCard<'a> {
+    /// Efek animasi per baris (sejajar `spec.widgets`); kosong = diam.
+    pub fx: &'a [RowFx],
+    pub leaving: &'a [Leaving<'a>],
+    pub press: Option<Press>,
+    /// Kolom teks yang memegang fokus keyboard dan fase kedip caret (menyala).
+    pub focus: Option<u32>,
+    pub caret_on: bool,
+    /// Cincin fokus kolom teks memudar masuk (0..1).
+    pub focus_amt: f32,
+    /// Tombol utama yang sedang memudar aktif/nonaktif: (ok_id, jumlah aktif 0..1).
+    pub btn: Option<(u32, f32)>,
     pub spec: &'a PanelSpec,
     pub layout: &'a PanelLayout,
     pub hover: Option<usize>,
@@ -1012,6 +1590,8 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
                 Widget::CcTopRow { .. }
                     | Widget::CcGrid { .. }
                     | Widget::CcEditButton { .. }
+                    | Widget::CcEditHeader { .. }
+                    | Widget::CcListRow { .. }
                     | Widget::CcSliderTile { .. }
                     | Widget::CcMediaTile { .. }
                     | Widget::CcBottomRow { .. }
@@ -1021,7 +1601,7 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
                     | Widget::ActionRow { .. }
                     | Widget::NotifCard { .. }
                     | Widget::NcWidgets { .. }
-                    | Widget::NcFooter { .. }
+                    | Widget::Note { .. }
                     | Widget::NcClear { .. }
             )
         })
@@ -1039,7 +1619,10 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
 /// termasuk margin). `None` = bukan mode modul.
 #[derive(Default)]
 struct TileGlass {
-    pieces: Vec<[f32; 5]>,
+    /// (x, y, w, h, radius, opasitas).
+    pieces: Vec<[f32; 6]>,
+    /// Efek baris yang sedang digambar (dx, dy, opasitas): piece kaca ikut bergeser dan memudar.
+    fx: (f32, f32, f32),
     /// Gelap/terang sistem (teks modul selalu putih, tapi tint mengikuti tema).
     dark: bool,
     golden: bool,
@@ -1053,26 +1636,62 @@ thread_local! {
 }
 
 thread_local! {
+    /// Skala ceklis tersambung pada baris yang sedang digambar (1 = normal).
+    static ROW_POP: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+thread_local! {
+    /// Seberapa dalam tombol x kartu yang sedang digambar ditekan (0..1).
+    static CLOSE_PRESS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// Lapisan opasitas seragam untuk baris yang memudar (dipasangkan dengan `PopLayer`).
+unsafe fn push_opacity(dc: &ID2D1DeviceContext, alpha: f32) {
+    dc.PushLayer(
+        &windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
+            contentBounds: D2D_RECT_F {
+                left: -1.0e6,
+                top: -1.0e6,
+                right: 1.0e6,
+                bottom: 1.0e6,
+            },
+            geometricMask: std::mem::ManuallyDrop::new(None),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: alpha.clamp(0.0, 1.0),
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
+        },
+        None,
+    );
+}
+
+thread_local! {
+    /// Seberapa dalam baris yang sedang digambar ditekan (0..1); menggelapkan ubin kaca.
+    static ROW_PRESS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+thread_local! {
     /// Panel yang sedang digambar adalah Pusat Notifikasi (untuk tint kartu non-kaca Sequoia).
     static NOTIF_PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Ambil potongan kaca dari gambar terakhir (kosong bila panel tidak dalam mode modul).
-pub fn take_pieces() -> Vec<[f32; 5]> {
+pub fn take_pieces() -> Vec<[f32; 6]> {
     TILE_GLASS.with(|t| t.borrow_mut().take().map(|g| g.pieces).unwrap_or_default())
 }
 
-/// Radius modul kaca: Tahoe kapsul sampai 24; Golden Gate 18 untuk ubin lebar,
-/// 28 untuk ubin tinggi, selain itu kapsul sampai 27.
+/// Radius modul kaca: Tahoe kapsul sampai 24; Golden Gate lebih kecil (14 untuk ubin lebar,
+/// 20 untuk ubin tinggi, selain itu kapsul sampai 16).
 fn tile_radius(w: f32, h: f32, golden: bool) -> f32 {
     if !golden {
         (h / 2.0).min(24.0)
     } else if w > 200.0 {
-        18.0
+        14.0
     } else if h > 100.0 {
-        28.0
+        20.0
     } else {
-        (h / 2.0).min(27.0)
+        (h / 2.0).min(16.0)
     }
 }
 
@@ -1104,6 +1723,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
     TILE_GLASS.with(|t| {
         *t.borrow_mut() = floating.then(|| TileGlass {
             pieces: Vec::new(),
+            fx: (0.0, 0.0, 1.0),
             dark: c.look.dark,
             golden: c.look.glass == GlassMaterial::Frosted,
             scale: c.scale,
@@ -1139,12 +1759,68 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
             (Rgb(0, 0, 0), 0.08)
         };
 
-        for (i, widget) in spec.widgets.iter().enumerate() {
-            let (top, bottom) = c.layout.rows[i];
+        // Baris spec + baris yang sedang keluar (indeks usize::MAX: tak pernah di-hover/ditekan).
+        let items = spec
+            .widgets
+            .iter()
+            .enumerate()
+            .map(|(i, wd)| {
+                let fx = c.fx.get(i).copied().unwrap_or(RowFx::NONE);
+                (i, wd, c.layout.rows[i], fx)
+            })
+            .chain(
+                c.leaving
+                    .iter()
+                    .map(|l| (usize::MAX, l.widget, l.rows, l.fx)),
+            );
+        for (i, widget, (top, bottom), fx) in items {
             let y = y0 + top - c.offset;
             let h = bottom - top;
             if y + h < y0 || y > y0 + c.view {
                 continue;
+            }
+            let pressed = c.press.filter(|p| p.row == i);
+            let close_press = matches!(
+                (widget, pressed),
+                (Widget::NotifCard { close_id, .. }, Some(p)) if p.id == Some(*close_id) && *close_id != 0
+            );
+            ROW_PRESS.with(|p| {
+                p.set(match pressed {
+                    Some(p) if !close_press => p.amount,
+                    _ => 0.0,
+                })
+            });
+            CLOSE_PRESS.with(|p| {
+                p.set(if close_press {
+                    pressed.map_or(0.0, |p| p.amount)
+                } else {
+                    0.0
+                })
+            });
+            let moved = !fx.is_none();
+            if moved {
+                TILE_GLASS.with(|t| {
+                    if let Some(g) = t.borrow_mut().as_mut() {
+                        g.fx = (fx.dx, fx.dy, fx.alpha);
+                    }
+                });
+                let mut base = Matrix3x2::default();
+                dc.GetTransform(&mut base);
+                // Baris perangkat/Wi-Fi: skala hanya untuk ceklis (ROW_POP); baris lain: skala baris.
+                let pop_row = matches!(widget, Widget::WifiRow { .. } | Widget::DeviceRow { .. });
+                ROW_POP.with(|p| p.set(if pop_row { fx.scale } else { 1.0 }));
+                let sc = if pop_row { 1.0 } else { fx.scale };
+                let (cx, cy) = (x0 + w / 2.0, y + h / 2.0);
+                let local = Matrix3x2 {
+                    M11: sc,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: sc,
+                    M31: cx * (1.0 - sc) + fx.dx,
+                    M32: cy * (1.0 - sc) + fx.dy,
+                };
+                dc.SetTransform(&(local * base));
+                push_opacity(dc, fx.alpha);
             }
             match widget {
                 Widget::Title {
@@ -1326,16 +2002,14 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     );
                 }
                 Widget::NcClear { label, .. } => {
-                    // Pill kaca kecil di tengah ("Clear").
+                    // Kapsul kaca kecil di tengah; teks mengisi seluruh kapsul (rata tengah dua arah).
+                    let tw = measure_text(&fonts.tile_center, label);
+                    CLEAR_TEXT_W.with(|cw| *cw.borrow_mut() = Some((label.clone(), tw)));
                     let pw = nc_clear_width(label);
                     let r = rect(x0 + (w - pw) / 2.0, y + 1.0, pw, h - 2.0);
                     draw_tile_r(dc, &pen, r, look, c.hover == Some(i), Some((h - 2.0) / 2.0));
                     pen.set(look.text);
-                    pen.text(
-                        label,
-                        &fonts.tile_center,
-                        rect(r.left, r.top + 5.0, pw, h - 7.0),
-                    );
+                    pen.centered(label, &fonts.tile_center, r);
                 }
                 Widget::ActionRow { label, .. } => {
                     if c.hover == Some(i) {
@@ -1348,11 +2022,22 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             &pen.brush,
                         );
                     }
+                    let pr = ROW_PRESS.with(|p| p.get());
+                    if pr > 0.0 {
+                        pen.set((look.text.0, 0.10 * pr));
+                        dc.FillRoundedRectangle(
+                            &rounded(
+                                rect(x0 + HOVER_INSET, y, w - 2.0 * HOVER_INSET, h),
+                                HOVER_RADIUS,
+                            ),
+                            &pen.brush,
+                        );
+                    }
                     pen.set(look.text);
                     pen.text(
                         label,
                         &fonts.row,
-                        rect(x0 + spec.margin, y - 0.5, w - 2.0 * spec.margin, h),
+                        rect(x0 + spec.margin, y, w - 2.0 * spec.margin, h),
                     );
                 }
                 Widget::BackHeader {
@@ -1530,39 +2215,76 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     enabled,
                     left_icon,
                     right_icon,
+                    remove_id,
                     ..
                 } => {
                     let m = spec.margin;
                     let tw = w - 2.0 * m;
-                    draw_tile(dc, &pen, rect(x0 + m, y, tw, CC_SLIDER_TILE_H), look, false);
+                    let tile = rect(x0 + m, y, tw, CC_SLIDER_TILE_H);
+                    draw_tile(dc, &pen, tile, look, false);
+                    let editing = *remove_id != 0;
                     let hdr_hover = *header_id != 0 && c.hover_id == Some(*header_id);
-                    if hdr_hover {
+                    if hdr_hover && !editing {
+                        // Sorotan header: pil yang seluruhnya berada di dalam sudut membulat tile
+                        // (radius tile menentukan inset), tanpa kotak yang menembus sudut.
+                        let (inset, pr) = header_hover_shape(
+                            tile_radius_for(look, tw, CC_SLIDER_TILE_H),
+                            HEADER_HOVER_H,
+                        );
                         pen.set(look.hover);
                         dc.FillRoundedRectangle(
-                            &rounded(rect(x0 + m + 4.0, y + 4.0, tw - 8.0, 22.0), 6.0),
+                            &rounded(
+                                rect(x0 + m + inset, y + inset, tw - 2.0 * inset, HEADER_HOVER_H),
+                                pr,
+                            ),
                             &pen.brush,
                         );
+                        // Chevron punya sorotan bulat sendiri.
+                        pen.set(look.hover);
+                        pen.circle(x0 + m + tw - 18.0, y + 4.0 + HEADER_HOVER_H / 2.0, 9.0);
                     }
                     pen.set(look.text);
                     pen.text(
                         title,
                         &fonts.tile_title,
-                        rect(x0 + m + 12.0, y + 6.0, tw - 60.0, 18.0),
+                        rect(
+                            x0 + m + if editing { 24.0 } else { 12.0 },
+                            y + 4.0,
+                            84.0,
+                            HEADER_HOVER_H,
+                        ),
                     );
                     if !status.is_empty() {
                         pen.set(look.secondary);
                         pen.text(
                             status,
                             &fonts.right,
-                            rect(x0 + m + 80.0, y + 6.0, tw - 104.0, 18.0),
+                            rect(
+                                x0 + m + 98.0,
+                                y + 4.0,
+                                (tw - 98.0 - 30.0).max(10.0),
+                                HEADER_HOVER_H,
+                            ),
                         );
                     }
-                    if *header_id != 0 {
+                    if editing {
+                        edit_marks(
+                            dc,
+                            &pen,
+                            fonts,
+                            look,
+                            tile,
+                            tile_radius_for(look, tw, CC_SLIDER_TILE_H),
+                            true,
+                            true,
+                            c.hover_id == Some(*remove_id),
+                        );
+                    } else if *header_id != 0 {
                         pen.set(look.secondary);
                         pen.text(
                             "\u{E76C}",
                             &fonts.icon_sm,
-                            rect(x0 + m + tw - 24.0, y + 6.0, 16.0, 18.0),
+                            rect(x0 + m + tw - 26.0, y + 4.0, 16.0, HEADER_HOVER_H),
                         );
                     }
 
@@ -1641,6 +2363,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     play_id,
                     next_id,
                     tint,
+                    art: cover,
                 } => {
                     let m = spec.margin;
                     let tw = w - 2.0 * m;
@@ -1654,7 +2377,12 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     };
                     pen.set(art_bg);
                     let art = rounded(rect(art_x, art_y, 44.0, 44.0), 8.0);
-                    dc.FillRoundedRectangle(&art, &pen.brush);
+                    let has_cover = cover
+                        .as_ref()
+                        .is_some_and(|a| fill_art(dc, a, rect(art_x, art_y, 44.0, 44.0), 8.0));
+                    if !has_cover {
+                        dc.FillRoundedRectangle(&art, &pen.brush);
+                    }
                     // Garis tipis: sampul terang tetap terlihat di ubin terang (Sequoia light).
                     pen.set(if look.dark {
                         (WHITE_RGB, 0.12)
@@ -1662,12 +2390,14 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         (Rgb(0, 0, 0), 0.14)
                     });
                     dc.DrawRoundedRectangle(&art, &pen.brush, 0.75, None);
-                    pen.set(if tint.is_some() {
-                        (Rgb(255, 255, 255), 0.95)
-                    } else {
-                        look.secondary
-                    });
-                    pen.text("\u{EC4F}", &fonts.icon_lg, rect(art_x, art_y, 44.0, 44.0));
+                    if !has_cover {
+                        pen.set(if tint.is_some() {
+                            (Rgb(255, 255, 255), 0.95)
+                        } else {
+                            look.secondary
+                        });
+                        pen.text("\u{EC4F}", &fonts.icon_lg, rect(art_x, art_y, 44.0, 44.0));
+                    }
 
                     let tx = art_x + 54.0;
                     let right_controls = 72.0;
@@ -1724,13 +2454,13 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     }
                 }
                 Widget::CcGrid {
-                    conn,
+                    caps,
                     media,
                     circles,
-                    focus_id,
-                    focus_active,
+                    edit,
+                    media_remove,
                 } => {
-                    let g = grid_cells(spec.margin);
+                    let g = grid_cells(spec.margin, media.is_some());
                     let at = |cell: [f32; 4]| rect(x0 + cell[0], y + cell[1], cell[2], cell[3]);
                     let pill = |cell: [f32; 4]| {
                         if look.glass == GlassMaterial::Frosted {
@@ -1739,96 +2469,135 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             Some(cell[3] / 2.0)
                         }
                     };
-                    // Kapsul konektivitas: lingkaran 42 di kiri, judul tebal + status.
-                    for (cell, item) in g.caps.iter().zip(conn.iter()) {
-                        let hovered = c.hover_id.is_some_and(|h| h == item.detail_id);
+                    let cap_radius = |cell: [f32; 4]| {
+                        pill(cell).unwrap_or_else(|| tile_radius(cell[2], cell[3], true))
+                    };
+                    // Kapsul: lingkaran 42 di kiri, judul + keterangan lewat satu helper teks.
+                    for (cell, item) in g.caps.iter().zip(caps.iter()) {
+                        let hovered = c.hover_id.is_some_and(|h| h == item.detail_id && h != 0);
                         draw_tile_r(dc, &pen, at(*cell), look, hovered, pill(*cell));
                         let cx = x0 + cell[0] + 10.0 + 21.0;
                         let cy = y + cell[1] + cell[3] / 2.0;
-                        pen.set(circle_fill(item.active, look, inactive_circle));
-                        pen.circle(cx, cy, 21.0);
-                        pen.set(circle_glyph(item.active, look));
+                        match item.tint.filter(|_| item.active) {
+                            Some(t) => {
+                                pen.set((t, 1.0));
+                                pen.circle(cx, cy, 21.0);
+                                pen.set((WHITE_RGB, 1.0));
+                            }
+                            None => {
+                                pen.set(circle_fill(item.active, look, inactive_circle));
+                                pen.circle(cx, cy, 21.0);
+                                pen.set(circle_glyph(item.active, look));
+                            }
+                        }
                         pen.text(
                             item.icon,
                             &fonts.icon_md,
                             rect(cx - 21.0, cy - 21.0, 42.0, 42.0),
                         );
-                        let tx = x0 + cell[0] + 60.0;
-                        let tw = cell[2] - 66.0;
-                        pen.set(look.text);
-                        pen.text(
+                        tile_text(
+                            &pen,
+                            fonts,
+                            look,
+                            x0 + cell[0] + 60.0,
+                            cell[2] - 66.0,
+                            cy,
                             &item.title,
-                            &fonts.tile_title,
-                            rect(tx, cy - 17.0, tw, 18.0),
-                        );
-                        pen.set(look.secondary);
-                        pen.text(
                             &item.subtitle,
-                            &fonts.tile_sub,
-                            rect(tx, cy + 1.0, tw, 16.0),
                         );
+                        if *edit {
+                            edit_marks(
+                                dc,
+                                &pen,
+                                fonts,
+                                look,
+                                at(*cell),
+                                cap_radius(*cell),
+                                true,
+                                false,
+                                false,
+                            );
+                        }
                     }
                     // Now Playing persegi: sampul kiri atas, judul, kontrol di bawah.
-                    draw_tile_r(dc, &pen, at(g.media), look, false, None);
-                    let mx = x0 + g.media[0] + 16.0;
-                    let my = y + g.media[1] + 14.0;
-                    pen.set(media.tint.map_or(inactive_circle, |t| (t, 0.85)));
-                    dc.FillRoundedRectangle(&rounded(rect(mx, my, 46.0, 46.0), 10.0), &pen.brush);
-                    let text_w = g.media[2] - 32.0;
-                    if media.title.is_empty() {
-                        pen.set(look.text);
-                        pen.text(
-                            "Not Playing",
-                            &fonts.tile_title,
-                            rect(mx, my + 54.0, text_w, 18.0),
-                        );
-                    } else {
-                        pen.set(look.text);
-                        pen.text(
-                            &media.title,
-                            &fonts.tile_title,
-                            rect(mx, my + 50.0, text_w, 18.0),
-                        );
-                        pen.set(look.secondary);
-                        pen.text(
-                            &media.artist,
-                            &fonts.tile_sub,
-                            rect(mx, my + 67.0, text_w, 16.0),
-                        );
-                    }
-                    let [(rx, ry), (px, py), (nx, ny)] = grid_media_buttons(g.media);
-                    let dim = if media.title.is_empty() {
-                        look.secondary
-                    } else {
-                        look.text
-                    };
-                    for (bx, by, bid, glyph) in [
-                        (rx, ry, media.prev_id, "\u{E892}"),
-                        (
-                            px,
-                            py,
-                            media.play_id,
-                            if media.playing {
-                                "\u{E769}"
-                            } else {
-                                "\u{E768}"
-                            },
-                        ),
-                        (nx, ny, media.next_id, "\u{E893}"),
-                    ] {
-                        if bid == 0 {
-                            continue;
+                    if let (Some(cell), Some(media)) = (g.media, media) {
+                        draw_tile_r(dc, &pen, at(cell), look, false, None);
+                        let mx = x0 + cell[0] + 16.0;
+                        let my = y + cell[1] + 14.0;
+                        pen.set(media.tint.map_or(inactive_circle, |t| (t, 0.85)));
+                        let covered = media
+                            .art
+                            .as_ref()
+                            .is_some_and(|a| fill_art(dc, a, rect(mx, my, 46.0, 46.0), 10.0));
+                        if !covered {
+                            dc.FillRoundedRectangle(
+                                &rounded(rect(mx, my, 46.0, 46.0), 10.0),
+                                &pen.brush,
+                            );
                         }
-                        if c.hover_id == Some(bid) {
-                            pen.set(look.hover);
-                            pen.circle(x0 + bx, y + by, 15.0);
+                        let text_w = cell[2] - 32.0;
+                        // Judul dan artis: dua baris tetap di bawah sampul (tanpa media: satu baris).
+                        if media.title.is_empty() {
+                            tile_text(&pen, fonts, look, mx, text_w, my + 64.0, "Not Playing", "");
+                        } else {
+                            tile_text(
+                                &pen,
+                                fonts,
+                                look,
+                                mx,
+                                text_w,
+                                my + 67.0,
+                                &media.title,
+                                &media.artist,
+                            );
                         }
-                        pen.set(dim);
-                        pen.text(
-                            glyph,
-                            &fonts.icon_md,
-                            rect(x0 + bx - 11.0, y + by - 11.0, 22.0, 22.0),
-                        );
+                        let [(rx, ry), (px, py), (nx, ny)] = grid_media_buttons(cell);
+                        let dim = if media.title.is_empty() {
+                            look.secondary
+                        } else {
+                            look.text
+                        };
+                        for (bx, by, bid, glyph) in [
+                            (rx, ry, media.prev_id, "\u{E892}"),
+                            (
+                                px,
+                                py,
+                                media.play_id,
+                                if media.playing {
+                                    "\u{E769}"
+                                } else {
+                                    "\u{E768}"
+                                },
+                            ),
+                            (nx, ny, media.next_id, "\u{E893}"),
+                        ] {
+                            if bid == 0 {
+                                continue;
+                            }
+                            if c.hover_id == Some(bid) {
+                                pen.set(look.hover);
+                                pen.circle(x0 + bx, y + by, 15.0);
+                            }
+                            pen.set(dim);
+                            pen.text(
+                                glyph,
+                                &fonts.icon_md,
+                                rect(x0 + bx - 11.0, y + by - 11.0, 22.0, 22.0),
+                            );
+                        }
+                        if *edit {
+                            edit_marks(
+                                dc,
+                                &pen,
+                                fonts,
+                                look,
+                                at(cell),
+                                tile_radius(cell[2], cell[3], look.glass == GlassMaterial::Frosted),
+                                false,
+                                *media_remove != 0,
+                                *media_remove != 0 && c.hover_id == Some(*media_remove),
+                            );
+                        }
                     }
                     // Tombol bulat 62.
                     for (cell, tile) in g.circles.iter().zip(circles.iter()) {
@@ -1847,27 +2616,107 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             &fonts.icon_lg,
                             rect(cx - r, cy - r, 2.0 * r, 2.0 * r),
                         );
+                        if *edit {
+                            edit_marks(dc, &pen, fonts, look, at(*cell), r, true, false, false);
+                        }
                     }
-                    // Kapsul Focus: bulan + label.
-                    let hovered = *focus_id != 0 && c.hover_id == Some(*focus_id);
-                    draw_tile_r(dc, &pen, at(g.focus), look, hovered, pill(g.focus));
-                    let fy = y + g.focus[1];
-                    pen.set(if *focus_active {
-                        (Rgb(125, 92, 245), 1.0)
-                    } else {
-                        look.text
-                    });
-                    pen.text(
-                        "\u{E708}",
-                        &fonts.icon_lg,
-                        rect(x0 + g.focus[0] + 12.0, fy, 40.0, g.focus[3]),
-                    );
+                }
+                Widget::CcEditHeader {
+                    title,
+                    ok_label,
+                    ok_id,
+                    side_label,
+                    side_id,
+                } => {
+                    let right = x0 + w - spec.margin;
+                    let ((ok_l, ok_r), (sd_l, sd_r)) =
+                        edit_header_buttons(w - spec.margin, side_label);
+                    let bh = 24.0;
+                    let by = y + (CC_EDIT_HEADER_H - bh) / 2.0;
                     pen.set(look.text);
                     pen.text(
-                        "Focus",
-                        &fonts.tile_title,
-                        rect(x0 + g.focus[0] + 58.0, fy, g.focus[2] - 64.0, g.focus[3]),
+                        title,
+                        &fonts.title,
+                        rect(
+                            x0 + spec.margin + 2.0,
+                            y,
+                            (ok_l - spec.margin - 12.0).max(40.0),
+                            CC_EDIT_HEADER_H,
+                        ),
                     );
+                    if *side_id != 0 && !side_label.is_empty() {
+                        let r = rect(x0 + sd_l, by, sd_r - sd_l, bh);
+                        if c.hover_id == Some(*side_id) {
+                            pen.set(look.hover);
+                            dc.FillRoundedRectangle(&rounded(r, bh / 2.0), &pen.brush);
+                        }
+                        pen.set(look.secondary);
+                        pen.centered(side_label, &fonts.tile_center, r);
+                    }
+                    let r = rect(x0 + ok_l, by, right - (x0 + ok_l), bh);
+                    pen.set((look.accent, 1.0));
+                    dc.FillRoundedRectangle(&rounded(r, bh / 2.0), &pen.brush);
+                    if c.hover_id == Some(*ok_id) {
+                        pen.set((Rgb(255, 255, 255), 0.14));
+                        dc.FillRoundedRectangle(&rounded(r, bh / 2.0), &pen.brush);
+                    }
+                    pen.set((look.accent_text, 1.0));
+                    pen.centered(ok_label, &fonts.button, r);
+                    let _ = ok_r;
+                }
+                Widget::CcListRow {
+                    id,
+                    icon,
+                    name,
+                    desc,
+                    mark,
+                } => {
+                    let m = spec.margin;
+                    let tw = w - 2.0 * m;
+                    let tile = rect(x0 + m, y, tw, CC_LIST_ROW_H);
+                    draw_tile(dc, &pen, tile, look, *id != 0 && c.hover_id == Some(*id));
+                    let (cx, cy) = (x0 + m + 12.0 + 15.0, y + CC_LIST_ROW_H / 2.0);
+                    let on = *mark == ListMark::Check;
+                    pen.set(circle_fill(on, look, inactive_circle));
+                    pen.circle(cx, cy, 15.0);
+                    pen.set(circle_glyph(on, look));
+                    pen.text(icon, &fonts.icon_sm, rect(cx - 15.0, cy - 15.0, 30.0, 30.0));
+                    let tx = cx + 15.0 + 10.0;
+                    let right = x0 + m + tw - 12.0;
+                    let text_right = if *mark == ListMark::None {
+                        right
+                    } else {
+                        right - 22.0
+                    };
+                    tile_text(
+                        &pen,
+                        fonts,
+                        look,
+                        tx,
+                        (text_right - tx).max(20.0),
+                        cy,
+                        name,
+                        desc,
+                    );
+                    match mark {
+                        ListMark::Check => {
+                            pen.set((look.accent, 1.0));
+                            pen.text(
+                                "\u{E73E}",
+                                &fonts.icon_sm,
+                                rect(right - 18.0, cy - 10.0, 18.0, 20.0),
+                            );
+                        }
+                        ListMark::Plus => {
+                            pen.set(look.secondary);
+                            pen.text(
+                                "\u{E710}",
+                                &fonts.icon_sm,
+                                rect(right - 18.0, cy - 10.0, 18.0, 20.0),
+                            );
+                        }
+                        ListMark::None => {}
+                    }
                 }
                 Widget::CcEditButton { id, label } => {
                     let cx = x0 + w / 2.0;
@@ -2015,8 +2864,36 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let tw = w - 2.0 * m;
                     let radius = notif_radius(look);
                     if *stack_count > 1 {
-                        let peek = rect(x0 + m + 10.0, y + NOTIF_CARD_H - 6.0, tw - 20.0, 13.0);
-                        draw_tile_r(dc, &pen, peek, look, false, Some(radius * 0.6));
+                        // Tumpukan: dua lapis sempit di belakang kartu depan, digambar hanya pada
+                        // bagian yang menjorok di bawahnya (clip), supaya tepi dan kilau lapisan
+                        // tidak tembus di dalam kartu depan yang tembus pandang.
+                        let below = y + NOTIF_CARD_H;
+                        dc.PushAxisAlignedClip(
+                            &rect(x0 + m - 1.0, below, tw + 2.0, PEEK_STEP * 2.0 + 1.0),
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        for (layer, k) in [(2.0_f32, 0.55_f32), (1.0, 0.8)] {
+                            let inset = 10.0 * layer;
+                            let full = rect(
+                                x0 + m + inset,
+                                below - 2.0 * radius,
+                                tw - 2.0 * inset,
+                                2.0 * radius + PEEK_STEP * layer,
+                            );
+                            let visible =
+                                rect(full.left, below, tw - 2.0 * inset, PEEK_STEP * layer);
+                            draw_tile_impl(
+                                dc,
+                                &pen,
+                                full,
+                                look,
+                                false,
+                                Some(radius * 0.7),
+                                Some(visible),
+                                k,
+                            );
+                        }
+                        dc.PopAxisAlignedClip();
                     }
                     let card_hover = c.hover == Some(i);
                     let hovered = *id != 0 && c.hover_id == Some(*id);
@@ -2077,13 +2954,14 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         } else {
                             (Rgb(0xFA, 0xFA, 0xFA), 0.98)
                         });
-                        pen.circle(cx, cy, 9.0);
+                        let cr = 9.0 * (1.0 - 0.2 * CLOSE_PRESS.with(|p| p.get()));
+                        pen.circle(cx, cy, cr);
                         pen.set(if look.dark {
                             (Rgb(255, 255, 255), 0.18)
                         } else {
                             (Rgb(0, 0, 0), 0.14)
                         });
-                        pen.ring(cx, cy, 9.0, 0.75);
+                        pen.ring(cx, cy, cr, 0.75);
                         pen.set(if look.dark {
                             (WHITE_RGB, 0.85)
                         } else {
@@ -2096,26 +2974,362 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         );
                     }
                 }
-                Widget::NcFooter { gear_id } => {
-                    let r = rect(
-                        x0 + (w - NC_GEAR) / 2.0,
-                        y + (h - NC_GEAR) / 2.0,
-                        NC_GEAR,
-                        NC_GEAR,
+                Widget::Note { text } => {
+                    pen.set(look.secondary);
+                    pen.centered(
+                        text,
+                        &fonts.subtitle_center,
+                        rect(x0 + spec.margin, y, w - 2.0 * spec.margin, h),
                     );
-                    draw_tile_r(
-                        dc,
-                        &pen,
-                        r,
-                        look,
-                        c.hover_id == Some(*gear_id),
-                        Some(NC_GEAR / 2.0),
-                    );
+                }
+                Widget::WifiRow {
+                    label,
+                    bars,
+                    locked,
+                    connected,
+                    busy,
+                    forget_id,
+                    ..
+                } => {
+                    let hot = c.hover == Some(i);
+                    if hot {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(
+                            &rounded(
+                                rect(x0 + HOVER_INSET, y, w - 2.0 * HOVER_INSET, h),
+                                HOVER_RADIUS,
+                            ),
+                            &pen.brush,
+                        );
+                    }
+                    let r = 13.0;
+                    let cx = x0 + spec.margin + r;
+                    let cy = y + h / 2.0;
+                    pen.set(circle_fill(*connected, look, inactive_circle));
+                    pen.circle(cx, cy, r);
+                    // Empat bar sinyal; yang melebihi kekuatan sinyal diredupkan.
+                    let (gc, ga) = circle_glyph(*connected, look);
+                    for k in 0..4u8 {
+                        let bh = 3.0 + 2.6 * k as f32;
+                        let bx = cx - 6.0 + k as f32 * 3.6;
+                        pen.set((gc, if k < *bars { ga } else { ga * 0.28 }));
+                        dc.FillRoundedRectangle(
+                            &rounded(rect(bx, cy + 5.0 - bh, 2.4, bh), 1.0),
+                            &pen.brush,
+                        );
+                    }
+                    let right = x0 + w - spec.margin;
+                    let tx = cx + r + 10.0;
+                    let mut text_right;
+                    if *busy {
+                        // Spinner 8 titik yang berputar (frame clock) + "Connecting…".
+                        let step = ((crate::frame::now_ms() / 85.0) as i64).rem_euclid(8) as f32;
+                        let (sx, sy) = (right - 8.0, cy);
+                        for k in 0..8 {
+                            let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                            let age = (k as f32 - step).rem_euclid(8.0) / 8.0;
+                            pen.set((look.text.0, 0.15 + 0.75 * (1.0 - age)));
+                            pen.circle(sx + a.cos() * 6.0, sy + a.sin() * 6.0, 1.3);
+                        }
+                        pen.set(look.secondary);
+                        pen.text(
+                            "Connecting…",
+                            &fonts.tile_right,
+                            rect(right - 100.0, y, 82.0, h),
+                        );
+                        text_right = right - 104.0;
+                    } else {
+                        if *connected {
+                            pen.set((look.accent, 1.0));
+                            let pop = ROW_POP.with(|p| p.get());
+                            let popped = pop != 1.0;
+                            let mut cur = Matrix3x2::default();
+                            dc.GetTransform(&mut cur);
+                            if popped {
+                                let (px, py) = (right - 9.0, cy);
+                                let m = Matrix3x2 {
+                                    M11: pop,
+                                    M12: 0.0,
+                                    M21: 0.0,
+                                    M22: pop,
+                                    M31: px * (1.0 - pop),
+                                    M32: py * (1.0 - pop),
+                                };
+                                dc.SetTransform(&(m * cur));
+                            }
+                            pen.text("\u{E73E}", &fonts.icon_sm, rect(right - 18.0, y, 18.0, h));
+                            if popped {
+                                dc.SetTransform(&cur);
+                            }
+                        } else if *locked {
+                            pen.set(look.secondary);
+                            pen.text("\u{E72E}", &fonts.icon_xs, rect(right - 16.0, y, 16.0, h));
+                        }
+                        text_right = right - 22.0;
+                        if *forget_id != 0 && hot {
+                            let hv = c.hover_id == Some(*forget_id);
+                            if hv {
+                                pen.set(look.hover);
+                                pen.circle(right - 38.0, cy, 11.0);
+                            }
+                            pen.set(if hv { look.text } else { look.secondary });
+                            pen.text("\u{E74D}", &fonts.icon_sm, rect(right - 49.0, y, 22.0, h));
+                            text_right = right - 54.0;
+                        }
+                    }
                     pen.set(look.text);
                     pen.text(
-                        "\u{E713}",
-                        &fonts.icon_sm,
-                        rect(r.left, r.top + 5.0, NC_GEAR, NC_GEAR - 6.0),
+                        label,
+                        &fonts.row,
+                        rect(tx, y - 0.5, (text_right - tx).max(10.0), h),
+                    );
+                }
+                Widget::DeviceRow {
+                    label,
+                    icon,
+                    status,
+                    active,
+                    busy,
+                    forget_id,
+                    ..
+                } => {
+                    let hot = c.hover == Some(i);
+                    if hot {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(
+                            &rounded(
+                                rect(x0 + HOVER_INSET, y, w - 2.0 * HOVER_INSET, h),
+                                HOVER_RADIUS,
+                            ),
+                            &pen.brush,
+                        );
+                    }
+                    let r = 13.0;
+                    let cx = x0 + spec.margin + r;
+                    let cy = y + h / 2.0;
+                    pen.set(circle_fill(*active, look, inactive_circle));
+                    pen.circle(cx, cy, r);
+                    pen.set(circle_glyph(*active, look));
+                    pen.text(icon, &fonts.icon_md, rect(cx - r, cy - r, r * 2.0, r * 2.0));
+                    let right = x0 + w - spec.margin;
+                    let tx = cx + r + 10.0;
+                    let mut text_right = right;
+                    let sub = if *busy {
+                        "Connecting…"
+                    } else {
+                        status.as_str()
+                    };
+                    if *busy {
+                        let step = ((crate::frame::now_ms() / 85.0) as i64).rem_euclid(8) as f32;
+                        for k in 0..8 {
+                            let a = k as f32 / 8.0 * std::f32::consts::TAU;
+                            let age = (k as f32 - step).rem_euclid(8.0) / 8.0;
+                            pen.set((look.text.0, 0.15 + 0.75 * (1.0 - age)));
+                            pen.circle(right - 8.0 + a.cos() * 6.0, cy + a.sin() * 6.0, 1.3);
+                        }
+                        text_right = right - 22.0;
+                    } else if *forget_id != 0 && hot {
+                        let hv = c.hover_id == Some(*forget_id);
+                        if hv {
+                            pen.set(look.hover);
+                            pen.circle(right - 11.0, cy, 11.0);
+                        }
+                        pen.set(if hv { look.text } else { look.secondary });
+                        pen.text("\u{E74D}", &fonts.icon_sm, rect(right - 22.0, y, 22.0, h));
+                        text_right = right - 28.0;
+                    }
+                    pen.set(look.text);
+                    if sub.is_empty() {
+                        pen.text(
+                            label,
+                            &fonts.row,
+                            rect(tx, y, (text_right - tx).max(10.0), h),
+                        );
+                    } else {
+                        pen.text(
+                            label,
+                            &fonts.row,
+                            rect(tx, y + 2.0, (text_right - tx).max(10.0), h / 2.0),
+                        );
+                        pen.set(look.secondary);
+                        pen.text(
+                            sub,
+                            &fonts.tile_sub,
+                            rect(
+                                tx,
+                                y + h / 2.0 - 1.0,
+                                (text_right - tx).max(10.0),
+                                h / 2.0 - 2.0,
+                            ),
+                        );
+                    }
+                }
+                Widget::BigCode { text } => {
+                    pen.set(look.text);
+                    pen.centered(
+                        text,
+                        &fonts.code,
+                        rect(x0 + spec.margin, y, w - 2.0 * spec.margin, h),
+                    );
+                }
+                Widget::TextField {
+                    id,
+                    placeholder,
+                    masked,
+                    eye_id,
+                } => {
+                    let (fl, fr) = field_box(spec);
+                    let box_r = rect(x0 + fl, y + 2.0, fr - fl, FIELD_H - 8.0);
+                    let focused = c.focus == Some(*id);
+                    pen.set(if look.dark {
+                        (Rgb(255, 255, 255), 0.09)
+                    } else {
+                        (Rgb(0, 0, 0), 0.06)
+                    });
+                    dc.FillRoundedRectangle(&rounded(box_r, 7.0), &pen.brush);
+                    pen.set(look.separator);
+                    dc.DrawRoundedRectangle(
+                        &rounded(
+                            rect(
+                                box_r.left + 0.5,
+                                box_r.top + 0.5,
+                                fr - fl - 1.0,
+                                FIELD_H - 9.0,
+                            ),
+                            7.0,
+                        ),
+                        &pen.brush,
+                        1.0,
+                        None,
+                    );
+                    if focused {
+                        pen.set((look.accent, 0.9 * c.focus_amt.clamp(0.0, 1.0)));
+                        dc.DrawRoundedRectangle(
+                            &rounded(
+                                rect(
+                                    box_r.left + 0.5,
+                                    box_r.top + 0.5,
+                                    fr - fl - 1.0,
+                                    FIELD_H - 9.0,
+                                ),
+                                7.0,
+                            ),
+                            &pen.brush,
+                            1.5,
+                            None,
+                        );
+                    }
+                    let (ox, vis_w) = field_text_origin(spec);
+                    let tl = x0 + ox;
+                    let ty = y + 2.0;
+                    let th = FIELD_H - 8.0;
+                    if *eye_id != 0 {
+                        let hv = c.hover_id == Some(*eye_id);
+                        pen.set(if hv { look.text } else { look.secondary });
+                        pen.text(
+                            if *masked { "\u{E7B3}" } else { "\u{ED1A}" },
+                            &fonts.icon_sm,
+                            rect(x0 + fr - 26.0, ty, 20.0, th),
+                        );
+                    }
+                    super::textedit::with(*id, |t| {
+                        dc.PushAxisAlignedClip(
+                            &rect(tl, ty, vis_w, th),
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
+                        let caret_w =
+                            measure_caret(&fonts.row, &t.display_prefix(t.caret(), *masked));
+                        // Gulir bila caret melewati sisi kanan.
+                        let scroll = (caret_w - (vis_w - 4.0)).max(0.0);
+                        if t.is_empty() {
+                            pen.set(look.secondary);
+                            pen.text(placeholder, &fonts.row, rect(tl, ty, vis_w, th));
+                        } else {
+                            if t.has_selection() {
+                                let (a, b) = t.selection();
+                                let xa = measure_caret(&fonts.row, &t.display_prefix(a, *masked));
+                                let xb = measure_caret(&fonts.row, &t.display_prefix(b, *masked));
+                                pen.set((look.accent, 0.35));
+                                dc.FillRectangle(
+                                    &rect(tl + xa - scroll, ty + 5.0, xb - xa, th - 10.0),
+                                    &pen.brush,
+                                );
+                            }
+                            pen.set(look.text);
+                            pen.text(
+                                &t.display(*masked),
+                                &fonts.row,
+                                rect(tl - scroll, ty, vis_w + scroll + 400.0, th),
+                            );
+                        }
+                        if focused && c.caret_on {
+                            pen.set(look.text);
+                            dc.FillRectangle(
+                                &rect(tl + caret_w - scroll, ty + 6.0, 1.0, th - 12.0),
+                                &pen.brush,
+                            );
+                        }
+                        dc.PopAxisAlignedClip();
+                    });
+                }
+                Widget::ButtonPair {
+                    cancel_id,
+                    ok_id,
+                    ok_label,
+                    ok_enabled,
+                } => {
+                    let (l, r) = field_box(spec);
+                    let mid = (l + r) / 2.0;
+                    let by = y + 6.0;
+                    let bh = BUTTON_PAIR_H - 12.0;
+                    let cancel = rect(x0 + l, by, mid - 4.0 - l, bh);
+                    let ok = rect(x0 + mid + 4.0, by, r - mid - 4.0, bh);
+                    pen.set(inactive_circle);
+                    dc.FillRoundedRectangle(&rounded(cancel, 7.0), &pen.brush);
+                    if c.hover_id == Some(*cancel_id) {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(&rounded(cancel, 7.0), &pen.brush);
+                    }
+                    pen.set(look.text);
+                    pen.centered("Cancel", &fonts.subtitle_center, cancel);
+                    // Aktif/nonaktif memudar (c.btn) alih-alih melompat.
+                    let on = match c.btn {
+                        Some((bid, amt)) if bid == *ok_id => amt.clamp(0.0, 1.0),
+                        _ => {
+                            if *ok_enabled {
+                                1.0
+                            } else {
+                                0.0
+                            }
+                        }
+                    };
+                    pen.set(inactive_circle);
+                    dc.FillRoundedRectangle(&rounded(ok, 7.0), &pen.brush);
+                    if on > 0.0 {
+                        pen.set((look.accent, on));
+                        dc.FillRoundedRectangle(&rounded(ok, 7.0), &pen.brush);
+                        if *ok_enabled && c.hover_id == Some(*ok_id) {
+                            pen.set((Rgb(255, 255, 255), 0.14 * on));
+                            dc.FillRoundedRectangle(&rounded(ok, 7.0), &pen.brush);
+                        }
+                    }
+                    if on < 1.0 {
+                        pen.set((look.secondary.0, look.secondary.1 * 0.7 * (1.0 - on)));
+                        pen.centered(ok_label, &fonts.subtitle_center, ok);
+                    }
+                    pen.set((look.accent_text, on));
+                    pen.centered(ok_label, &fonts.subtitle_center, ok);
+                }
+                Widget::Paragraph { text, error } => {
+                    pen.set(if *error {
+                        (Rgb(255, 69, 58), 1.0)
+                    } else {
+                        look.secondary
+                    });
+                    pen.text(
+                        text,
+                        &fonts.para,
+                        rect(x0 + spec.margin, y + 1.0, w - 2.0 * spec.margin, h),
                     );
                 }
                 Widget::NcWidgets {
@@ -2176,7 +3390,20 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     }
                 }
             }
+            if moved {
+                dc.PopLayer();
+                let mut cur = Matrix3x2::default();
+                dc.GetTransform(&mut cur);
+                dc.SetTransform(&(Matrix3x2::translation(-fx.dx, -fx.dy) * cur));
+                TILE_GLASS.with(|t| {
+                    if let Some(g) = t.borrow_mut().as_mut() {
+                        g.fx = (0.0, 0.0, 1.0);
+                    }
+                });
+            }
         }
+        ROW_PRESS.with(|p| p.set(0.0));
+        CLOSE_PRESS.with(|p| p.set(0.0));
 
         dc.PopAxisAlignedClip();
 
@@ -2381,41 +3608,91 @@ unsafe fn draw_tile_r(
     hovered: bool,
     radius: Option<f32>,
 ) {
+    draw_tile_impl(dc, pen, r, look, hovered, radius, None, 1.0)
+}
+
+/// Isi ubin/kartu. `piece` = bagian ubin yang benar-benar tampak (piece kaca hanya sebesar itu);
+/// `k` mengalikan opasitas isi dan tepi (lapisan tumpukan makin ke belakang makin pudar).
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_tile_impl(
+    dc: &ID2D1DeviceContext,
+    pen: &Pen<'_>,
+    r: D2D_RECT_F,
+    look: &PanelLook,
+    hovered: bool,
+    radius: Option<f32>,
+    piece: Option<D2D_RECT_F>,
+    k: f32,
+) {
     let glass = TILE_GLASS.with(|t| {
         t.borrow_mut().as_mut().map(|g| {
             let (w, h) = (r.right - r.left, r.bottom - r.top);
             let radius = radius.unwrap_or_else(|| tile_radius(w, h, g.golden));
-            g.pieces.push([r.left, r.top, w, h, radius]);
-            (radius, g.dark, g.scale, g.notif)
+            let p = piece.unwrap_or(r);
+            let (dx, dy, a) = g.fx;
+            g.pieces.push([
+                p.left + dx,
+                p.top + dy,
+                p.right - p.left,
+                p.bottom - p.top,
+                if piece.is_some() {
+                    ((p.bottom - p.top) / 2.0).min(radius)
+                } else {
+                    radius
+                },
+                a * k,
+            ]);
+            (radius, g.dark, g.scale, g.notif, g.golden)
         })
     });
-    if let Some((radius, dark, scale, notif)) = glass {
-        // Modul kaca "clear": sedikit tint abu-abu (31-33%) agar teks putih terbaca, kilau tipis,
-        // lalu benang tepi putih; kilau sudut hanya menyala saat disorot.
+    if let Some((radius, dark, scale, notif, golden)) = glass {
+        // Tahoe: kaca jernih, tint tipis agar latar terlihat tembus. Golden Gate: kaca susu, tint
+        // pekat dan lebih terang, ditambah kerudung putih tipis. Kartu Pusat Notifikasi lebih bening
+        // daripada ubin Pusat Kontrol di kedua gaya.
         let rr = rounded(r, radius);
-        // Kartu Pusat Notifikasi: gelap (0.10,0.10,0.11) 40%, terang (0.98,0.98,0.99) 56%.
-        pen.set(match (notif, dark) {
-            (true, true) => (Rgb(26, 26, 28), 0.48),
-            (true, false) => (Rgb(250, 250, 252), 0.64),
-            (false, true) => (Rgb(74, 74, 77), 0.31),
-            (false, false) => (Rgb(69, 69, 71), 0.33),
-        });
+        let base = match (notif, golden, dark) {
+            (true, false, true) => (Rgb(26, 26, 28), 0.38),
+            (true, false, false) => (Rgb(250, 250, 252), 0.50),
+            (true, true, true) => (Rgb(62, 60, 60), 0.74),
+            (true, true, false) => (Rgb(252, 250, 246), 0.84),
+            (false, false, true) => (Rgb(74, 74, 77), 0.24),
+            (false, false, false) => (Rgb(69, 69, 71), 0.26),
+            (false, true, true) => (Rgb(92, 90, 90), 0.56),
+            (false, true, false) => (Rgb(120, 118, 116), 0.52),
+        };
+        pen.set((base.0, base.1 * k));
         dc.FillRoundedRectangle(&rr, &pen.brush);
-        pen.set((Rgb(255, 255, 255), if dark { 0.03 } else { 0.06 }));
+        let veil = match (golden, dark) {
+            (true, true) => 0.07,
+            (true, false) => 0.10,
+            (false, true) => 0.03,
+            (false, false) => 0.06,
+        };
+        pen.set((Rgb(255, 255, 255), veil * k));
         dc.FillRoundedRectangle(&rr, &pen.brush);
         if hovered {
             pen.set(look.hover);
             dc.FillRoundedRectangle(&rr, &pen.brush);
         }
+        let press = ROW_PRESS.with(|p| p.get());
+        if press > 0.0 {
+            pen.set((Rgb(0, 0, 0), 0.14 * press));
+            dc.FillRoundedRectangle(&rr, &pen.brush);
+        }
+        let rim = if golden {
+            super::liquid::Strength::GOLDEN_GATE.rim
+        } else {
+            super::liquid::Strength::TAHOE.rim
+        };
         let _ = super::draw::draw_glass_rim(
             dc,
             r,
             radius,
             scale,
             dark,
-            1.0,
+            rim * k,
             true,
-            if hovered { 1.0 } else { 0.0 },
+            if hovered { rim } else { 0.0 },
         );
         return;
     }
@@ -2435,9 +3712,14 @@ unsafe fn draw_tile_r(
         (Rgb(0, 0, 0), 0.08)
     };
     let rr = rounded(r, radius.unwrap_or(CC_TILE_RADIUS));
-    pen.set(fill);
+    pen.set((fill.0, fill.1 * k));
     dc.FillRoundedRectangle(&rr, &pen.brush);
-    pen.set(border);
+    let press = ROW_PRESS.with(|p| p.get());
+    if press > 0.0 {
+        pen.set((Rgb(0, 0, 0), 0.12 * press));
+        dc.FillRoundedRectangle(&rr, &pen.brush);
+    }
+    pen.set((border.0, border.1 * k));
     dc.DrawRoundedRectangle(&rr, &pen.brush, 0.75, None);
 }
 
@@ -2486,6 +3768,127 @@ unsafe fn draw_small_tile(
     }
 }
 
+/// Tinggi sorotan header slider (pil).
+const HEADER_HOVER_H: f32 = 22.0;
+
+/// Radius sudut tile menurut gaya kaca (sama dengan `tile_radius` yang dipakai `draw_tile`).
+fn tile_radius_for(look: &PanelLook, w: f32, h: f32) -> f32 {
+    match look.glass {
+        GlassMaterial::Classic => CC_TILE_RADIUS,
+        GlassMaterial::Liquid => tile_radius(w, h, false),
+        GlassMaterial::Frosted => tile_radius(w, h, true),
+    }
+}
+
+/// (inset, radius) sorotan pil setinggi `h` di sudut atas tile berradius `tile_r`: inset terkecil
+/// (minimal 4) agar seluruh pil berada di dalam lengkung sudut tile.
+pub fn header_hover_shape(tile_r: f32, h: f32) -> (f32, f32) {
+    let p = h / 2.0;
+    let need = ((tile_r - p).max(0.0)) * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
+    (need.max(4.0), p)
+}
+
+/// Rentang X tombol kepala sunting: (utama, samping) di dalam kartu; `right` = tepi kanan area isi.
+pub fn edit_header_buttons(right: f32, side_label: &str) -> ((f32, f32), (f32, f32)) {
+    let ok = (right - 60.0, right);
+    let side_w = if side_label.is_empty() { 0.0 } else { 64.0 };
+    (ok, (ok.0 - 6.0 - side_w, ok.0 - 6.0))
+}
+
+/// Persegi panjang teks judul/keterangan tile yang terpusat vertikal pada `cy`: dua baris rata
+/// kiri (judul di atas `cy`, keterangan di bawahnya, simetris), atau satu baris tepat di `cy`.
+/// Tinggi tiap rect tetap sehingga tile tidak melompat saat teks berubah.
+pub fn tile_text_rects(x: f32, w: f32, cy: f32, two_lines: bool) -> ([f32; 4], Option<[f32; 4]>) {
+    if two_lines {
+        ([x, cy - 18.0, w, 18.0], Some([x, cy, w, 18.0]))
+    } else {
+        ([x, cy - 10.0, w, 20.0], None)
+    }
+}
+
+/// Teks tile terpusat: satu helper untuk semua tile (judul tebal + keterangan redup, elipsis).
+#[allow(clippy::too_many_arguments)]
+unsafe fn tile_text(
+    pen: &Pen<'_>,
+    fonts: &PanelFonts,
+    look: &PanelLook,
+    x: f32,
+    w: f32,
+    cy: f32,
+    title: &str,
+    sub: &str,
+) {
+    let (t, s) = tile_text_rects(x, w, cy, !sub.is_empty());
+    let to = |r: [f32; 4]| rect(r[0], r[1], r[2], r[3]);
+    pen.set(look.text);
+    pen.text(title, &fonts.tile_title, to(t));
+    if let Some(s) = s {
+        pen.set(look.secondary);
+        pen.text(sub, &fonts.tile_sub, to(s));
+    }
+}
+
+/// Garis putus halus di tepi slot + ikon tukar kecil (slot yang bisa diganti) dan badge "−".
+#[allow(clippy::too_many_arguments)]
+unsafe fn edit_marks(
+    dc: &ID2D1DeviceContext,
+    pen: &Pen<'_>,
+    fonts: &PanelFonts,
+    look: &PanelLook,
+    r: D2D_RECT_F,
+    radius: f32,
+    swap: bool,
+    badge: bool,
+    badge_hover: bool,
+) {
+    use windows::Win32::Graphics::Direct2D::{D2D1_DASH_STYLE_DASH, D2D1_STROKE_STYLE_PROPERTIES};
+    let factory = dc.GetFactory().ok();
+    let style = factory.and_then(|f| {
+        f.CreateStrokeStyle(
+            &D2D1_STROKE_STYLE_PROPERTIES {
+                dashStyle: D2D1_DASH_STYLE_DASH,
+                ..Default::default()
+            },
+            None,
+        )
+        .ok()
+    });
+    pen.set((look.secondary.0, 0.55));
+    dc.DrawRoundedRectangle(
+        &rounded(
+            rect(
+                r.left + 0.5,
+                r.top + 0.5,
+                r.right - r.left - 1.0,
+                r.bottom - r.top - 1.0,
+            ),
+            radius,
+        ),
+        &pen.brush,
+        1.0,
+        style.as_ref(),
+    );
+    if swap {
+        pen.set(look.secondary);
+        pen.text(
+            "\u{E8AB}",
+            &fonts.icon_xs,
+            rect(r.right - 20.0, r.top + 4.0, 14.0, 14.0),
+        );
+    }
+    if badge {
+        let (bx, by) = (r.left + 8.0, r.top + 8.0);
+        pen.set((Rgb(110, 110, 116), if badge_hover { 1.0 } else { 0.9 }));
+        pen.circle(bx, by, 9.0);
+        pen.set((WHITE_RGB, 1.0));
+        pen.text(
+            "\u{E738}",
+            &fonts.icon_xs,
+            rect(bx - 8.0, by - 8.0, 16.0, 16.0),
+        );
+    }
+}
+
 /// Pecah label ubin kecil pada spasi pertama bila lebih dari satu kata.
 fn two_line_label(label: &str) -> std::borrow::Cow<'_, str> {
     match label.split_once(' ') {
@@ -2494,12 +3897,12 @@ fn two_line_label(label: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Radius kartu notifikasi per tema: Sequoia 17, Tahoe 22, Golden Gate 18.
+/// Radius kartu notifikasi per tema: Sequoia 17, Tahoe 22, Golden Gate 16.
 fn notif_radius(look: &PanelLook) -> f32 {
     match look.glass {
         GlassMaterial::Classic => 17.0,
         GlassMaterial::Liquid => 22.0,
-        GlassMaterial::Frosted => 18.0,
+        GlassMaterial::Frosted => 16.0,
     }
 }
 
@@ -2562,29 +3965,35 @@ mod tests {
             super::two_line_label("Screen Mirroring"),
             "Screen\nMirroring"
         );
-        assert_eq!(super::two_line_label("AirDrop"), "AirDrop");
+        assert_eq!(super::two_line_label("Dark"), "Dark");
     }
 
     #[test]
     fn cc_grid_fits_and_does_not_overlap() {
-        let g = grid_cells(10.0);
-        let mut all: Vec<[f32; 4]> = g.caps.to_vec();
-        all.push(g.media);
-        all.extend(g.circles);
-        all.push(g.focus);
-        for c in &all {
-            assert!(c[0] >= 10.0 && c[0] + c[2] <= 300.0 + 1e-3, "{c:?}");
-            assert!(c[1] >= 0.0 && c[1] + c[3] <= CC_GRID_H + 1e-3, "{c:?}");
-        }
-        for (i, a) in all.iter().enumerate() {
-            for b in &all[i + 1..] {
-                let apart = a[0] + a[2] <= b[0]
-                    || b[0] + b[2] <= a[0]
-                    || a[1] + a[3] <= b[1]
-                    || b[1] + b[3] <= a[1];
-                assert!(apart, "{a:?} {b:?}");
+        for media in [true, false] {
+            let g = grid_cells(10.0, media);
+            let mut all: Vec<[f32; 4]> = g.caps.to_vec();
+            all.extend(g.media);
+            all.extend(g.circles);
+            assert_eq!(all.len(), if media { 9 } else { 8 });
+            for c in &all {
+                assert!(c[0] >= 10.0 && c[0] + c[2] <= 300.0 + 1e-3, "{c:?}");
+                assert!(
+                    c[1] >= 0.0 && c[1] + c[3] <= grid_height(media) + 1e-3,
+                    "{media} {c:?}"
+                );
+            }
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    let apart = a[0] + a[2] <= b[0]
+                        || b[0] + b[2] <= a[0]
+                        || a[1] + a[3] <= b[1]
+                        || b[1] + b[3] <= a[1];
+                    assert!(apart, "{media} {a:?} {b:?}");
+                }
             }
         }
+        assert!(grid_height(false) < grid_height(true));
     }
 
     use super::*;
@@ -2613,6 +4022,7 @@ mod tests {
                 },
             ],
             enter_id: Some(1),
+            anim: Default::default(),
         }
     }
 
@@ -2659,6 +4069,7 @@ mod tests {
                 },
             ],
             enter_id: None,
+            anim: Default::default(),
         };
         let l = layout(&spec);
         // Sakelar di kanan judul.
@@ -2713,6 +4124,7 @@ mod tests {
                             title: "Wi-Fi".into(),
                             subtitle: "Ethernet".into(),
                             active: true,
+                            tint: None,
                         },
                         CcConnRow {
                             circle_id: 3,
@@ -2721,6 +4133,7 @@ mod tests {
                             title: "Bluetooth".into(),
                             subtitle: "On".into(),
                             active: true,
+                            tint: None,
                         },
                         CcConnRow {
                             circle_id: 5,
@@ -2729,6 +4142,7 @@ mod tests {
                             title: "AirDrop".into(),
                             subtitle: "Nearby".into(),
                             active: false,
+                            tint: None,
                         },
                     ]),
                     focus_id: 7,
@@ -2761,6 +4175,7 @@ mod tests {
                     enabled: true,
                     left_icon: "",
                     right_icon: "",
+                    remove_id: 0,
                 },
                 Widget::CcSliderTile {
                     title: "Sound".into(),
@@ -2775,6 +4190,7 @@ mod tests {
                     enabled: true,
                     left_icon: "",
                     right_icon: "",
+                    remove_id: 0,
                 },
                 Widget::CcMediaTile {
                     title: "Song".into(),
@@ -2783,6 +4199,7 @@ mod tests {
                     play_id: 16,
                     next_id: 17,
                     tint: None,
+                    art: None,
                 },
                 Widget::CcBottomRow {
                     edit_id: 18,
@@ -2790,6 +4207,7 @@ mod tests {
                 },
             ],
             enter_id: None,
+            anim: Default::default(),
         };
         let l = layout(&spec);
         assert_eq!(l.width, 320.0);
@@ -2817,5 +4235,373 @@ mod tests {
         // Bottom row edit & screenshot
         assert_eq!(hit(&spec, &l, 30.0, 400.0, 0.0), Some((4, Hit::Click(18))));
         assert_eq!(hit(&spec, &l, 180.0, 400.0, 0.0), Some((4, Hit::Click(19))));
+    }
+    fn wifi_spec_for_tests() -> PanelSpec {
+        PanelSpec {
+            width: 298.0,
+            radius: 12.0,
+            margin: 14.0,
+            top_pad: 10.0,
+            bottom_pad: 6.0,
+            widgets: vec![
+                Widget::WifiRow {
+                    id: 100,
+                    label: "Home".into(),
+                    bars: 4,
+                    locked: true,
+                    connected: false,
+                    busy: false,
+                    forget_id: 400,
+                },
+                Widget::TextField {
+                    id: 8,
+                    placeholder: "Password".into(),
+                    masked: true,
+                    eye_id: 9,
+                },
+                Widget::ButtonPair {
+                    cancel_id: 10,
+                    ok_id: 11,
+                    ok_label: "Connect".into(),
+                    ok_enabled: true,
+                },
+                Widget::Paragraph {
+                    text: "one two three".into(),
+                    error: true,
+                },
+            ],
+            enter_id: None,
+            anim: Default::default(),
+        }
+    }
+
+    #[test]
+    fn wrap_counts_words() {
+        assert_eq!(wrap_count("", 10), 1);
+        assert_eq!(wrap_count("short", 10), 1);
+        assert_eq!(wrap_count("aaaa bbbb cccc", 9), 2);
+        assert_eq!(wrap_count("aaaa bbbb cccc", 14), 1);
+        assert_eq!(wrap_count("abcdefghijkl", 5), 3);
+        let long =
+            "Location permission is off — Windows blocks apps from listing nearby Wi-Fi networks.";
+        assert_eq!(wrap_count(long, PARA_CHARS), 3);
+    }
+
+    #[test]
+    fn wifi_widget_heights_and_hits() {
+        let spec = wifi_spec_for_tests();
+        let l = layout(&spec);
+        assert_eq!(spec.widgets[0].height(), CIRCLE_ROW_H);
+        assert_eq!(l.rows[1].0, 10.0 + CIRCLE_ROW_H);
+        let right = spec.width - spec.margin;
+        // Tombol lupakan di kiri slot gembok; sisanya baris.
+        assert_eq!(
+            hit(&spec, &l, right - 40.0, 20.0, 0.0),
+            Some((0, Hit::Click(400)))
+        );
+        assert_eq!(hit(&spec, &l, 100.0, 20.0, 0.0), Some((0, Hit::Click(100))));
+        // Kolom teks: badan = id kolom, mata = eye id.
+        let y = l.rows[1].0 + 15.0;
+        assert_eq!(hit(&spec, &l, 100.0, y, 0.0), Some((1, Hit::Click(8))));
+        assert_eq!(
+            hit(&spec, &l, right - 8.0, y, 0.0),
+            Some((1, Hit::Click(9)))
+        );
+        // Tombol: kiri Cancel, kanan Connect (aktif).
+        let y = l.rows[2].0 + 18.0;
+        assert_eq!(hit(&spec, &l, 40.0, y, 0.0), Some((2, Hit::Click(10))));
+        assert_eq!(hit(&spec, &l, 250.0, y, 0.0), Some((2, Hit::Click(11))));
+        assert_eq!(hit(&spec, &l, 40.0, l.rows[2].0 + 1.0, 0.0), None);
+        // Paragraf tidak bisa diklik.
+        assert_eq!(hit(&spec, &l, 40.0, l.rows[3].0 + 5.0, 0.0), None);
+    }
+
+    #[test]
+    fn device_row_and_big_code_heights_and_hits() {
+        let spec = PanelSpec {
+            width: 298.0,
+            radius: 12.0,
+            margin: 14.0,
+            top_pad: 10.0,
+            bottom_pad: 6.0,
+            widgets: vec![
+                Widget::DeviceRow {
+                    id: 100,
+                    label: "Buds".into(),
+                    icon: "\u{E7F6}",
+                    status: "Connected".into(),
+                    active: true,
+                    busy: false,
+                    forget_id: 400,
+                },
+                Widget::DeviceRow {
+                    id: 101,
+                    label: "Pad".into(),
+                    icon: "\u{E702}",
+                    status: String::new(),
+                    active: false,
+                    busy: false,
+                    forget_id: 0,
+                },
+                Widget::BigCode {
+                    text: "123 456".into(),
+                },
+            ],
+            enter_id: None,
+            anim: Default::default(),
+        };
+        let l = layout(&spec);
+        assert_eq!(spec.widgets[0].height(), DEVICE_ROW_H);
+        assert_eq!(spec.widgets[2].height(), BIG_CODE_H);
+        let right = spec.width - spec.margin;
+        let y0 = l.rows[0].0 + 10.0;
+        let y1 = l.rows[1].0 + 10.0;
+        assert_eq!(hit(&spec, &l, 100.0, y0, 0.0), Some((0, Hit::Click(100))));
+        assert_eq!(
+            hit(&spec, &l, right - 8.0, y0, 0.0),
+            Some((0, Hit::Click(400)))
+        );
+        // Tanpa tombol lupakan: seluruh baris = klik baris (juga di tepi kanan).
+        assert_eq!(
+            hit(&spec, &l, right - 8.0, y1, 0.0),
+            Some((1, Hit::Click(101)))
+        );
+        assert_eq!(hit(&spec, &l, 100.0, l.rows[2].0 + 10.0, 0.0), None);
+        assert!(!spins(&spec));
+    }
+
+    #[test]
+    fn disabled_button_has_no_hit_and_helpers_work() {
+        let mut spec = wifi_spec_for_tests();
+        if let Widget::ButtonPair { ok_enabled, .. } = &mut spec.widgets[2] {
+            *ok_enabled = false;
+        }
+        let l = layout(&spec);
+        let y = l.rows[2].0 + 18.0;
+        assert_eq!(hit(&spec, &l, 250.0, y, 0.0), None);
+        assert_eq!(fields(&spec), [8]);
+        assert_eq!(field_info(&spec, 8), Some(true));
+        assert_eq!(field_info(&spec, 99), None);
+        assert!(!spins(&spec));
+        if let Widget::WifiRow { busy, .. } = &mut spec.widgets[0] {
+            *busy = true;
+        }
+        assert!(spins(&spec));
+        // Baris sibuk tidak menawarkan tombol lupakan.
+        let l = layout(&spec);
+        let right = spec.width - spec.margin;
+        assert_eq!(
+            hit(&spec, &l, right - 40.0, 20.0, 0.0),
+            Some((0, Hit::Click(100)))
+        );
+    }
+
+    // ---- Pusat Kontrol Tahoe: geometri sorotan, teks tile, hit mode sunting ----
+
+    /// Titik (x, y) berada di dalam persegi membulat (0,0,w,h) berradius r.
+    fn in_rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
+        if x < 0.0 || y < 0.0 || x > w || y > h {
+            return false;
+        }
+        let cx = x.clamp(r, w - r);
+        let cy = y.clamp(r, h - r);
+        (x - cx).hypot(y - cy) <= r + 1e-3
+    }
+
+    #[test]
+    fn header_hover_pill_never_leaves_the_rounded_tile() {
+        let w = 286.0;
+        let h = CC_SLIDER_TILE_H;
+        for r in [24.0, 14.0, 12.0, 6.0] {
+            let (inset, pr) = header_hover_shape(r, HEADER_HOVER_H);
+            let (px, py, pw) = (inset, inset, w - 2.0 * inset);
+            // Sampel tepi pil membulat; semuanya harus di dalam sudut tile.
+            for k in 0..=360 {
+                let a = (k as f32).to_radians();
+                let (cx, cy) = (
+                    if a.cos() >= 0.0 {
+                        px + pw - pr
+                    } else {
+                        px + pr
+                    },
+                    py + pr,
+                );
+                let (x, y) = (cx + pr * a.cos(), cy + pr * a.sin());
+                assert!(in_rounded(x, y, w, h, r), "r={r} a={k} ({x},{y})");
+            }
+            // Lingkaran chevron di kanan atas juga di dalam.
+            for k in 0..360 {
+                let a = (k as f32).to_radians();
+                let (x, y) = (
+                    w - 18.0 + 9.0 * a.cos(),
+                    4.0 + HEADER_HOVER_H / 2.0 + 9.0 * a.sin(),
+                );
+                assert!(in_rounded(x, y, w, h, r), "chevron r={r} a={k}");
+            }
+        }
+    }
+
+    #[test]
+    fn tile_text_is_vertically_centred_with_constant_row_height() {
+        for cy in [31.0_f32, 40.0, 100.0] {
+            let (t2, s2) = tile_text_rects(10.0, 80.0, cy, true);
+            let s2 = s2.expect("subtitle rect");
+            // Dua baris simetris terhadap cy, berhimpit tanpa tumpang tindih.
+            assert_eq!(t2[1] + t2[3], s2[1]);
+            assert_eq!(((t2[1] + s2[1] + s2[3]) / 2.0), cy);
+            let (t1, none) = tile_text_rects(10.0, 80.0, cy, false);
+            assert!(none.is_none());
+            assert_eq!(t1[1] + t1[3] / 2.0, cy);
+            assert_eq!((t1[0], t1[2], t2[0], t2[2]), (10.0, 80.0, 10.0, 80.0));
+        }
+    }
+
+    fn edit_spec(widgets: Vec<Widget>) -> PanelSpec {
+        PanelSpec {
+            width: 310.0,
+            radius: 18.0,
+            margin: 10.0,
+            top_pad: 10.0,
+            bottom_pad: 10.0,
+            widgets,
+            enter_id: None,
+            anim: Default::default(),
+        }
+    }
+
+    fn conn(id: u32) -> CcConnRow {
+        CcConnRow {
+            circle_id: id,
+            detail_id: id,
+            icon: "",
+            title: "T".into(),
+            subtitle: String::new(),
+            active: false,
+            tint: None,
+        }
+    }
+
+    fn tile(id: u32) -> CcSmallTile {
+        CcSmallTile {
+            id,
+            icon: "",
+            label: "X".into(),
+            active: false,
+        }
+    }
+
+    #[test]
+    fn edit_header_list_row_and_edit_grid_hit_testing() {
+        let spec = edit_spec(vec![
+            Widget::CcEditHeader {
+                title: "Edit Controls".into(),
+                ok_label: "OK".into(),
+                ok_id: 1,
+                side_label: "Reset".into(),
+                side_id: 2,
+            },
+            Widget::CcGrid {
+                caps: Box::new([conn(10), conn(11), conn(12), conn(13)]),
+                media: None,
+                circles: Box::new([tile(20), tile(21), tile(22), tile(23)]),
+                edit: true,
+                media_remove: 0,
+            },
+            Widget::CcListRow {
+                id: 30,
+                icon: "",
+                name: "Display".into(),
+                desc: "Brightness".into(),
+                mark: ListMark::Plus,
+            },
+        ]);
+        let l = layout(&spec);
+        let (right, mid) = (
+            spec.width - spec.margin - 5.0,
+            spec.width - spec.margin - 80.0,
+        );
+        let y0 = l.rows[0].0 + 10.0;
+        assert_eq!(hit(&spec, &l, right, y0, 0.0), Some((0, Hit::Click(1))));
+        assert_eq!(hit(&spec, &l, mid, y0, 0.0), Some((0, Hit::Click(2))));
+        assert_eq!(hit(&spec, &l, 20.0, y0, 0.0), None);
+        let g = grid_cells(spec.margin, false);
+        let cy = |c: [f32; 4]| l.rows[1].0 + c[1] + c[3] / 2.0;
+        for (i, id) in [10u32, 11, 12, 13].into_iter().enumerate() {
+            let c = g.caps[i];
+            assert_eq!(
+                hit(&spec, &l, c[0] + c[2] - 8.0, cy(c), 0.0),
+                Some((1, Hit::Click(id)))
+            );
+        }
+        for (i, id) in [20u32, 21, 22, 23].into_iter().enumerate() {
+            let c = g.circles[i];
+            assert_eq!(
+                hit(&spec, &l, c[0] + c[2] / 2.0, cy(c), 0.0),
+                Some((1, Hit::Click(id)))
+            );
+        }
+        let ly = l.rows[2].0 + 20.0;
+        assert_eq!(hit(&spec, &l, 150.0, ly, 0.0), Some((2, Hit::Click(30))));
+        assert_eq!(hit(&spec, &l, 2.0, ly, 0.0), None);
+    }
+
+    #[test]
+    fn slider_tile_in_edit_mode_has_badge_and_repick_but_no_slider() {
+        let spec = edit_spec(vec![Widget::CcSliderTile {
+            title: "Display".into(),
+            status: "70%".into(),
+            header_id: 5,
+            slider_id: 0,
+            mute_id: 0,
+            action_id: 0,
+            action_icon: "",
+            value: 0.7,
+            muted: false,
+            enabled: false,
+            left_icon: "",
+            right_icon: "",
+            remove_id: 6,
+        }]);
+        let l = layout(&spec);
+        let top = l.rows[0].0;
+        assert_eq!(
+            hit(&spec, &l, 18.0, top + 10.0, 0.0),
+            Some((0, Hit::Click(6)))
+        );
+        assert_eq!(
+            hit(&spec, &l, 150.0, top + 10.0, 0.0),
+            Some((0, Hit::Click(5)))
+        );
+        // Area slider juga memilih ulang (tidak menggeser nilai).
+        assert_eq!(
+            hit(&spec, &l, 150.0, top + 50.0, 0.0),
+            Some((0, Hit::Click(5)))
+        );
+    }
+
+    #[test]
+    fn grid_height_follows_now_playing() {
+        assert_eq!(grid_height(true), 4.0 * CC_GRID_ROW + 3.0 * CC_GRID_GAP);
+        assert_eq!(grid_height(false), 3.0 * CC_GRID_ROW + 2.0 * CC_GRID_GAP);
+        let mk = |media| {
+            edit_spec(vec![Widget::CcGrid {
+                caps: Box::new([conn(1), conn(2), conn(3), conn(4)]),
+                media,
+                circles: Box::new([tile(5), tile(6), tile(7), tile(8)]),
+                edit: false,
+                media_remove: 0,
+            }])
+        };
+        let with = CcMedia {
+            title: String::new(),
+            artist: String::new(),
+            playing: false,
+            prev_id: 0,
+            play_id: 0,
+            next_id: 0,
+            tint: None,
+            art: None,
+        };
+        assert!(layout(&mk(None)).height < layout(&mk(Some(with))).height);
     }
 }

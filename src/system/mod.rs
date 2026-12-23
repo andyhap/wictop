@@ -1,7 +1,10 @@
 //! Hal yang dipakai bersama bar dan pill: pesan antarthread, membuka URI, tombol pintas Windows.
 
+pub mod airplane;
 pub mod audio;
 pub mod brightness;
+pub mod bt_model;
+pub mod btdev;
 pub mod http;
 pub mod keys;
 pub mod radios;
@@ -10,6 +13,8 @@ pub mod suppress;
 pub mod tray;
 pub mod trayui;
 pub mod weather;
+pub mod wifi_model;
+pub mod wlan;
 
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};

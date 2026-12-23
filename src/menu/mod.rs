@@ -14,11 +14,13 @@
 //! bersarang.
 
 pub mod alert;
+pub mod anim;
 pub(crate) mod draw;
 mod host;
 mod liquid;
 pub mod model;
 pub mod panel;
+pub mod textedit;
 pub mod widgets;
 
 use std::cell::{OnceCell, RefCell};

@@ -20,6 +20,7 @@ pub struct Config {
     pub lyrics: Lyrics,
     pub startup: Startup,
     pub power: Power,
+    pub control_center: ControlCenter,
 }
 
 #[derive(Deserialize)]
@@ -86,14 +87,15 @@ pub enum Logo {
     Windows,
 }
 
-/// Gaya permukaan kaca Tahoe/Golden Gate. `classic` = tampilan lama; `liquid` = kaca ala rust-glass
-/// (bevel, dispersi tepi, gradasi wajah, grain). Sequoia tidak terpengaruh.
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum GlassStyle {
-    #[default]
-    Classic,
-    Liquid,
+/// Kunci lama `[appearance] glass`: tetap diterima agar config lama tidak gagal dimuat, tetapi
+/// nilainya diabaikan (gaya kaca kini bagian dari `look`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IgnoredGlass;
+
+impl<'de> Deserialize<'de> for IgnoredGlass {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde::de::IgnoredAny::deserialize(d).map(|_| IgnoredGlass)
+    }
 }
 
 /// Terang/gelap: ikut Windows atau dipaksa.
@@ -119,10 +121,11 @@ pub enum LookStyle {
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
-    /// Gaya visual: "sequoia" (bawaan) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca buram macOS 27).
+    /// Gaya visual: "sequoia" (bawaan, kaca klasik) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca susu buram).
     pub look: LookStyle,
-    /// "classic" (bawaan) | "liquid": gaya kaca menu (hanya Tahoe/Golden Gate).
-    pub glass: GlassStyle,
+    /// Kunci lama `glass`: diterima, diabaikan.
+    #[serde(rename = "glass")]
+    pub _glass: IgnoredGlass,
     pub theme: Theme,
     pub backdrop: Backdrop,
     /// "auto" = warna bawaan sesuai terang/gelap; "#RRGGBB" = warna tetap (dengan `opacity`).
@@ -155,7 +158,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             look: LookStyle::Sequoia,
-            glass: GlassStyle::Classic,
+            _glass: IgnoredGlass,
             theme: Theme::Auto,
             backdrop: Backdrop::Auto,
             color: Paint::Auto,
@@ -510,6 +513,36 @@ impl Default for Power {
     }
 }
 
+/// Susunan Pusat Kontrol Tahoe/Golden Gate (diubah lewat "Edit Controls"). Nilai yang salah
+/// (id tak dikenal, kembar, jumlah salah) jatuh ke bawaan; lihat `bar::cc_layout`.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct ControlCenter {
+    /// Tiga kapsul kolom kiri.
+    pub capsules: Vec<String>,
+    /// Kapsul keempat (di bawah Now Playing).
+    pub focus_slot: String,
+    /// Empat tombol bulat.
+    pub circles: Vec<String>,
+    /// Slider yang tampil (0..2): "display", "sound".
+    pub sliders: Vec<String>,
+    /// Tampilkan Now Playing.
+    pub media: bool,
+}
+
+impl Default for ControlCenter {
+    fn default() -> Self {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect();
+        Self {
+            capsules: s(&["wifi", "bluetooth", "airplane"]),
+            focus_slot: "focus".into(),
+            circles: s(&["task_view", "mirror", "dark_mode", "screenshot"]),
+            sliders: s(&["display", "sound"]),
+            media: true,
+        }
+    }
+}
+
 /// Sapaan "hello" saat wictop mulai; sekaligus penutup loading (bar muncul setelahnya).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -839,6 +872,17 @@ mod tests {
     }
 
     #[test]
+    fn control_center_section_defaults_and_rejects_unknown_keys() {
+        let d = Config::parse("").unwrap().control_center;
+        assert_eq!(d, ControlCenter::default());
+        assert_eq!(Config::parse(DEFAULT).unwrap().control_center, d);
+        let c = Config::parse("[control_center]\nmedia = false\nsliders = [\"sound\"]").unwrap();
+        assert!(!c.control_center.media);
+        assert_eq!(c.control_center.sliders, vec!["sound".to_string()]);
+        assert!(Config::parse("[control_center]\nmediaa = true").is_err());
+    }
+
+    #[test]
     fn power_confirm_defaults_and_overrides() {
         let d = Config::parse("").unwrap().power;
         assert!(d.confirm && d.confirm_timeout_s == 60);
@@ -868,11 +912,11 @@ mod tests {
     }
 
     #[test]
-    fn glass_style_defaults_to_classic_and_parses_liquid() {
-        let c: Config = toml::from_str("").unwrap();
-        assert_eq!(c.appearance.glass, GlassStyle::Classic);
-        let c: Config = toml::from_str("[appearance]\nglass = \"liquid\"").unwrap();
-        assert_eq!(c.appearance.glass, GlassStyle::Liquid);
+    fn old_glass_key_is_accepted_and_ignored() {
+        for v in ["\"classic\"", "\"liquid\"", "\"anything\""] {
+            let c = Config::parse(&format!("[appearance]\nglass = {v}\nlook = \"tahoe\"")).unwrap();
+            assert_eq!(c.appearance.look, LookStyle::Tahoe);
+        }
     }
 
     #[test]

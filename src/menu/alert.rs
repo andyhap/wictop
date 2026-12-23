@@ -3,7 +3,7 @@
 //! `Motion::panel`).
 //!
 //! - Kartu kaca ±380x234 pt di tengah monitor tempat kursor berada, dengan scrim hitam ~30% di
-//!   monitor itu saja: SATU jendela layered ringan (alpha diatur lewat `SetLayeredWindowAttributes`,
+//!   monitor itu saja (dimulai di bawah bar: bar dan notch tidak digelapkan): SATU jendela layered ringan (alpha diatur lewat `SetLayeredWindowAttributes`,
 //!   dianimasikan oleh frame clock), bukan satu jendela per monitor. Klik pada scrim atau di luar
 //!   kartu tidak menutup apa pun (hanya mengembalikan fokus keyboard ke kartu).
 //! - Cancel = tombol bawaan: fokus awal, Enter/Esc = Cancel. Tab memindahkan fokus; Space/Enter pada
@@ -247,11 +247,12 @@ pub fn accent_for(kind: PowerKind, look: &PanelLook) -> Rgb {
     }
 }
 
-/// Radius kartu per tema: Sequoia 14, kaca (Tahoe/Golden Gate) lebih besar.
+/// Radius kartu per tema: Sequoia 14, Tahoe 30, Golden Gate 24.
 pub fn radius_for(glass: GlassMaterial) -> f32 {
     match glass {
         GlassMaterial::Classic => 14.0,
-        _ => 28.0,
+        GlassMaterial::Liquid => 30.0,
+        GlassMaterial::Frosted => 24.0,
     }
 }
 
@@ -728,7 +729,7 @@ pub fn is_open() -> bool {
 }
 
 /// Monitor di bawah kursor: (kotak penuh, skala DPI).
-fn active_monitor() -> (RECT4, f32) {
+fn active_monitor() -> (RECT4, i32, f32) {
     let mut cursor = POINT::default();
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -750,16 +751,27 @@ fn active_monitor() -> (RECT4, f32) {
             right: r.right,
             bottom: r.bottom,
         },
+        info.rcWork.top,
         dpi.max(96) as f32 / 96.0,
     )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct RECT4 {
     left: i32,
     top: i32,
     right: i32,
     bottom: i32,
+}
+
+/// Area scrim: seluruh monitor, tetapi dimulai di bawah bar (batas atas area kerja) agar bar dan notch
+/// tidak ikut digelapkan. Tanpa ruang yang dipesan bar (auto-hide / tak ada) `work_top` sama dengan
+/// atas monitor, jadi hasilnya seluruh monitor. Nilai di luar monitor dijepit.
+fn scrim_rect(monitor: RECT4, work_top: i32) -> RECT4 {
+    RECT4 {
+        top: work_top.clamp(monitor.top, monitor.bottom - 1),
+        ..monitor
+    }
 }
 
 /// Buka alert. false = gagal dibuat (pemanggil memakai cadangan). Bila sudah terbuka, tidak
@@ -859,12 +871,13 @@ impl Session {
     }
 
     fn new(gpu: &Gpu, r: Request) -> Option<Self> {
-        let (mon, scale) = active_monitor();
+        let (mon, work_top, scale) = active_monitor();
         let fonts = Fonts::new(&r.font, r.font_size.clamp(10.0, 20.0)).ok()?;
         let reduced = !super::panel::animations_enabled();
         let px = |v: f32| (v * scale).round() as i32;
         let (ww, wh) = (px(CARD_W + 2.0 * MARGIN), px(CARD_H + 2.0 * MARGIN));
         let (mw, mh) = (mon.right - mon.left, mon.bottom - mon.top);
+        let sc = scrim_rect(mon, work_top);
         // Sedikit di atas tengah, seperti alert macOS.
         let wx = mon.left + (mw - ww) / 2;
         let wy = mon.top + (mh - wh) / 2 - px(mh as f32 / scale * 0.04);
@@ -876,10 +889,10 @@ impl Session {
                 CLASS_SCRIM,
                 w!("wictop scrim"),
                 WS_POPUP,
-                mon.left,
-                mon.top,
-                mw,
-                mh,
+                sc.left,
+                sc.top,
+                sc.right - sc.left,
+                sc.bottom - sc.top,
                 None,
                 None,
                 Some(module.into()),
@@ -1378,6 +1391,32 @@ mod tests {
             "Shutting down automatically in 1 second…"
         );
         assert_eq!(action_label(PowerKind::SignOut), "Log Out");
+    }
+
+    #[test]
+    fn scrim_starts_below_the_bar() {
+        let m = RECT4 {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        // Bar memesan 32 px: scrim mulai di bawahnya, sisi lain tetap monitor penuh.
+        let r = scrim_rect(m, 32);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (0, 32, 1920, 1080));
+        // Bar auto-hide / tanpa bar: seluruh monitor.
+        assert_eq!(scrim_rect(m, 0), m);
+        // Monitor kedua dengan origin tidak nol; nilai di luar monitor dijepit.
+        let m2 = RECT4 {
+            left: 1920,
+            top: -200,
+            right: 3840,
+            bottom: 880,
+        };
+        assert_eq!(scrim_rect(m2, -200), m2);
+        assert_eq!(scrim_rect(m2, -500).top, -200);
+        assert_eq!(scrim_rect(m2, 5000).top, 879);
+        assert_eq!(scrim_rect(m2, -168).top, -168);
     }
 
     #[test]

@@ -16,8 +16,7 @@ all_monitors = false  # tampilkan bar di semua monitor
 exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 
 [appearance]
-look = "sequoia"      # "sequoia" (bawaan) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca buram macOS 27)
-glass = "classic"    # "classic" (bawaan) | "liquid" (prototipe: tepi berlekuk + kilau + butiran; hanya panel menu Tahoe/Golden Gate)
+look = "sequoia"      # "sequoia" (bawaan, kaca klasik) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca susu buram)
 theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
 backdrop = "auto"     # "auto" (Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar) | "acrylic" | "mica" | "none"
 color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)
@@ -86,6 +85,16 @@ hello_duration_ms = 3200  # 1200..8000; "Animation effects" Windows mati: 700 ms
 [power]                # konfirmasi Restart / Shut Down / Log Out (Sleep dan Lock tanpa konfirmasi)
 confirm = true         # alert kaca di tengah layar; false = langsung jalankan
 confirm_timeout_s = 60 # hitung mundur otomatis; habis = aksi dijalankan. 0 = tanpa hitung mundur
+
+[control_center]      # Pusat Kontrol Tahoe/Golden Gate; diubah lewat tombol "Edit Controls" di panel
+# Id kontrol: kapsul = wifi bluetooth airplane focus hotspot battery_saver night_light nearby
+#             bulat  = task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier clock settings
+#             slider = display sound. Id salah/kembar/jumlah salah = kembali ke bawaan.
+capsules = ["wifi", "bluetooth", "airplane"]
+focus_slot = "focus"
+circles = ["task_view", "mirror", "dark_mode", "screenshot"]
+sliders = ["display", "sound"]
+media = true          # Now Playing
 
 [items]               # item bar; false = disembunyikan
 brand = true

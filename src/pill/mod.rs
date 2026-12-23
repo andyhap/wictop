@@ -561,6 +561,8 @@ pub struct MediaSummary {
     pub artist: String,
     pub playing: bool,
     pub tint: Option<Rgb>,
+    /// Piksel sampul (BGRA premultiplied, sisi persegi) yang sama dengan milik pill; tidak didekode ulang.
+    pub art: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 /// Baca ringkasan media saat ini dari pill (thread UI sama).
@@ -577,6 +579,7 @@ pub fn media_snapshot() -> Option<MediaSummary> {
             artist: t.artist.clone(),
             playing: t.playing,
             tint: t.art.as_ref().map(|_| p.tint.1),
+            art: t.art.clone(),
         })
     })
 }

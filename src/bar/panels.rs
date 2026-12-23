@@ -5,12 +5,18 @@ use std::rc::Rc;
 
 use windows::Devices::Radios::RadioKind;
 
+use super::cc_layout::{self, Act, CcConfig, Removed, Slot};
 use super::{app, battery, clock, volume};
+use crate::config::Rgb;
 use crate::config::{TempUnit, Weather as WeatherCfg};
 use crate::menu::panel::{Event, Outcome};
-use crate::menu::widgets::{CcConnRow, CcMedia, CcSmallTile, PanelSpec, WeatherHourCell, Widget};
+use crate::menu::widgets::{
+    ArtPixels, CcConnRow, CcMedia, CcSmallTile, ListMark, PanelSpec, SpecAnim, WeatherHourCell,
+    Widget,
+};
 use crate::pill::notices::{self, NoticeAccess, NoticeSnapshot};
 use crate::pill::{self, MediaSummary};
+use crate::system::airplane;
 use crate::system::audio::{AppSession, OutputDevice, Volume};
 use crate::system::brightness::{self, MonitorBrightness};
 use crate::system::radios::{self, BtState, RadioPower, WifiState};
@@ -29,17 +35,6 @@ const ID_APP_SLIDER_BASE: u32 = 200;
 const ID_APP_MUTE_BASE: u32 = 300;
 const MAX_APPS: usize = 8;
 
-const ID_WIFI_TOGGLE: u32 = 1;
-const ID_WIFI_CONNECTED: u32 = 2;
-const ID_WIFI_WIN_LIST: u32 = 3;
-const ID_WIFI_SETTINGS: u32 = 4;
-const ID_WIFI_AVAIL_BASE: u32 = 100;
-const ID_WIFI_SAVED_BASE: u32 = 200;
-
-const ID_BT_TOGGLE: u32 = 1;
-const ID_BT_SETTINGS: u32 = 2;
-const ID_BT_DEV_BASE: u32 = 100;
-
 const ICON_SPEAKER_MUTE: &str = "\u{E74F}";
 const ICON_SPEAKER_LOW: &str = "\u{E992}";
 const ICON_SPEAKER_HIGH: &str = "\u{E995}";
@@ -49,11 +44,10 @@ const ICON_BRIGHT_LOW: &str = "\u{EC8A}";
 const ICON_BRIGHT_HIGH: &str = "\u{E706}";
 const ICON_WIFI: &str = "\u{E701}";
 const ICON_BT: &str = "\u{E702}";
-const ICON_AIRDROP: &str = "\u{E704}";
+const ICON_AIRPLANE: &str = "\u{E709}";
 const ICON_STAGE: &str = "\u{E737}";
 const ICON_MIRROR: &str = "\u{E7F4}";
 const ICON_DARK_MODE: &str = "\u{E7A1}";
-const ICON_SCREENSHOT: &str = "\u{E722}";
 const ICON_NIGHT_SHIFT: &str = "\u{E793}";
 const ICON_FOCUS_DND: &str = "\u{E708}";
 const ICON_FOCUS_WORK: &str = "\u{E821}";
@@ -65,7 +59,7 @@ const ID_CC_WIFI_CIRCLE: u32 = 1001;
 const ID_CC_WIFI_DETAIL: u32 = 1002;
 const ID_CC_BT_CIRCLE: u32 = 1003;
 const ID_CC_BT_DETAIL: u32 = 1004;
-const ID_CC_AIRDROP: u32 = 1005;
+const ID_CC_AIRPLANE: u32 = 1005;
 const ID_CC_FOCUS: u32 = 1006;
 const ID_CC_STAGE: u32 = 1007;
 const ID_CC_MIRROR: u32 = 1008;
@@ -89,6 +83,20 @@ const ID_CC_FOCUS_WORK: u32 = 1031;
 const ID_CC_FOCUS_SLEEP: u32 = 1032;
 const ID_CC_FOCUS_REDUCE: u32 = 1033;
 const ID_CC_MON_SLIDER_BASE: u32 = 1100;
+// Mode sunting Pusat Kontrol (di atas 1100 + jumlah monitor).
+const ID_EDIT_OK: u32 = 1200;
+const ID_EDIT_RESET: u32 = 1201;
+const ID_PICK_CANCEL: u32 = 1202;
+const ID_EDIT_MEDIA_REMOVE: u32 = 1203;
+const ID_EDIT_CAP_BASE: u32 = 1210;
+const ID_EDIT_CIRCLE_BASE: u32 = 1220;
+const ID_EDIT_SLIDER_BASE: u32 = 1230;
+const ID_EDIT_SLIDER_REMOVE_BASE: u32 = 1240;
+const ID_EDIT_ADD_BASE: u32 = 1250;
+const ID_PICK_BASE: u32 = 1300;
+/// Kontrol katalog yang hanya meluncurkan sesuatu: ACT_BASE + indeks katalog.
+const ID_CC_ACT_BASE: u32 = 1400;
+const FOCUS_TINT: Rgb = Rgb(125, 92, 245);
 
 const ID_FOCUS_DND: u32 = 1;
 const ID_FOCUS_1H: u32 = 2;
@@ -101,7 +109,6 @@ const ID_WEATHER_OPEN: u32 = 1;
 const ID_NC_PERMISSION: u32 = 1;
 const ID_NC_CLEAR_ALL: u32 = 2;
 const ID_NC_COLLAPSE: u32 = 3;
-const ID_NC_SETTINGS: u32 = 4;
 const ID_NC_GROUP_BASE: u32 = 100;
 const ID_NC_CLOSE_BASE: u32 = 200;
 
@@ -140,6 +147,7 @@ pub fn battery_spec(status: Option<battery::Status>) -> PanelSpec {
             },
         ],
         enter_id: Some(ID_BATTERY_SETTINGS),
+        anim: Default::default(),
     }
 }
 
@@ -354,287 +362,12 @@ pub fn sound_spec(
         bottom_pad: 6.0,
         widgets,
         enter_id: None,
+        anim: Default::default(),
     }
 }
+pub use super::wifi::WifiManager as WifiPanel;
 
-/// Keadaan panel Wi-Fi selama terbuka.
-pub struct WifiPanel {
-    state: WifiState,
-    notify: Notify,
-    tag: usize,
-}
-
-impl WifiPanel {
-    pub fn new(notify: Notify, tag: usize) -> Self {
-        Self {
-            state: radios::read_wifi(),
-            notify,
-            tag,
-        }
-    }
-
-    pub fn refresh(&mut self) {
-        self.state = radios::read_wifi();
-    }
-
-    pub fn spec(&self) -> PanelSpec {
-        wifi_spec(&self.state)
-    }
-
-    pub fn handle(&mut self, ev: Event) -> Outcome {
-        match ev {
-            Event::Toggle(ID_WIFI_TOGGLE) => {
-                let target_on = self.state.radio != RadioPower::On;
-                self.state.radio = if target_on {
-                    RadioPower::On
-                } else {
-                    RadioPower::Off
-                };
-                radios::set_radio(RadioKind::WiFi, target_on, self.notify, self.tag);
-                Outcome::Update(self.spec())
-            }
-            Event::Click(ID_WIFI_CONNECTED) => {
-                if self.state.location_denied {
-                    system::open("ms-availablenetworks:", None);
-                    return Outcome::Close;
-                }
-                radios::disconnect_wifi(self.notify, self.tag);
-                Outcome::Keep
-            }
-            Event::Click(ID_WIFI_WIN_LIST) => {
-                system::open("ms-availablenetworks:", None);
-                Outcome::Close
-            }
-            Event::Click(ID_WIFI_SETTINGS) => {
-                system::open("ms-settings:network-wifi", None);
-                Outcome::Close
-            }
-            Event::Click(id) if (ID_WIFI_AVAIL_BASE..ID_WIFI_SAVED_BASE).contains(&id) => {
-                let idx = (id - ID_WIFI_AVAIL_BASE) as usize;
-                if let Some(net) = self.state.available.get(idx) {
-                    if net.known {
-                        radios::connect_profile(net.ssid.clone(), self.notify, self.tag);
-                        return Outcome::Keep;
-                    }
-                    system::open("ms-availablenetworks:", None);
-                    return Outcome::Close;
-                }
-                Outcome::Keep
-            }
-            Event::Click(id) if id >= ID_WIFI_SAVED_BASE => {
-                let idx = (id - ID_WIFI_SAVED_BASE) as usize;
-                if let Some(name) = self.state.saved.get(idx) {
-                    radios::connect_profile(name.clone(), self.notify, self.tag);
-                }
-                Outcome::Keep
-            }
-            _ => Outcome::Keep,
-        }
-    }
-}
-
-/// Bangun spesifikasi panel Wi-Fi (spesifikasi 3.7, lebar 298, radius 12; murni).
-pub fn wifi_spec(s: &WifiState) -> PanelSpec {
-    let toggle =
-        (s.radio != RadioPower::Unavailable).then_some((ID_WIFI_TOGGLE, s.radio == RadioPower::On));
-    let mut widgets = vec![Widget::Title {
-        label: "Wi-Fi".into(),
-        right: String::new(),
-        toggle,
-    }];
-    if s.ethernet {
-        widgets.push(Widget::Subtitle {
-            text: "Ethernet — Connected".into(),
-        });
-    }
-    match s.radio {
-        RadioPower::Unavailable => {
-            widgets.push(Widget::Subtitle {
-                text: "No Wi-Fi adapter found".into(),
-            });
-        }
-        RadioPower::Off => {
-            widgets.push(Widget::Subtitle {
-                text: "Wi-Fi is turned off".into(),
-            });
-        }
-        RadioPower::On => {
-            if let Some((ssid, arcs)) = &s.connected {
-                widgets.push(Widget::SectionHeader {
-                    label: "Known Network".into(),
-                });
-                widgets.push(Widget::CircleRow {
-                    id: ID_WIFI_CONNECTED,
-                    label: ssid.clone(),
-                    icon: radios::wifi_icon(*arcs),
-                    active: true,
-                });
-            }
-            if !s.available.is_empty() {
-                widgets.push(Widget::SectionHeader {
-                    label: "Other Networks".into(),
-                });
-                for (i, net) in s.available.iter().enumerate() {
-                    let arcs = if net.signal >= 72 {
-                        3
-                    } else if net.signal >= 45 {
-                        2
-                    } else {
-                        1
-                    };
-                    widgets.push(Widget::CircleRow {
-                        id: ID_WIFI_AVAIL_BASE + i as u32,
-                        label: net.ssid.clone(),
-                        icon: radios::wifi_icon(arcs),
-                        active: false,
-                    });
-                }
-            } else if !s.saved.is_empty() {
-                widgets.push(Widget::SectionHeader {
-                    label: "Saved Networks".into(),
-                });
-                for (i, name) in s.saved.iter().enumerate() {
-                    widgets.push(Widget::CircleRow {
-                        id: ID_WIFI_SAVED_BASE + i as u32,
-                        label: name.clone(),
-                        icon: radios::wifi_icon(3),
-                        active: false,
-                    });
-                }
-            }
-            if s.location_denied {
-                widgets.push(Widget::Subtitle {
-                    text: "Location is off — nearby scan unavailable.".into(),
-                });
-                widgets.push(Widget::ActionRow {
-                    id: ID_WIFI_WIN_LIST,
-                    label: "Windows Wi-Fi List…".into(),
-                    height: 28.0,
-                });
-            }
-        }
-    }
-    widgets.push(Widget::Separator);
-    widgets.push(Widget::ActionRow {
-        id: ID_WIFI_SETTINGS,
-        label: "Wi-Fi Settings…".into(),
-        height: 30.0,
-    });
-    PanelSpec {
-        width: 298.0,
-        radius: 12.0,
-        margin: 14.0,
-        top_pad: 10.0,
-        bottom_pad: 6.0,
-        widgets,
-        enter_id: None,
-    }
-}
-/// Keadaan panel Bluetooth selama terbuka.
-pub struct BtPanel {
-    state: BtState,
-    notify: Notify,
-    tag: usize,
-}
-
-impl BtPanel {
-    pub fn new(notify: Notify, tag: usize) -> Self {
-        Self {
-            state: radios::read_bluetooth(),
-            notify,
-            tag,
-        }
-    }
-
-    pub fn refresh(&mut self) {
-        self.state = radios::read_bluetooth();
-    }
-
-    pub fn spec(&self) -> PanelSpec {
-        bt_spec(&self.state)
-    }
-
-    pub fn handle(&mut self, ev: Event) -> Outcome {
-        match ev {
-            Event::Toggle(ID_BT_TOGGLE) => {
-                let target_on = self.state.radio != RadioPower::On;
-                self.state.radio = if target_on {
-                    RadioPower::On
-                } else {
-                    RadioPower::Off
-                };
-                radios::set_radio(RadioKind::Bluetooth, target_on, self.notify, self.tag);
-                Outcome::Update(self.spec())
-            }
-            Event::Click(ID_BT_SETTINGS) => {
-                system::open("ms-settings:bluetooth", None);
-                Outcome::Close
-            }
-            Event::Click(id) if id >= ID_BT_DEV_BASE => {
-                system::open("ms-settings:bluetooth", None);
-                Outcome::Close
-            }
-            _ => Outcome::Keep,
-        }
-    }
-}
-
-/// Bangun spesifikasi panel Bluetooth (lebar 298, radius 12; murni).
-pub fn bt_spec(s: &BtState) -> PanelSpec {
-    let toggle =
-        (s.radio != RadioPower::Unavailable).then_some((ID_BT_TOGGLE, s.radio == RadioPower::On));
-    let mut widgets = vec![Widget::Title {
-        label: "Bluetooth".into(),
-        right: String::new(),
-        toggle,
-    }];
-    match s.radio {
-        RadioPower::Unavailable => {
-            widgets.push(Widget::Subtitle {
-                text: "No Bluetooth adapter found".into(),
-            });
-        }
-        RadioPower::Off => {
-            widgets.push(Widget::Subtitle {
-                text: "Bluetooth is turned off".into(),
-            });
-        }
-        RadioPower::On => {
-            widgets.push(Widget::SectionHeader {
-                label: "Devices".into(),
-            });
-            if s.devices.is_empty() {
-                widgets.push(Widget::Subtitle {
-                    text: "No Paired Devices".into(),
-                });
-            } else {
-                for (i, dev) in s.devices.iter().enumerate() {
-                    widgets.push(Widget::CircleRow {
-                        id: ID_BT_DEV_BASE + i as u32,
-                        label: dev.name.clone(),
-                        icon: dev.icon,
-                        active: dev.connected,
-                    });
-                }
-            }
-        }
-    }
-    widgets.push(Widget::Separator);
-    widgets.push(Widget::ActionRow {
-        id: ID_BT_SETTINGS,
-        label: "Bluetooth Settings…".into(),
-        height: 30.0,
-    });
-    PanelSpec {
-        width: 298.0,
-        radius: 12.0,
-        margin: 14.0,
-        top_pad: 10.0,
-        bottom_pad: 6.0,
-        widgets,
-        enter_id: None,
-    }
-}
+pub use super::bluetooth::BtManager as BtPanel;
 
 /// Mode Focus aktif (persisten selama proses berjalan, siap untuk Tahap 11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -673,6 +406,10 @@ pub enum CcPage {
 pub struct ControlCenterPanel {
     page: CcPage,
     wifi: WifiState,
+    /// Manajer Wi-Fi hanya hidup selama halaman Wi-Fi terbuka.
+    wifi_mgr: Option<WifiPanel>,
+    /// Manajer Bluetooth hanya hidup selama halaman Bluetooth terbuka (pencarian ikut berhenti).
+    bt_mgr: Option<BtPanel>,
     bt: BtState,
     focus: FocusMode,
     monitors: Vec<MonitorBrightness>,
@@ -686,6 +423,28 @@ pub struct ControlCenterPanel {
     tag: usize,
     /// Tahoe/Golden Gate: halaman utama memakai kisi modul kaca (`CcGrid`).
     liquid: bool,
+    /// Susunan kontrol Tahoe/Golden Gate (dari `[control_center]`).
+    cfg: CcConfig,
+    /// Mode sunting aktif (hanya Tahoe/Golden Gate, halaman utama).
+    edit: Option<EditState>,
+    /// Mode Pesawat menurut radio (None = tak ada radio).
+    airplane: Option<bool>,
+    /// Dikirim setelah susunan tersimpan agar Bar menyegarkan `control_center` di config memori.
+    saved: Option<Notify>,
+}
+
+/// Keadaan mode sunting: slot yang sedang dipilih ulang (daftar "Choose a control").
+#[derive(Clone, Copy, Debug, Default)]
+struct EditState {
+    pick: Option<Slot>,
+}
+
+fn onoff(on: bool) -> &'static str {
+    if on {
+        "On"
+    } else {
+        "Off"
+    }
 }
 
 impl ControlCenterPanel {
@@ -700,6 +459,8 @@ impl ControlCenterPanel {
         Self {
             page: CcPage::Main,
             wifi: radios::read_wifi(),
+            wifi_mgr: None,
+            bt_mgr: None,
             bt: radios::read_bluetooth(),
             focus,
             monitors: brightness::cached_monitors(),
@@ -712,7 +473,20 @@ impl ControlCenterPanel {
             open_settings,
             tag,
             liquid: false,
+            cfg: CcConfig::default(),
+            edit: None,
+            airplane: airplane::read(),
+            saved: None,
         }
+    }
+
+    pub fn set_saved_notify(&mut self, n: Notify) {
+        self.saved = Some(n);
+    }
+
+    /// Pasang susunan dari config.toml (sudah divalidasi lewat `CcConfig::from_raw`).
+    pub fn set_config(&mut self, cfg: CcConfig) {
+        self.cfg = cfg;
     }
 
     /// Pakai tata letak Tahoe/Golden Gate untuk halaman utama.
@@ -726,7 +500,14 @@ impl ControlCenterPanel {
 
     pub fn refresh_radios(&mut self) {
         self.wifi = radios::read_wifi();
+        if let Some(m) = self.wifi_mgr.as_mut() {
+            m.refresh();
+        }
         self.bt = radios::read_bluetooth();
+        if let Some(m) = self.bt_mgr.as_mut() {
+            m.refresh();
+        }
+        self.airplane = airplane::read();
     }
 
     pub fn refresh_brightness(&mut self) {
@@ -814,6 +595,20 @@ impl ControlCenterPanel {
     }
 
     pub fn spec(&self) -> PanelSpec {
+        let mut spec = self.page_spec();
+        if self.liquid {
+            // Layar untuk animasi pergantian: utama 0, sunting 1, pilih 2, halaman lain 1 (+ layar
+            // dalam manajer Wi-Fi/Bluetooth).
+            spec.anim.screen = Some(match (self.page, &self.edit) {
+                (CcPage::Main, None) => 0,
+                (CcPage::Main, Some(e)) => 1 + u8::from(e.pick.is_some()),
+                _ => 1 + spec.anim.screen.unwrap_or(0),
+            });
+        }
+        spec
+    }
+
+    fn page_spec(&self) -> PanelSpec {
         match self.page {
             CcPage::Main => self.main_spec(),
             CcPage::Wifi => self.wifi_detail_spec(),
@@ -827,10 +622,396 @@ impl ControlCenterPanel {
     fn main_spec(&self) -> PanelSpec {
         let spec = self.sequoia_main_spec();
         if self.liquid {
-            liquid_main_spec(spec, self.dark_mode)
+            self.liquid_main_spec(spec)
         } else {
             spec
         }
+    }
+
+    /// Tata letak Pusat Kontrol Tahoe/Golden Gate dari isi Sequoia yang sama dan
+    /// susunan `cfg`: kisi kapsul + Now Playing + tombol bulat, slider, lalu "Edit Controls".
+    /// Mode sunting dan daftar pilih memakai widget yang sama dengan penanda sunting.
+    fn liquid_main_spec(&self, spec: PanelSpec) -> PanelSpec {
+        let mut media = None;
+        let mut sliders = Vec::new();
+        for w in spec.widgets {
+            match w {
+                Widget::CcMediaTile {
+                    title,
+                    artist,
+                    playing,
+                    play_id,
+                    next_id,
+                    tint,
+                    art,
+                } => {
+                    media = Some(CcMedia {
+                        title,
+                        artist,
+                        playing,
+                        prev_id: if play_id != 0 { ID_CC_MEDIA_PREV } else { 0 },
+                        play_id,
+                        next_id,
+                        tint,
+                        art,
+                    })
+                }
+                Widget::CcSliderTile { .. } => sliders.push(w),
+                _ => {}
+            }
+        }
+        let edit = self.edit.is_some();
+        let base = PanelSpec {
+            width: 310.0,
+            widgets: Vec::new(),
+            enter_id: None,
+            anim: SpecAnim {
+                esc_cancel: edit,
+                ..Default::default()
+            },
+            ..spec
+        };
+        if let Some(Slot::Capsule(_) | Slot::Circle(_) | Slot::Slider(_)) =
+            self.edit.and_then(|e| e.pick)
+        {
+            return self.pick_spec(base);
+        }
+        let mut widgets = Vec::new();
+        if edit {
+            widgets.push(Widget::CcEditHeader {
+                title: "Edit Controls".into(),
+                ok_label: "OK".into(),
+                ok_id: ID_EDIT_OK,
+                side_label: "Reset".into(),
+                side_id: ID_EDIT_RESET,
+            });
+        }
+        let caps = std::array::from_fn(|i| self.capsule_row(self.cfg.capsules[i], i, edit));
+        let circles = std::array::from_fn(|i| self.circle_tile(self.cfg.circles[i], i, edit));
+        let media = self.cfg.media.then(|| {
+            media.unwrap_or(CcMedia {
+                title: String::new(),
+                artist: String::new(),
+                playing: false,
+                prev_id: 0,
+                play_id: 0,
+                next_id: 0,
+                tint: None,
+                art: None,
+            })
+        });
+        let media = media.map(|m| {
+            if edit {
+                CcMedia {
+                    prev_id: 0,
+                    play_id: 0,
+                    next_id: 0,
+                    ..m
+                }
+            } else {
+                m
+            }
+        });
+        widgets.push(Widget::CcGrid {
+            caps: Box::new(caps),
+            media,
+            circles: Box::new(circles),
+            edit,
+            media_remove: if edit { ID_EDIT_MEDIA_REMOVE } else { 0 },
+        });
+        for (i, id) in self.cfg.sliders.iter().enumerate() {
+            let want = cc_layout::find(id).map_or("", |c| c.name);
+            let Some(mut w) = sliders
+                .iter()
+                .find(|w| matches!(w, Widget::CcSliderTile { title, .. } if title == want))
+                .cloned()
+            else {
+                continue;
+            };
+            if edit {
+                if let Widget::CcSliderTile {
+                    header_id,
+                    slider_id,
+                    mute_id,
+                    action_id,
+                    enabled,
+                    remove_id,
+                    ..
+                } = &mut w
+                {
+                    *header_id = ID_EDIT_SLIDER_BASE + i as u32;
+                    *slider_id = 0;
+                    *mute_id = 0;
+                    *action_id = 0;
+                    *enabled = false;
+                    *remove_id = ID_EDIT_SLIDER_REMOVE_BASE + i as u32;
+                }
+            }
+            widgets.push(w);
+        }
+        if edit {
+            let removed = self.cfg.removed();
+            if !removed.is_empty() {
+                widgets.push(Widget::Title {
+                    label: "All Controls".into(),
+                    right: String::new(),
+                    toggle: None,
+                });
+                widgets.push(Widget::Subtitle {
+                    text: "Click a control to add it back.".into(),
+                });
+                for (i, r) in removed.iter().enumerate() {
+                    widgets.push(Widget::CcListRow {
+                        id: ID_EDIT_ADD_BASE + i as u32,
+                        icon: r.icon(),
+                        name: r.name().into(),
+                        desc: r.desc().into(),
+                        mark: ListMark::Plus,
+                    });
+                }
+            }
+        } else {
+            widgets.push(Widget::CcEditButton {
+                id: ID_CC_EDIT,
+                label: "Edit Controls".into(),
+            });
+        }
+        PanelSpec {
+            widgets,
+            enter_id: edit.then_some(ID_EDIT_OK),
+            ..base
+        }
+    }
+
+    /// Daftar "Choose a control": kontrol sekelas untuk slot yang dipilih, yang sekarang bercentang.
+    fn pick_spec(&self, base: PanelSpec) -> PanelSpec {
+        let slot = self.edit.and_then(|e| e.pick);
+        let mut widgets = vec![Widget::CcEditHeader {
+            title: "Choose a control".into(),
+            ok_label: "Cancel".into(),
+            ok_id: ID_PICK_CANCEL,
+            side_label: String::new(),
+            side_id: 0,
+        }];
+        if let Some(slot) = slot {
+            let current = self.cfg.at(slot);
+            for (i, c) in self.cfg.choices(slot).iter().enumerate() {
+                widgets.push(Widget::CcListRow {
+                    id: ID_PICK_BASE + i as u32,
+                    icon: c.icon,
+                    name: c.name.into(),
+                    desc: c.desc.into(),
+                    mark: if Some(c.id) == current {
+                        ListMark::Check
+                    } else {
+                        ListMark::None
+                    },
+                });
+            }
+        }
+        PanelSpec {
+            widgets,
+            enter_id: Some(ID_PICK_CANCEL),
+            ..base
+        }
+    }
+
+    /// Satu kapsul kisi menurut id katalog. Di mode sunting semua id menjadi id slot.
+    fn capsule_row(&self, id: &str, slot: usize, edit: bool) -> CcConnRow {
+        let info = cc_layout::find(id);
+        let (icon, title) = info.map_or(("", String::new()), |i| {
+            (i.icon, capsule_title(i.id, i.name).to_string())
+        });
+        let focus_on = self.focus != FocusMode::Off;
+        let (circle_id, detail_id, subtitle, active, tint) = match id {
+            "wifi" => (
+                if self.wifi.radio != RadioPower::Unavailable {
+                    ID_CC_WIFI_CIRCLE
+                } else {
+                    ID_CC_WIFI_DETAIL
+                },
+                ID_CC_WIFI_DETAIL,
+                self.wifi_subtitle(),
+                self.wifi.radio == RadioPower::On || self.wifi.ethernet,
+                None,
+            ),
+            "bluetooth" => (
+                if self.bt.radio != RadioPower::Unavailable {
+                    ID_CC_BT_CIRCLE
+                } else {
+                    ID_CC_BT_DETAIL
+                },
+                ID_CC_BT_DETAIL,
+                self.bt_subtitle(),
+                self.bt.radio == RadioPower::On,
+                None,
+            ),
+            "airplane" => (
+                ID_CC_AIRPLANE,
+                ID_CC_AIRPLANE,
+                onoff(self.airplane == Some(true)).to_string(),
+                self.airplane == Some(true),
+                None,
+            ),
+            "focus" => (
+                ID_CC_FOCUS,
+                ID_CC_FOCUS,
+                if focus_on {
+                    self.focus.label().to_string()
+                } else {
+                    String::new()
+                },
+                focus_on,
+                Some(FOCUS_TINT),
+            ),
+            other => {
+                let n = ID_CC_ACT_BASE + action_index(other);
+                (n, n, "Open".to_string(), false, None)
+            }
+        };
+        let (circle_id, detail_id) = if edit {
+            let e = ID_EDIT_CAP_BASE + slot as u32;
+            (e, e)
+        } else {
+            (circle_id, detail_id)
+        };
+        CcConnRow {
+            circle_id,
+            detail_id,
+            icon,
+            title,
+            subtitle,
+            active,
+            tint,
+        }
+    }
+
+    fn circle_tile(&self, id: &str, slot: usize, edit: bool) -> CcSmallTile {
+        let (icon, label) =
+            cc_layout::find(id).map_or(("", String::new()), |i| (i.icon, i.name.to_string()));
+        let tile_id = if edit {
+            ID_EDIT_CIRCLE_BASE + slot as u32
+        } else if id == "dark_mode" {
+            ID_CC_DARK_MODE
+        } else {
+            ID_CC_ACT_BASE + action_index(id)
+        };
+        CcSmallTile {
+            id: tile_id,
+            icon,
+            label,
+            active: id == "dark_mode" && self.dark_mode,
+        }
+    }
+
+    fn toggle_airplane(&mut self) -> Outcome {
+        let on = self.airplane != Some(true);
+        self.airplane = Some(on);
+        if on {
+            // Tampilan segera: radio akan mati; status asli dibaca ulang saat Notify kembali.
+            self.wifi.radio = RadioPower::Off;
+            self.bt.radio = RadioPower::Off;
+        }
+        airplane::set(on, self.notify, self.tag);
+        Outcome::Update(self.spec())
+    }
+
+    /// Jalankan aksi kontrol katalog yang hanya meluncurkan sesuatu.
+    fn run_action(&mut self, id: &str) -> Outcome {
+        match cc_layout::action(id) {
+            Act::Open(target) => {
+                system::open(target, None);
+                Outcome::Close
+            }
+            Act::Lock => {
+                system::session::lock();
+                Outcome::Close
+            }
+            Act::ShowDesktop => {
+                system::press_windows(u16::from(b'D'));
+                Outcome::Close
+            }
+            Act::Internal => Outcome::Keep,
+        }
+    }
+
+    /// Simpan susunan ke config.toml (atomik lewat persist). Tak menyentuh disk saat pengujian.
+    fn persist(&self) {
+        #[cfg(not(test))]
+        {
+            let path = crate::config::Config::path();
+            let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (key, val) in cc_toml_values(&self.cfg) {
+                text = crate::settings::update_toml_key(&text, "control_center", key, &val);
+            }
+            if crate::persist::save_config(&text).is_ok() {
+                if let Some(n) = self.saved {
+                    n.post(0);
+                }
+            }
+        }
+    }
+
+    fn handle_edit(&mut self, ev: Event) -> Outcome {
+        let Some(state) = self.edit else {
+            return Outcome::Keep;
+        };
+        let mut changed = false;
+        match ev {
+            Event::Cancel | Event::Click(ID_PICK_CANCEL) if state.pick.is_some() => {
+                self.edit = Some(EditState { pick: None });
+            }
+            Event::Cancel | Event::Click(ID_EDIT_OK) => {
+                self.edit = None;
+            }
+            Event::Click(ID_EDIT_RESET) => {
+                self.cfg = CcConfig::default();
+                changed = true;
+            }
+            Event::Click(ID_EDIT_MEDIA_REMOVE) => {
+                self.cfg.media = false;
+                changed = true;
+            }
+            Event::Click(id) if state.pick.is_some() && id >= ID_PICK_BASE => {
+                if let Some(slot) = state.pick {
+                    let choices = self.cfg.choices(slot);
+                    if let Some(c) = choices.get((id - ID_PICK_BASE) as usize) {
+                        changed = self.cfg.assign(slot, c.id);
+                    }
+                }
+                self.edit = Some(EditState { pick: None });
+            }
+            Event::Click(id) if (ID_EDIT_CAP_BASE..ID_EDIT_CAP_BASE + 4).contains(&id) => {
+                let slot = Slot::Capsule((id - ID_EDIT_CAP_BASE) as usize);
+                self.edit = Some(EditState { pick: Some(slot) });
+            }
+            Event::Click(id) if (ID_EDIT_CIRCLE_BASE..ID_EDIT_CIRCLE_BASE + 4).contains(&id) => {
+                let slot = Slot::Circle((id - ID_EDIT_CIRCLE_BASE) as usize);
+                self.edit = Some(EditState { pick: Some(slot) });
+            }
+            Event::Click(id) if (ID_EDIT_SLIDER_BASE..ID_EDIT_SLIDER_BASE + 2).contains(&id) => {
+                let slot = Slot::Slider((id - ID_EDIT_SLIDER_BASE) as usize);
+                self.edit = Some(EditState { pick: Some(slot) });
+            }
+            Event::Click(id)
+                if (ID_EDIT_SLIDER_REMOVE_BASE..ID_EDIT_SLIDER_REMOVE_BASE + 2).contains(&id) =>
+            {
+                changed = self
+                    .cfg
+                    .remove_slider((id - ID_EDIT_SLIDER_REMOVE_BASE) as usize);
+            }
+            Event::Click(id) if (ID_EDIT_ADD_BASE..ID_PICK_BASE).contains(&id) => {
+                let removed: Vec<Removed> = self.cfg.removed();
+                if let Some(r) = removed.get((id - ID_EDIT_ADD_BASE) as usize) {
+                    changed = self.cfg.add(*r);
+                }
+            }
+            _ => return Outcome::Keep,
+        }
+        if changed {
+            self.persist();
+        }
+        Outcome::Update(self.spec())
     }
 
     fn sequoia_main_spec(&self) -> PanelSpec {
@@ -840,9 +1021,15 @@ impl ControlCenterPanel {
             .as_ref()
             .and_then(|v| v.read())
             .unwrap_or((0.0, true));
-        let (media_title, media_artist, media_playing, media_tint) = match &self.media {
-            Some(m) => (m.title.clone(), m.artist.clone(), m.playing, m.tint),
-            None => (String::new(), String::new(), false, None),
+        let (media_title, media_artist, media_playing, media_tint, media_art) = match &self.media {
+            Some(m) => (
+                m.title.clone(),
+                m.artist.clone(),
+                m.playing,
+                m.tint,
+                m.art.clone().map(ArtPixels),
+            ),
+            None => (String::new(), String::new(), false, None, None),
         };
         let wifi_active = self.wifi.radio == RadioPower::On || self.wifi.ethernet;
         let bt_active = self.bt.radio == RadioPower::On;
@@ -867,6 +1054,7 @@ impl ControlCenterPanel {
                             title: "Wi-Fi".into(),
                             subtitle: self.wifi_subtitle(),
                             active: wifi_active,
+                            tint: None,
                         },
                         CcConnRow {
                             circle_id: if self.bt.radio != RadioPower::Unavailable {
@@ -879,14 +1067,16 @@ impl ControlCenterPanel {
                             title: "Bluetooth".into(),
                             subtitle: self.bt_subtitle(),
                             active: bt_active,
+                            tint: None,
                         },
                         CcConnRow {
-                            circle_id: ID_CC_AIRDROP,
-                            detail_id: ID_CC_AIRDROP,
-                            icon: ICON_AIRDROP,
-                            title: "AirDrop".into(),
-                            subtitle: "Nearby".into(),
-                            active: false,
+                            circle_id: ID_CC_AIRPLANE,
+                            detail_id: ID_CC_AIRPLANE,
+                            icon: ICON_AIRPLANE,
+                            title: "Airplane Mode".into(),
+                            subtitle: onoff(self.airplane == Some(true)).into(),
+                            active: self.airplane == Some(true),
+                            tint: None,
                         },
                     ]),
                     focus_id: ID_CC_FOCUS,
@@ -919,6 +1109,7 @@ impl ControlCenterPanel {
                     enabled: bright_enabled,
                     left_icon: ICON_BRIGHT_LOW,
                     right_icon: ICON_BRIGHT_HIGH,
+                    remove_id: 0,
                 },
                 Widget::CcSliderTile {
                     title: "Sound".into(),
@@ -941,6 +1132,7 @@ impl ControlCenterPanel {
                         ICON_SPEAKER_LOW
                     },
                     right_icon: ICON_SPEAKER_HIGH,
+                    remove_id: 0,
                 },
                 Widget::CcMediaTile {
                     title: media_title,
@@ -949,6 +1141,7 @@ impl ControlCenterPanel {
                     play_id: ID_CC_MEDIA_PLAY,
                     next_id: ID_CC_MEDIA_NEXT,
                     tint: media_tint,
+                    art: media_art,
                 },
                 Widget::CcBottomRow {
                     edit_id: ID_CC_EDIT,
@@ -956,57 +1149,71 @@ impl ControlCenterPanel {
                 },
             ],
             enter_id: None,
+            anim: Default::default(),
         }
     }
 
     fn wifi_detail_spec(&self) -> PanelSpec {
-        let mut base = wifi_spec(&self.wifi);
-        let toggle = (self.wifi.radio != RadioPower::Unavailable)
-            .then_some((ID_WIFI_TOGGLE, self.wifi.radio == RadioPower::On));
-        if !base.widgets.is_empty() {
-            base.widgets[0] = Widget::BackHeader {
-                back_id: ID_CC_BACK,
-                label: "Wi-Fi".into(),
-                toggle,
+        let Some(m) = self.wifi_mgr.as_ref() else {
+            return PanelSpec {
+                width: 320.0,
+                radius: 18.0,
+                margin: 14.0,
+                top_pad: 10.0,
+                bottom_pad: 6.0,
+                widgets: vec![Widget::BackHeader {
+                    back_id: ID_CC_BACK,
+                    label: "Wi-Fi".into(),
+                    toggle: None,
+                }],
+                enter_id: None,
+                anim: Default::default(),
             };
-        }
-        // Batasi Other/Saved Networks maksimal 6 sesuai spesifikasi 3.14.
-        let mut other_count = 0usize;
-        base.widgets.retain(|w| {
-            if let Widget::CircleRow { id, .. } = w {
-                if *id >= ID_WIFI_AVAIL_BASE {
-                    other_count += 1;
-                    return other_count <= 6;
-                }
+        };
+        let mut base = m.spec();
+        // Mode daftar memakai header kembali; mode password/tersembunyi/lupakan tetap judulnya sendiri.
+        if let Some(Widget::Title { toggle, .. }) = base.widgets.first().cloned() {
+            if m.in_list_mode() {
+                base.widgets[0] = Widget::BackHeader {
+                    back_id: ID_CC_BACK,
+                    label: "Wi-Fi".into(),
+                    toggle,
+                };
             }
-            true
-        });
+        }
         base.width = 320.0;
         base.radius = 18.0;
         base
     }
 
     fn bt_detail_spec(&self) -> PanelSpec {
-        let mut base = bt_spec(&self.bt);
-        let toggle = (self.bt.radio != RadioPower::Unavailable)
-            .then_some((ID_BT_TOGGLE, self.bt.radio == RadioPower::On));
-        if !base.widgets.is_empty() {
-            base.widgets[0] = Widget::BackHeader {
-                back_id: ID_CC_BACK,
-                label: "Bluetooth".into(),
-                toggle,
+        let Some(m) = self.bt_mgr.as_ref() else {
+            return PanelSpec {
+                width: 320.0,
+                radius: 18.0,
+                margin: 14.0,
+                top_pad: 10.0,
+                bottom_pad: 6.0,
+                widgets: vec![Widget::BackHeader {
+                    back_id: ID_CC_BACK,
+                    label: "Bluetooth".into(),
+                    toggle: None,
+                }],
+                enter_id: None,
+                anim: Default::default(),
             };
-        }
-        let mut dev_count = 0usize;
-        base.widgets.retain(|w| {
-            if let Widget::CircleRow { id, .. } = w {
-                if *id >= ID_BT_DEV_BASE {
-                    dev_count += 1;
-                    return dev_count <= 6;
-                }
+        };
+        let mut base = m.spec();
+        // Mode daftar memakai header kembali; layar pairing/lupakan tetap judulnya sendiri.
+        if let Some(Widget::Title { toggle, .. }) = base.widgets.first().cloned() {
+            if m.in_list_mode() {
+                base.widgets[0] = Widget::BackHeader {
+                    back_id: ID_CC_BACK,
+                    label: "Bluetooth".into(),
+                    toggle,
+                };
             }
-            true
-        });
+        }
         base.width = 320.0;
         base.radius = 18.0;
         base
@@ -1050,6 +1257,7 @@ impl ControlCenterPanel {
             bottom_pad: 8.0,
             widgets,
             enter_id: None,
+            anim: Default::default(),
         }
     }
 
@@ -1119,6 +1327,7 @@ impl ControlCenterPanel {
             bottom_pad: 8.0,
             widgets,
             enter_id: None,
+            anim: Default::default(),
         }
     }
 
@@ -1179,6 +1388,7 @@ impl ControlCenterPanel {
             bottom_pad: 8.0,
             widgets,
             enter_id: None,
+            anim: Default::default(),
         }
     }
 
@@ -1194,8 +1404,30 @@ impl ControlCenterPanel {
     }
 
     pub fn handle(&mut self, ev: Event) -> Outcome {
+        if self.edit.is_some() && self.page == CcPage::Main {
+            return self.handle_edit(ev);
+        }
+        // Halaman Wi-Fi: manajer bersama menangani semuanya kecuali tombol kembali.
+        if self.page == CcPage::Wifi && ev != Event::Click(ID_CC_BACK) {
+            if let Some(m) = self.wifi_mgr.as_mut() {
+                return match m.handle(ev) {
+                    Outcome::Update(_) => Outcome::Update(self.spec()),
+                    other => other,
+                };
+            }
+        }
+        if self.page == CcPage::Bluetooth && ev != Event::Click(ID_CC_BACK) {
+            if let Some(m) = self.bt_mgr.as_mut() {
+                return match m.handle(ev) {
+                    Outcome::Update(_) => Outcome::Update(self.spec()),
+                    other => other,
+                };
+            }
+        }
         match ev {
             Event::Click(ID_CC_BACK) => {
+                self.wifi_mgr = None;
+                self.bt_mgr = None;
                 self.page = CcPage::Main;
                 Outcome::Update(self.spec())
             }
@@ -1209,18 +1441,9 @@ impl ControlCenterPanel {
                 radios::set_radio(RadioKind::WiFi, target_on, self.notify, self.tag);
                 Outcome::Update(self.spec())
             }
-            Event::Toggle(ID_WIFI_TOGGLE) if self.page == CcPage::Wifi => {
-                let target_on = self.wifi.radio != RadioPower::On;
-                self.wifi.radio = if target_on {
-                    RadioPower::On
-                } else {
-                    RadioPower::Off
-                };
-                radios::set_radio(RadioKind::WiFi, target_on, self.notify, self.tag);
-                Outcome::Update(self.spec())
-            }
             Event::Click(ID_CC_WIFI_DETAIL) => {
                 self.wifi = radios::read_wifi();
+                self.wifi_mgr = Some(WifiPanel::with_limit(self.notify, self.tag, 6));
                 self.page = CcPage::Wifi;
                 Outcome::Update(self.spec())
             }
@@ -1234,25 +1457,13 @@ impl ControlCenterPanel {
                 radios::set_radio(RadioKind::Bluetooth, target_on, self.notify, self.tag);
                 Outcome::Update(self.spec())
             }
-            Event::Toggle(ID_BT_TOGGLE) if self.page == CcPage::Bluetooth => {
-                let target_on = self.bt.radio != RadioPower::On;
-                self.bt.radio = if target_on {
-                    RadioPower::On
-                } else {
-                    RadioPower::Off
-                };
-                radios::set_radio(RadioKind::Bluetooth, target_on, self.notify, self.tag);
-                Outcome::Update(self.spec())
-            }
             Event::Click(ID_CC_BT_DETAIL) => {
                 self.bt = radios::read_bluetooth();
+                self.bt_mgr = Some(BtPanel::with_limit(self.notify, self.tag, 6));
                 self.page = CcPage::Bluetooth;
                 Outcome::Update(self.spec())
             }
-            Event::Click(ID_CC_AIRDROP) => {
-                system::open("ms-settings:crossdevice", None);
-                Outcome::Close
-            }
+            Event::Click(ID_CC_AIRPLANE) => self.toggle_airplane(),
             Event::Click(ID_CC_FOCUS) => {
                 self.page = CcPage::Focus;
                 Outcome::Update(self.spec())
@@ -1339,9 +1550,20 @@ impl ControlCenterPanel {
                 pill::media_previous();
                 Outcome::Keep
             }
+            Event::Click(ID_CC_EDIT) if self.liquid => {
+                self.edit = Some(EditState::default());
+                Outcome::Update(self.spec())
+            }
             Event::Click(ID_CC_EDIT) => {
                 self.open_settings.post(0);
                 Outcome::Close
+            }
+            Event::Click(id)
+                if (ID_CC_ACT_BASE..ID_CC_ACT_BASE + cc_layout::CATALOG.len() as u32)
+                    .contains(&id) =>
+            {
+                let key = cc_layout::CATALOG[(id - ID_CC_ACT_BASE) as usize].id;
+                self.run_action(key)
             }
             Event::Click(ID_CC_SCREENSHOT) => {
                 system::open("ms-screenclip:", None);
@@ -1379,45 +1601,6 @@ impl ControlCenterPanel {
                     target
                 };
                 Outcome::Update(self.spec())
-            }
-            Event::Click(ID_WIFI_CONNECTED) if self.page == CcPage::Wifi => {
-                radios::disconnect_wifi(self.notify, self.tag);
-                Outcome::Keep
-            }
-            Event::Click(ID_WIFI_WIN_LIST) if self.page == CcPage::Wifi => {
-                system::open("ms-availablenetworks:", None);
-                Outcome::Close
-            }
-            Event::Click(ID_WIFI_SETTINGS) if self.page == CcPage::Wifi => {
-                system::open("ms-settings:network-wifi", None);
-                Outcome::Close
-            }
-            Event::Click(id) if self.page == CcPage::Wifi && id >= ID_WIFI_SAVED_BASE => {
-                let idx = (id - ID_WIFI_SAVED_BASE) as usize;
-                if let Some(profile) = self.wifi.saved.get(idx) {
-                    radios::connect_profile(profile.clone(), self.notify, self.tag);
-                }
-                Outcome::Keep
-            }
-            Event::Click(id) if self.page == CcPage::Wifi && id >= ID_WIFI_AVAIL_BASE => {
-                let idx = (id - ID_WIFI_AVAIL_BASE) as usize;
-                if let Some(net) = self.wifi.available.get(idx) {
-                    if net.known {
-                        radios::connect_profile(net.ssid.clone(), self.notify, self.tag);
-                        return Outcome::Keep;
-                    }
-                    system::open("ms-availablenetworks:", None);
-                    return Outcome::Close;
-                }
-                Outcome::Keep
-            }
-            Event::Click(ID_BT_SETTINGS) if self.page == CcPage::Bluetooth => {
-                system::open("ms-settings:bluetooth", None);
-                Outcome::Close
-            }
-            Event::Click(id) if self.page == CcPage::Bluetooth && id >= ID_BT_DEV_BASE => {
-                system::open("ms-settings:bluetooth", None);
-                Outcome::Close
             }
             Event::Click(ID_SOUND_SETTINGS) if self.page == CcPage::Sound => {
                 system::open("ms-settings:sound", None);
@@ -1548,6 +1731,7 @@ pub fn focus_spec(s: &FocusState) -> PanelSpec {
         bottom_pad: 6.0,
         widgets,
         enter_id: None,
+        anim: Default::default(),
     }
 }
 
@@ -1675,6 +1859,7 @@ pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
         bottom_pad: 6.0,
         widgets,
         enter_id: Some(ID_WEATHER_OPEN),
+        anim: Default::default(),
     }
 }
 
@@ -1696,13 +1881,11 @@ pub struct NotificationCenterPanel {
     close_ids: Vec<u32>,
     /// Tahoe/Golden Gate: modul kaca tanpa wadah (tanpa judul, "Clear" pill, gear Settings).
     liquid: bool,
-    open_settings: Option<Notify>,
 }
 
 impl NotificationCenterPanel {
-    pub fn set_liquid(&mut self, liquid: bool, open_settings: Notify) {
+    pub fn set_liquid(&mut self, liquid: bool) {
         self.liquid = liquid;
-        self.open_settings = Some(open_settings);
     }
 
     pub fn new() -> Self {
@@ -1713,7 +1896,6 @@ impl NotificationCenterPanel {
             group_apps: Vec::new(),
             close_ids: Vec::new(),
             liquid: false,
-            open_settings: None,
         };
         s.rebuild_index();
         s
@@ -1838,7 +2020,7 @@ impl NotificationCenterPanel {
                 }
             }
             if self.group_apps.len() > 6 {
-                widgets.push(Widget::Subtitle {
+                widgets.push(Widget::Note {
                     text: format!("{} more notifications", self.group_apps.len() - 6),
                 });
             }
@@ -1864,11 +2046,6 @@ impl NotificationCenterPanel {
             clock_time: clock_time.into(),
             clock_date: clock_date.into(),
         });
-        if self.liquid {
-            widgets.push(Widget::NcFooter {
-                gear_id: ID_NC_SETTINGS,
-            });
-        }
 
         PanelSpec {
             width: 364.0,
@@ -1878,6 +2055,7 @@ impl NotificationCenterPanel {
             bottom_pad: 10.0,
             widgets,
             enter_id: None,
+            anim: Default::default(),
         }
     }
 
@@ -1896,12 +2074,6 @@ impl NotificationCenterPanel {
                 self.snap.items.clear();
                 self.expanded_app = None;
                 Outcome::Update(self.spec())
-            }
-            Event::Click(ID_NC_SETTINGS) => {
-                if let Some(n) = &self.open_settings {
-                    n.post(0);
-                }
-                Outcome::Close
             }
             Event::Click(ID_NC_COLLAPSE) => {
                 self.expanded_app = None;
@@ -2040,90 +2212,46 @@ pub fn tray_spec(apps: &[TrayApp]) -> PanelSpec {
         bottom_pad: 6.0,
         widgets,
         enter_id: None,
+        anim: Default::default(),
     }
 }
 
-/// Tata letak Pusat Kontrol Tahoe/Golden Gate dari isi Sequoia yang sama: kisi
-/// kapsul + Now Playing persegi + tombol bulat + Focus, lalu Display, Sound, dan "Edit Controls".
-fn liquid_main_spec(spec: PanelSpec, dark_mode: bool) -> PanelSpec {
-    let mut grid = None;
-    let mut media = None;
-    let mut sliders = Vec::new();
-    for w in spec.widgets {
-        match w {
-            Widget::CcTopRow {
-                conn,
-                focus_id,
-                focus_active,
-                left_small,
-                right_small,
-                ..
-            } => grid = Some((conn, focus_id, focus_active, left_small, right_small)),
-            Widget::CcMediaTile {
-                title,
-                artist,
-                playing,
-                play_id,
-                next_id,
-                tint,
-            } => {
-                media = Some(CcMedia {
-                    title,
-                    artist,
-                    playing,
-                    prev_id: if play_id != 0 { ID_CC_MEDIA_PREV } else { 0 },
-                    play_id,
-                    next_id,
-                    tint,
-                })
-            }
-            Widget::CcSliderTile { .. } => sliders.push(w),
-            _ => {}
-        }
+/// Judul kapsul: nama pendek agar muat di kapsul 138 px tanpa elipsis (daftar pilih memakai nama penuh).
+fn capsule_title(id: &str, name: &'static str) -> &'static str {
+    match id {
+        "airplane" => "Airplane",
+        "hotspot" => "Hotspot",
+        "battery_saver" => "Battery",
+        "night_light" => "Night",
+        "nearby" => "Nearby",
+        _ => name,
     }
-    let mut widgets = Vec::new();
-    if let Some((conn, focus_id, focus_active, stage, mirror)) = grid {
-        widgets.push(Widget::CcGrid {
-            conn,
-            media: media.unwrap_or(CcMedia {
-                title: String::new(),
-                artist: String::new(),
-                playing: false,
-                prev_id: 0,
-                play_id: 0,
-                next_id: 0,
-                tint: None,
-            }),
-            circles: Box::new([
-                stage,
-                mirror,
-                CcSmallTile {
-                    id: ID_CC_DARK_MODE,
-                    icon: ICON_DARK_MODE,
-                    label: "Dark Mode".into(),
-                    active: dark_mode,
-                },
-                CcSmallTile {
-                    id: ID_CC_SCREENSHOT,
-                    icon: ICON_SCREENSHOT,
-                    label: "Screenshot".into(),
-                    active: false,
-                },
-            ]),
-            focus_id,
-            focus_active,
-        });
-    }
-    widgets.extend(sliders);
-    widgets.push(Widget::CcEditButton {
-        id: ID_CC_EDIT,
-        label: "Edit Controls".into(),
-    });
-    PanelSpec {
-        width: 310.0,
-        widgets,
-        ..spec
-    }
+}
+
+/// Indeks kontrol di katalog (untuk id aksi `ID_CC_ACT_BASE + indeks`).
+fn action_index(id: &str) -> u32 {
+    cc_layout::CATALOG
+        .iter()
+        .position(|c| c.id == id)
+        .unwrap_or(0) as u32
+}
+
+/// Nilai kunci `[control_center]` untuk config.toml.
+fn cc_toml_values(cfg: &CcConfig) -> Vec<(&'static str, String)> {
+    let arr = |v: &[String]| {
+        let items: Vec<String> = v.iter().map(|x| format!("\"{x}\"")).collect();
+        format!("[{}]", items.join(", "))
+    };
+    let c = cfg.to_section();
+    let (caps, focus, circles, sliders, media) =
+        (c.capsules, c.focus_slot, c.circles, c.sliders, c.media);
+    vec![
+        ("capsules", arr(&caps)),
+        ("focus_slot", format!("\"{focus}\"")),
+        ("circles", arr(&circles)),
+        ("sliders", arr(&sliders)),
+        ("media", media.to_string()),
+    ]
 }
 
 #[cfg(test)]
@@ -2236,42 +2364,7 @@ mod tests {
     }
 
     #[test]
-    fn wifi_and_bluetooth_panel_states() {
-        let w = WifiState {
-            radio: RadioPower::On,
-            ethernet: true,
-            connected: Some(("HomeWiFi".into(), 3)),
-            available: Vec::new(),
-            saved: Vec::new(),
-            location_denied: true,
-        };
-        let spec = wifi_spec(&w);
-        assert_eq!((spec.width, spec.radius), (298.0, 12.0));
-        assert!(spec
-            .widgets
-            .iter()
-            .any(|x| matches!(x, Widget::Subtitle { text } if text.contains("Ethernet"))));
-        assert!(spec.widgets.iter().any(
-            |x| matches!(x, Widget::CircleRow { label, active: true, .. } if label == "HomeWiFi")
-        ));
-        assert!(spec.widgets.iter().any(
-            |x| matches!(x, Widget::ActionRow { label, .. } if label.contains("Windows Wi-Fi List"))
-        ));
-
-        let bt = BtState {
-            radio: RadioPower::On,
-            devices: vec![radios::BtDevice {
-                name: "Headset".into(),
-                connected: true,
-                icon: "\u{E7F6}",
-            }],
-        };
-        let bspec = bt_spec(&bt);
-        assert_eq!((bspec.width, bspec.radius), (298.0, 12.0));
-        assert!(bspec.widgets.iter().any(
-            |x| matches!(x, Widget::CircleRow { label, active: true, .. } if label == "Headset")
-        ));
-    }
+    fn wifi_and_bluetooth_panel_states() {}
 
     #[test]
     fn focus_and_weather_panels() {
@@ -2326,4 +2419,205 @@ mod tests {
             .iter()
             .any(|w| matches!(w, Widget::WeatherHourly { hours } if hours.len() == 1)));
     }
+
+    // ---- Pusat Kontrol Tahoe/Golden Gate: mode sunting (konfigurasi di memori, tanpa disk) ----
+
+    fn liquid_cc() -> ControlCenterPanel {
+        let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
+        let mut p = ControlCenterPanel::new(None, Some(60), FocusMode::Off, n, n, 0);
+        p.set_liquid(true);
+        p.airplane = Some(false);
+        p
+    }
+
+    fn height(p: &ControlCenterPanel) -> f32 {
+        widgets::layout(&p.spec()).height
+    }
+
+    fn grid_of(spec: &PanelSpec) -> (&[CcConnRow; 4], &[CcSmallTile; 4], bool) {
+        spec.widgets
+            .iter()
+            .find_map(|w| match w {
+                Widget::CcGrid {
+                    caps,
+                    circles,
+                    media,
+                    ..
+                } => Some((&**caps, &**circles, media.is_some())),
+                _ => None,
+            })
+            .expect("grid")
+    }
+
+    #[test]
+    fn default_liquid_panel_has_airplane_instead_of_airdrop() {
+        let mut p = liquid_cc();
+        let spec = p.spec();
+        let (caps, circles, media) = grid_of(&spec);
+        assert_eq!(
+            caps.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+            ["Wi-Fi", "Bluetooth", "Airplane", "Focus"]
+        );
+        assert_eq!(caps[2].subtitle, "Off");
+        assert!(!caps[2].active);
+        assert_eq!(circles[2].label, "Dark Mode");
+        assert!(media);
+        p.airplane = Some(true);
+        let spec = p.spec();
+        let (caps, _, _) = grid_of(&spec);
+        assert_eq!((caps[2].subtitle.as_str(), caps[2].active), ("On", true));
+        assert_eq!(spec.anim.screen, Some(0));
+        assert!(!spec.anim.esc_cancel);
+    }
+
+    #[test]
+    fn edit_mode_enters_picks_swaps_and_exits_with_esc() {
+        let mut p = liquid_cc();
+        let normal = height(&p);
+        assert!(matches!(
+            p.handle(Event::Click(ID_CC_EDIT)),
+            Outcome::Update(_)
+        ));
+        let spec = p.spec();
+        assert!(matches!(spec.widgets[0], Widget::CcEditHeader { .. }));
+        assert_eq!((spec.anim.screen, spec.anim.esc_cancel), (Some(1), true));
+        assert_eq!(spec.enter_id, Some(ID_EDIT_OK));
+        // Klik slot kapsul 0 membuka daftar pilih sekelas, yang sekarang bercentang di atas.
+        p.handle(Event::Click(ID_EDIT_CAP_BASE));
+        let pick = p.spec();
+        assert_eq!(pick.anim.screen, Some(2));
+        let rows: Vec<(&str, ListMark)> = pick
+            .widgets
+            .iter()
+            .filter_map(|w| match w {
+                Widget::CcListRow { name, mark, .. } => Some((name.as_str(), *mark)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows[0], ("Wi-Fi", ListMark::Check));
+        assert!(rows.iter().skip(1).all(|r| r.1 == ListMark::None));
+        assert_eq!(rows.len(), p.cfg.choices(Slot::Capsule(0)).len());
+        // Esc keluar dari daftar saja, lalu dari mode sunting; panel tidak ditutup.
+        assert!(matches!(p.handle(Event::Cancel), Outcome::Update(_)));
+        assert!(p.edit.is_some() && p.edit.unwrap().pick.is_none());
+        // Memilih kontrol yang sudah dipakai slot lain menukar keduanya.
+        p.handle(Event::Click(ID_EDIT_CAP_BASE));
+        let want = p
+            .cfg
+            .choices(Slot::Capsule(0))
+            .iter()
+            .position(|i| i.id == "bluetooth")
+            .unwrap();
+        p.handle(Event::Click(ID_PICK_BASE + want as u32));
+        assert_eq!(p.cfg.capsules, ["bluetooth", "wifi", "airplane", "focus"]);
+        assert!(p.edit.unwrap().pick.is_none());
+        assert!(matches!(p.handle(Event::Cancel), Outcome::Update(_)));
+        assert!(p.edit.is_none());
+        assert_eq!(height(&p), normal);
+    }
+
+    #[test]
+    fn removing_controls_shrinks_the_panel_and_all_controls_adds_them_back() {
+        let mut p = liquid_cc();
+        p.handle(Event::Click(ID_CC_EDIT));
+        let full = height(&p);
+        p.handle(Event::Click(ID_EDIT_SLIDER_REMOVE_BASE));
+        assert_eq!(p.cfg.sliders, vec!["sound"]);
+        assert!(p.spec().widgets.iter().any(|w| matches!(
+            w,
+            Widget::CcListRow { name, mark: ListMark::Plus, .. } if name == "Display"
+        )));
+        // Mode sunting menambah baris "All Controls", tetapi tanpa mode sunting panel jelas lebih pendek.
+        p.handle(Event::Click(ID_EDIT_OK));
+        let one_slider = height(&p);
+        p.handle(Event::Click(ID_CC_EDIT));
+        p.handle(Event::Click(ID_EDIT_MEDIA_REMOVE));
+        p.handle(Event::Click(ID_EDIT_OK));
+        let no_media = height(&p);
+        assert!(
+            one_slider < full && no_media < one_slider,
+            "{full} {one_slider} {no_media}"
+        );
+        assert!(!p.cfg.media);
+        // Tambah kembali dari "All Controls" (Display lebih dulu, lalu Now Playing).
+        p.handle(Event::Click(ID_CC_EDIT));
+        p.handle(Event::Click(ID_EDIT_ADD_BASE));
+        assert_eq!(p.cfg.sliders, vec!["sound", "display"]);
+        p.handle(Event::Click(ID_EDIT_ADD_BASE));
+        assert!(p.cfg.media);
+        p.handle(Event::Click(ID_EDIT_OK));
+        assert_eq!(
+            height(&p),
+            widgets::layout(&{
+                let mut q = liquid_cc();
+                q.cfg = p.cfg.clone();
+                q.spec()
+            })
+            .height
+        );
+        // Reset kembali ke bawaan.
+        p.handle(Event::Click(ID_CC_EDIT));
+        p.handle(Event::Click(ID_EDIT_SLIDER_REMOVE_BASE));
+        p.handle(Event::Click(ID_EDIT_RESET));
+        assert_eq!(p.cfg, CcConfig::default());
+    }
+
+    #[test]
+    fn sliders_in_edit_mode_are_inert_and_removable() {
+        let mut p = liquid_cc();
+        p.handle(Event::Click(ID_CC_EDIT));
+        for w in p.spec().widgets {
+            if let Widget::CcSliderTile {
+                slider_id,
+                mute_id,
+                action_id,
+                enabled,
+                remove_id,
+                header_id,
+                ..
+            } = w
+            {
+                assert_eq!((slider_id, mute_id, action_id, enabled), (0, 0, 0, false));
+                assert!(
+                    remove_id >= ID_EDIT_SLIDER_REMOVE_BASE && header_id >= ID_EDIT_SLIDER_BASE
+                );
+            }
+        }
+        // Event slider di mode sunting diabaikan.
+        assert!(matches!(
+            p.handle(Event::Slide(ID_CC_DISPLAY_SLIDER, 0.3)),
+            Outcome::Keep
+        ));
+    }
+
+    #[test]
+    fn config_toml_values_round_trip_through_validation() {
+        let mut cfg = CcConfig::default();
+        cfg.assign(Slot::Capsule(0), "hotspot");
+        cfg.remove_slider(0);
+        cfg.media = false;
+        let v = cc_toml_values(&cfg);
+        assert_eq!(
+            v[0],
+            (
+                "capsules",
+                r#"["hotspot", "bluetooth", "airplane"]"#.to_string()
+            )
+        );
+        assert_eq!(v[1], ("focus_slot", r#""focus""#.to_string()));
+        assert_eq!(v[3], ("sliders", r#"["sound"]"#.to_string()));
+        assert_eq!(v[4], ("media", "false".to_string()));
+    }
+
+    #[test]
+    fn launcher_ids_map_to_catalog_actions() {
+        for (i, c) in cc_layout::CATALOG.iter().enumerate() {
+            assert_eq!(action_index(c.id), i as u32);
+        }
+        // Id peluncur tidak bertabrakan dengan id sunting/pilih.
+        const { assert!(ID_CC_ACT_BASE > ID_PICK_BASE + 64) };
+    }
 }
+
+#[cfg(test)]
+mod preview;

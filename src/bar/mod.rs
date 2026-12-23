@@ -5,6 +5,8 @@
 mod app;
 mod appmenu;
 pub(crate) mod battery;
+pub(crate) mod bluetooth;
+mod cc_layout;
 pub(crate) mod clock;
 mod keyboard;
 mod layout;
@@ -16,6 +18,7 @@ pub(crate) mod privacy;
 mod secondary;
 mod stats;
 mod volume;
+pub(crate) mod wifi;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -73,6 +76,8 @@ const WM_BRIGHTNESS_READY: u32 = WM_APP + 11;
 const WM_WEATHER: u32 = WM_APP + 12;
 /// Muat ulang `config.toml` langsung (dikirim oleh jendela Settings).
 const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
+/// Susunan Pusat Kontrol baru saja disimpan: segarkan hanya `control_center` di config memori.
+const WM_CC_SAVED: u32 = WM_APP + 14;
 const TIMER_CLOCK: usize = 1;
 /// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
 const TIMER_STARTUP: usize = 10;
@@ -1116,6 +1121,11 @@ impl Bar {
 
     fn mouse_move(&self, lparam: LPARAM) {
         let Some((drag_item, prev_rem)) = self.reorder.get() else {
+            // Kursor mendekati jam: muat logo notifikasi lebih awal (sekali, murah) agar
+            // Pusat Notifikasi tidak menunggu ikon saat dibuka. Tidak dijalankan saat startup.
+            if self.hit(self.client_x(lparam)) == Some(Item::Clock) {
+                crate::pill::notices::want_logos();
+            }
             return;
         };
         let scale = self.scale();
@@ -1618,7 +1628,7 @@ impl Bar {
                 *self.wifi_panel.borrow_mut() = Some(state.clone());
                 (
                     spec,
-                    None,
+                    Some(1000),
                     Box::new(move |ev| state.borrow_mut().handle(ev)),
                 )
             }
@@ -1629,7 +1639,7 @@ impl Bar {
                 *self.bt_panel.borrow_mut() = Some(state.clone());
                 (
                     spec,
-                    None,
+                    Some(1000),
                     Box::new(move |ev| state.borrow_mut().handle(ev)),
                 )
             }
@@ -1645,12 +1655,20 @@ impl Bar {
                     tag,
                 )));
                 state.borrow_mut().set_liquid(look.floating);
+                state
+                    .borrow_mut()
+                    .set_config(cc_layout::CcConfig::from_section(
+                        &self.config.borrow().control_center,
+                    ));
+                state
+                    .borrow_mut()
+                    .set_saved_notify(Notify::new(self.hwnd, WM_CC_SAVED));
                 let spec = state.borrow().spec();
                 *self.cc_panel.borrow_mut() = Some(state.clone());
                 system::brightness::probe_async(self.hwnd, WM_BRIGHTNESS_READY);
                 (
                     spec,
-                    None,
+                    Some(1000),
                     Box::new(move |ev| state.borrow_mut().handle(ev)),
                 )
             }
@@ -1682,10 +1700,7 @@ impl Bar {
             }
             Item::Clock => {
                 let state = Rc::new(RefCell::new(panels::NotificationCenterPanel::new()));
-                state.borrow_mut().set_liquid(
-                    look.floating,
-                    Notify::new(self.hwnd, pill::WM_OPEN_SETTINGS),
-                );
+                state.borrow_mut().set_liquid(look.floating);
                 let spec = state.borrow_mut().spec();
                 (
                     spec,
@@ -1704,9 +1719,12 @@ impl Bar {
             }
             _ => return,
         };
-        if look_style != crate::config::LookStyle::Sequoia && spec.radius < 14.0 {
-            spec.radius = 14.0;
-        }
+        let min_radius = match look_style {
+            crate::config::LookStyle::Sequoia => 0.0,
+            crate::config::LookStyle::Tahoe => 20.0,
+            crate::config::LookStyle::GoldenGate => 14.0,
+        };
+        spec.radius = spec.radius.max(min_radius);
         let req = menu::panel::Request {
             owner: self.hwnd,
             tag,
@@ -2237,7 +2255,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
                 m.row_height.clamp(16.0, 40.0)
             },
             if default_radius {
-                12.0
+                14.0
             } else {
                 m.radius.clamp(0.0, 16.0)
             },
@@ -2253,7 +2271,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
                 m.row_height.clamp(16.0, 40.0)
             },
             if default_radius {
-                11.0
+                10.0
             } else {
                 m.radius.clamp(0.0, 16.0)
             },
@@ -2602,6 +2620,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         pill::WM_OPEN_SETTINGS => {
             let cfg = bar.config.borrow();
             crate::settings::open(bar.hwnd, WM_RELOAD_CONFIG, &bar.gpu, &cfg);
+            LRESULT(0)
+        }
+        WM_CC_SAVED => {
+            // Hanya bagian control_center: tanpa apply()/place()/reconfigure, panel terbuka tak terganggu.
+            if let Ok(fresh) = crate::config::Config::load() {
+                bar.config.borrow_mut().control_center = fresh.control_center;
+            }
             LRESULT(0)
         }
         WM_RELOAD_CONFIG => {

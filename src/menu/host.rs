@@ -45,6 +45,7 @@ use windows::UI::Composition::{
 };
 use windows_numerics::{Vector2, Vector3};
 
+use super::liquid::Recipe;
 use crate::motion::{Curve, Motion};
 use crate::render::{prepare, Canvas, Gpu};
 use crate::theme::GlassMaterial;
@@ -141,21 +142,25 @@ fn saturate(amount: f32, input: IGraphicsEffectSource) -> IGraphicsEffect {
     D2dEffect::wrap(CLSID_D2D1Saturation, vec![Prop::F32(amount)], input)
 }
 
-/// Resep kaca per material, dari yang paling lengkap ke yang paling sederhana.
+/// Resep kaca per material (`liquid::Recipe`), dari yang paling lengkap ke yang paling sederhana.
 fn glass_factory(
     compositor: &Compositor,
     material: GlassMaterial,
 ) -> Option<CompositionEffectFactory> {
-    let recipes: Vec<Box<dyn Fn() -> Result<IGraphicsEffect>>> = match material {
-        GlassMaterial::Classic => return None,
-        // Tahoe: kaca bening; blur DWM saja + vibrancy 1.65.
-        GlassMaterial::Liquid => vec![Box::new(|| Ok(saturate(1.65, source()?)))],
-        // Golden Gate: kaca buram; blur tambahan lalu vibrancy lebih lembut.
-        GlassMaterial::Frosted => vec![
-            Box::new(|| Ok(saturate(1.35, blur(10.0, source()?).cast()?))),
-            Box::new(|| Ok(saturate(1.35, source()?))),
-        ],
-    };
+    let recipe = Recipe::of(material)?;
+    let recipes: Vec<Box<dyn Fn() -> Result<IGraphicsEffect>>> = vec![
+        Box::new(move || {
+            if recipe.blur > 0.0 {
+                Ok(saturate(
+                    recipe.saturation,
+                    blur(recipe.blur, source()?).cast()?,
+                ))
+            } else {
+                Ok(saturate(recipe.saturation, source()?))
+            }
+        }),
+        Box::new(move || Ok(saturate(recipe.saturation, source()?))),
+    ];
     recipes.iter().find_map(|make| {
         make()
             .ok()
@@ -230,7 +235,7 @@ pub struct Glass {
     clip: CompositionRoundedRectangleGeometry,
     /// Potongan kaca terpisah (modul Pusat Kontrol Tahoe/Golden Gate), berbagi `brush`.
     pieces: Vec<(SpriteVisual, CompositionRoundedRectangleGeometry)>,
-    piece_rects: Vec<[f32; 5]>,
+    piece_rects: Vec<[f32; 6]>,
     blur: bool,
     shadow: (SpriteVisual, CompositionDrawingSurface),
     content: (SpriteVisual, CompositionDrawingSurface),
@@ -290,7 +295,7 @@ impl Host {
 
     /// Kaca hanya di belakang potongan-potongan ini (x, y, w, h, radius; piksel), bukan di belakang
     /// seluruh kartu. Kosong = kembali ke satu kartu.
-    pub fn set_pieces(&mut self, pieces: &[[f32; 5]]) {
+    pub fn set_pieces(&mut self, pieces: &[[f32; 6]]) {
         if let Host::Glass(g) = self {
             let _ = g.set_pieces(pieces);
         }
@@ -467,7 +472,7 @@ impl Glass {
         })
     }
 
-    fn set_pieces(&mut self, rects: &[[f32; 5]]) -> Result<()> {
+    fn set_pieces(&mut self, rects: &[[f32; 6]]) -> Result<()> {
         if self.piece_rects == rects {
             return Ok(());
         }
@@ -482,7 +487,8 @@ impl Glass {
         }
         for (i, (visual, geo)) in self.pieces.iter().enumerate() {
             match rects.get(i) {
-                Some(&[x, y, w, h, r]) => {
+                Some(&[x, y, w, h, r, a]) => {
+                    visual.SetOpacity(a)?;
                     visual.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
                     visual.SetSize(vec2(w, h))?;
                     geo.SetSize(vec2(w, h))?;

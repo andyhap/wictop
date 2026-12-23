@@ -78,13 +78,15 @@ const SCROLL_RATE: f32 = 20.0;
 /// WM_MOUSELEAVE (ada di modul Controls; nilainya tetap).
 const MOUSELEAVE: u32 = 0x02A3;
 /// Baris pemilih gaya: judul + tiga kartu pratinjau dengan label.
-const PICKER_ROW_H: f32 = 176.0;
+const PICKER_ROW_H: f32 = 196.0;
+/// Tinggi nama + keterangan di bawah kartu pratinjau.
+const PICKER_LABEL_H: f32 = 52.0;
 const PICKER_GAP: f32 = 12.0;
 const PREVIEW_RADIUS: f32 = 8.0;
-const LOOKS: [(LookStyle, &str); 3] = [
-    (LookStyle::Sequoia, "Sequoia"),
-    (LookStyle::Tahoe, "Tahoe"),
-    (LookStyle::GoldenGate, "Golden Gate"),
+const LOOKS: [(LookStyle, &str, &str); 3] = [
+    (LookStyle::Sequoia, "Sequoia", "Classic frosted look"),
+    (LookStyle::Tahoe, "Tahoe", "Clear liquid glass"),
+    (LookStyle::GoldenGate, "Golden Gate", "Soft milky glass"),
 ];
 const TOGGLE_W: f32 = 40.0;
 const TOGGLE_H: f32 = 24.0;
@@ -169,6 +171,7 @@ struct Fonts {
     section: IDWriteTextFormat,
     row: IDWriteTextFormat,
     sub: IDWriteTextFormat,
+    sub_center: IDWriteTextFormat,
     pill: IDWriteTextFormat,
     icon: IDWriteTextFormat,
 }
@@ -230,6 +233,12 @@ impl Fonts {
                     DWRITE_FONT_WEIGHT_NORMAL,
                     11.5,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                sub_center: mk(
+                    &text,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    11.5,
+                    DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 pill: mk(
                     &text,
@@ -1886,9 +1895,9 @@ fn draw_content(
                         muted_a,
                     );
                     let card_w = (cw - 2.0 * inner - 2.0 * PICKER_GAP) / 3.0;
-                    let card_h = (card_w * 0.62).min(PICKER_ROW_H - 86.0);
+                    let card_h = (card_w * 0.62).min(PICKER_ROW_H - 106.0);
                     let pulse = pulses.get("appearance.look").copied().unwrap_or(0.0);
-                    for (k, (look, name)) in LOOKS.iter().enumerate() {
+                    for (k, (look, name, caption)) in LOOKS.iter().enumerate() {
                         let r = rect(
                             cx + inner + k as f32 * (card_w + PICKER_GAP),
                             ry + 54.0,
@@ -1896,7 +1905,12 @@ fn draw_content(
                             card_h,
                         );
                         hits.push(HitItem {
-                            rect: rect(r.left - 4.0, r.top - 4.0, card_w + 8.0, card_h + 34.0),
+                            rect: rect(
+                                r.left - 4.0,
+                                r.top - 4.0,
+                                card_w + 8.0,
+                                card_h + PICKER_LABEL_H,
+                            ),
                             kind: HitKind::Control(Control::LookPicker { current: *look }),
                         });
                         let selected = *look == current;
@@ -1937,6 +1951,14 @@ fn draw_content(
                             } else {
                                 text_a
                             },
+                        );
+                        draw_text(
+                            dc,
+                            &brush,
+                            caption,
+                            &fonts.sub_center,
+                            rect(r.left, r.top + card_h + 27.0, card_w, 16.0),
+                            muted_a,
                         );
                     }
                     continue;
@@ -2094,7 +2116,7 @@ fn draw_overlays(
                     r.left + 4.0,
                     r.top + 4.0,
                     r.right - r.left - 8.0,
-                    r.bottom - r.top - 34.0,
+                    r.bottom - r.top - PICKER_LABEL_H,
                 );
                 let ring = rect(
                     card.left - 3.0,
@@ -2485,9 +2507,9 @@ unsafe fn draw_look_preview(
         LookStyle::GoldenGate => {
             dc.PushAxisAlignedClip(&bar, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             if dark {
-                fill(Rgb(64, 64, 70), 0.88, r, PREVIEW_RADIUS);
+                fill(Rgb(92, 90, 92), 0.90, r, PREVIEW_RADIUS);
             } else {
-                fill(white, 0.88, r, PREVIEW_RADIUS);
+                fill(Rgb(250, 248, 244), 0.92, r, PREVIEW_RADIUS);
             }
             dc.PopAxisAlignedClip();
         }
@@ -2550,24 +2572,32 @@ unsafe fn draw_look_preview(
             }
         }
         LookStyle::Tahoe => {
-            // Ubin kaca bening melayang tanpa wadah, dengan tepi terang.
+            // Ubin kaca jernih melayang tanpa wadah: hampir tembus, tepi terang, kilau atas.
             for k in 0..6 {
                 let t = tile(k);
-                fill(white, if dark { 0.10 } else { 0.28 }, t, 5.0);
-                rim(t, 5.0, if dark { 0.40 } else { 0.75 });
+                fill(white, if dark { 0.07 } else { 0.18 }, t, 6.5);
+                fill(
+                    white,
+                    if dark { 0.10 } else { 0.22 },
+                    rect(t.left + 1.5, t.top + 1.0, t.right - t.left - 3.0, 2.0),
+                    1.0,
+                );
+                rim(t, 6.5, if dark { 0.55 } else { 0.90 });
             }
         }
         LookStyle::GoldenGate => {
+            // Kaca susu: wadah pekat dan terang, ubin putih lembut, tepi halus.
             let (c, a) = if dark {
-                (Rgb(70, 70, 76), 0.72)
+                (Rgb(92, 90, 92), 0.90)
             } else {
-                (white, 0.68)
+                (Rgb(250, 248, 244), 0.92)
             };
-            fill(c, a, panel, 7.0);
+            fill(c, a, panel, 6.0);
             for k in 0..6 {
-                let (tc, ta) = if dark { (white, 0.12) } else { (white, 0.75) };
-                fill(tc, ta, tile(k), 4.0);
+                let (tc, ta) = if dark { (white, 0.16) } else { (white, 0.85) };
+                fill(tc, ta, tile(k), 3.5);
             }
+            rim(panel, 6.0, if dark { 0.22 } else { 0.60 });
         }
     }
     // Satu sakelar aktif berwarna aksen di ubin pertama.
@@ -3165,7 +3195,7 @@ mod tests {
                 };
                 brush.SetColor(&color(bg, 1.0));
                 dc.FillRectangle(&rect(0.0, row as f32 * 130.0, 500.0, 130.0), &brush);
-                for (k, (look, _)) in LOOKS.iter().enumerate() {
+                for (k, (look, _, _)) in LOOKS.iter().enumerate() {
                     let r = rect(
                         16.0 + k as f32 * 160.0,
                         16.0 + row as f32 * 130.0,
@@ -3366,6 +3396,14 @@ mod tests {
             "open-meteo",
             "config",
         ];
+        for (_, name, caption) in LOOKS {
+            for t in [name, caption] {
+                let low = t.to_lowercase();
+                for b in banned {
+                    assert!(!low.contains(b), "{t:?} contains {b:?}");
+                }
+            }
+        }
         for (page, _, label) in PAGES {
             for on in [false, true] {
                 for g in groups_for(&cfg, page, on) {

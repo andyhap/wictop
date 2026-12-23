@@ -328,6 +328,35 @@ pub fn bar_look(
     }
 }
 
+/// Tint dasar menu dropdown per material (sebelum "Glass transparency"). Sequoia 80% polos;
+/// Tahoe kaca jernih (tint tipis, latar tembus); Golden Gate kaca susu (pekat dan lebih terang).
+pub fn menu_tint(glass_on: bool, dark: bool, mat: GlassMaterial) -> (Rgb, f32) {
+    match (glass_on, dark, mat) {
+        (true, true, GlassMaterial::Liquid) => (Rgb(40, 40, 44), 0.52),
+        (true, false, GlassMaterial::Liquid) => (Rgb(250, 250, 252), 0.48),
+        (true, true, GlassMaterial::Frosted) => (Rgb(68, 66, 66), 0.92),
+        (true, false, GlassMaterial::Frosted) => (Rgb(250, 247, 242), 0.92),
+        (true, true, GlassMaterial::Classic) => (Rgb(43, 43, 46), 0.80),
+        (true, false, GlassMaterial::Classic) => (Rgb(246, 246, 246), 0.80),
+        (false, true, _) => (Rgb(36, 36, 38), 1.0),
+        (false, false, _) => (Rgb(235, 235, 237), 1.0),
+    }
+}
+
+/// Tint dasar panel status/kontrol per material (sebelum "Glass transparency").
+pub fn panel_tint(glass_on: bool, dark: bool, mat: GlassMaterial) -> (Rgb, f32) {
+    match (glass_on, dark, mat) {
+        (true, true, GlassMaterial::Liquid) => (Rgb(33, 33, 36), 0.42),
+        (true, false, GlassMaterial::Liquid) => (Rgb(255, 255, 255), 0.46),
+        (true, true, GlassMaterial::Frosted) => (Rgb(66, 64, 64), 0.88),
+        (true, false, GlassMaterial::Frosted) => (Rgb(250, 248, 244), 0.90),
+        (true, true, GlassMaterial::Classic) => (Rgb(43, 43, 46), 0.80),
+        (true, false, GlassMaterial::Classic) => (Rgb(246, 246, 246), 0.80),
+        (false, true, _) => (Rgb(36, 36, 38), 1.0),
+        (false, false, _) => (Rgb(235, 235, 237), 1.0),
+    }
+}
+
 /// Warna menu dropdown.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct MenuLook {
@@ -345,8 +374,6 @@ pub struct MenuLook {
     pub highlight_text: Rgb,
     /// Opasitas bayangan (0 = tanpa bayangan).
     pub shadow: f32,
-    /// Kaca "liquid" (`[appearance] glass = "liquid"`; hanya Tahoe/Golden Gate dengan kaca aktif).
-    pub liquid: bool,
 }
 
 pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: bool) -> MenuLook {
@@ -365,7 +392,6 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
             highlight: (hc.highlight, 1.0),
             highlight_text: hc.highlight_text,
             shadow,
-            liquid: false,
         };
     }
     let dark = theme.dark;
@@ -376,24 +402,14 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
     } else {
         GlassMaterial::Classic
     };
-    // Angka menu konteks: Sequoia 80%, Tahoe kaca "regular" 85%/77%, Golden Gate kaca leitoso 88%/84%.
-    let tint = match (glass_on, dark, mat) {
-        (true, true, GlassMaterial::Liquid) => (Rgb(42, 42, 44), 0.85),
-        (true, false, GlassMaterial::Liquid) => (Rgb(245, 245, 246), 0.77),
-        (true, true, GlassMaterial::Frosted) => (Rgb(43, 42, 42), 0.88),
-        (true, false, GlassMaterial::Frosted) => (Rgb(242, 241, 240), 0.84),
-        (true, true, GlassMaterial::Classic) => (Rgb(43, 43, 46), 0.80),
-        (true, false, GlassMaterial::Classic) => (Rgb(246, 246, 246), 0.80),
-        (false, true, _) => (Rgb(36, 36, 38), 1.0),
-        (false, false, _) => (Rgb(235, 235, 237), 1.0),
-    };
-    let mut alpha = glass_alpha(tint.1, look.transparency, look.reduce_transparency);
-    // Liquid Glass "Clear" (bawaan): tinta menu 72% dari nilai Tahoe-nya
-    // (0.85 -> ~0.61 gelap, 0.77 -> ~0.55 terang); Golden Gate tetap fosco.
-    if mat == GlassMaterial::Liquid && !look.reduce_transparency {
-        alpha *= 0.72;
-    }
-    let tint = (tint.0, alpha);
+    let tint = (
+        menu_tint(glass_on, dark, mat).0,
+        glass_alpha(
+            menu_tint(glass_on, dark, mat).1,
+            look.transparency,
+            look.reduce_transparency,
+        ),
+    );
     let blue = if dark {
         (Rgb(0, 122, 255), 0.72)
     } else {
@@ -426,7 +442,6 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         highlight,
         highlight_text: WHITE,
         shadow,
-        liquid: look.glass == config::GlassStyle::Liquid && mat != GlassMaterial::Classic,
     }
 }
 
@@ -481,16 +496,7 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
     } else {
         GlassMaterial::Classic
     };
-    let tint = match (glass_on, dark, mat) {
-        (true, true, GlassMaterial::Liquid) => (Rgb(33, 33, 36), 0.62),
-        (true, false, GlassMaterial::Liquid) => (Rgb(255, 255, 255), 0.62),
-        (true, true, GlassMaterial::Frosted) => (Rgb(43, 42, 42), 0.80),
-        (true, false, GlassMaterial::Frosted) => (Rgb(242, 241, 240), 0.78),
-        (true, true, GlassMaterial::Classic) => (Rgb(43, 43, 46), 0.80),
-        (true, false, GlassMaterial::Classic) => (Rgb(246, 246, 246), 0.80),
-        (false, true, _) => (Rgb(36, 36, 38), 1.0),
-        (false, false, _) => (Rgb(235, 235, 237), 1.0),
-    };
+    let tint = panel_tint(glass_on, dark, mat);
     let tint = (
         tint.0,
         glass_alpha(tint.1, look.transparency, look.reduce_transparency),
@@ -524,6 +530,8 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
             match (dark, mat) {
                 (true, GlassMaterial::Classic) => 0.14,
                 (false, GlassMaterial::Classic) => 0.50,
+                (true, GlassMaterial::Frosted) => 0.16,
+                (false, GlassMaterial::Frosted) => 0.55,
                 (true, _) => 0.24,
                 (false, _) => 0.72,
             },
@@ -728,5 +736,52 @@ mod tests {
         assert_eq!(light.hover, (BLACK, 0.07));
         assert_eq!(light.border_outer, (BLACK, 0.12));
         assert_eq!(light.border_inner, (WHITE, 0.50));
+    }
+
+    #[test]
+    fn three_looks_have_distinct_tints() {
+        use GlassMaterial::*;
+        let lum = |c: Rgb| c.0 as u32 + c.1 as u32 + c.2 as u32;
+        for dark in [true, false] {
+            for tint in [menu_tint, panel_tint] {
+                let (c, t, g) = (
+                    tint(true, dark, Classic),
+                    tint(true, dark, Liquid),
+                    tint(true, dark, Frosted),
+                );
+                assert!(c != t && t != g && c != g);
+                // Tahoe paling bening, Sequoia di tengah, Golden Gate paling pekat.
+                assert!(
+                    t.1 < c.1 - 0.15,
+                    "Tahoe lebih bening dari Sequoia: {t:?} {c:?}"
+                );
+                assert!(
+                    g.1 > c.1 + 0.05,
+                    "Golden Gate lebih pekat dari Sequoia: {g:?} {c:?}"
+                );
+                assert!(g.1 > t.1 + 0.30);
+            }
+        }
+        // Mode gelap: Golden Gate lebih terang (susu) daripada Tahoe.
+        assert!(lum(menu_tint(true, true, Frosted).0) > lum(menu_tint(true, true, Liquid).0) + 60);
+        assert!(
+            lum(panel_tint(true, true, Frosted).0) > lum(panel_tint(true, true, Liquid).0) + 60
+        );
+    }
+
+    #[test]
+    fn looks_map_to_distinct_materials_and_radii() {
+        use crate::menu::alert::radius_for;
+        use GlassMaterial::*;
+        assert_eq!(GlassMaterial::from_look(LookStyle::Sequoia, false), Classic);
+        assert_eq!(GlassMaterial::from_look(LookStyle::Tahoe, false), Liquid);
+        assert_eq!(
+            GlassMaterial::from_look(LookStyle::GoldenGate, false),
+            Frosted
+        );
+        // Kurangi transparansi mengembalikan semua ke kaca klasik.
+        assert_eq!(GlassMaterial::from_look(LookStyle::Tahoe, true), Classic);
+        assert!(radius_for(Liquid) > radius_for(Frosted));
+        assert!(radius_for(Frosted) > radius_for(Classic));
     }
 }

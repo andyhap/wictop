@@ -163,7 +163,9 @@ dependencies = [
  "serde",
  "toml",
  "windows",
+ "windows-collections",
  "windows-core",
+ "windows-future",
  "windows-numerics",
 ]
 

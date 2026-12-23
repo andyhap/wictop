@@ -6,7 +6,7 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
 };
 
 const MAX_BODY: usize = 256 * 1024;
@@ -14,6 +14,20 @@ const MAX_BODY: usize = 256 * 1024;
 /// Kirim permintaan HTTPS GET ke `host` dan `path` (mis. `"/v1/forecast?..."`).
 /// Mengembalikan `Some(body)` hanya untuk status HTTP 200.
 pub fn https_get(host: &str, path: &str) -> Option<String> {
+    get(host, path, true, (5000, 5000, 8000, 8000))
+}
+
+/// GET HTTP polos (port 80) dengan timeout pendek (ms): hanya untuk pemeriksaan portal tawanan.
+pub fn http_get_short(host: &str, path: &str, timeout_ms: i32) -> Option<String> {
+    get(
+        host,
+        path,
+        false,
+        (timeout_ms, timeout_ms, timeout_ms, timeout_ms),
+    )
+}
+
+fn get(host: &str, path: &str, secure: bool, timeouts: (i32, i32, i32, i32)) -> Option<String> {
     let host_w = HSTRING::from(host);
     let path_w = HSTRING::from(path);
     // SAFETY: semua handle WinHTTP ditutup sebelum fungsi kembali.
@@ -28,8 +42,8 @@ pub fn https_get(host: &str, path: &str) -> Option<String> {
         if session.is_null() {
             return None;
         }
-        let _ = WinHttpSetTimeouts(session, 5000, 5000, 8000, 8000);
-        let conn = WinHttpConnect(session, &host_w, 443, 0);
+        let _ = WinHttpSetTimeouts(session, timeouts.0, timeouts.1, timeouts.2, timeouts.3);
+        let conn = WinHttpConnect(session, &host_w, if secure { 443 } else { 80 }, 0);
         if conn.is_null() {
             let _ = WinHttpCloseHandle(session);
             return None;
@@ -41,7 +55,11 @@ pub fn https_get(host: &str, path: &str) -> Option<String> {
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
+            if secure {
+                WINHTTP_FLAG_SECURE
+            } else {
+                WINHTTP_OPEN_REQUEST_FLAGS(0)
+            },
         );
         if req.is_null() {
             let _ = WinHttpCloseHandle(conn);

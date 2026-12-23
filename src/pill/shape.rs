@@ -445,10 +445,14 @@ impl Morph {
         moving
     }
 
-    /// Bentuk sekarang. Pantulan tidak boleh membuat celah di atas notch: selama tujuannya menempel
-    /// atau berada di bawah tepi layar, `top` tidak pernah negatif.
+    /// Bentuk sekarang. Bentuk yang menempel (tujuan top == 0, notch) tidak pernah meninggalkan tepi
+    /// layar: `top` paling besar 0, jadi pantulan ke bawah tidak membuat celah (meluncur masuk dari
+    /// atas tetap boleh). Bentuk melayang (top > 0) boleh memantul tetapi tidak negatif. Tujuan di
+    /// atas layar (Hidden) bebas meluncur.
     pub fn now(&self) -> Shape {
-        let top = if self.top.target >= 0.0 {
+        let top = if self.top.target == 0.0 {
+            self.top.x.min(0.0)
+        } else if self.top.target > 0.0 {
             self.top.x.max(0.0)
         } else {
             self.top.x
@@ -720,6 +724,82 @@ mod tests {
         assert!((m.now().width - mid.width).abs() < 20.0);
         while m.step(16.0, (0.42, 0.86)) {}
         assert_eq!(m.now(), open);
+    }
+
+    /// Lintasan pegas sungguhan: setiap peralihan (kedua gaya, dt 1/180 dan 1/60 dtk). Mengembalikan
+    /// (top terbesar, top terkecil) yang teramati selama bentuk menempel (target top 0).
+    fn sweep(style: PillStyle, from: (Mode, bool), to: (Mode, bool), dt: f32) -> (f32, f32) {
+        use crate::pill::state::motion;
+        let a = sizes(style);
+        let mut m = Morph::at(a.target(from.0, from.1, BAR));
+        let goal = a.target(to.0, to.1, BAR);
+        m.retarget(goal);
+        let params = motion(from.0, to.0, false);
+        let (mut hi, mut lo) = (f32::MIN, f32::MAX);
+        for _ in 0..4000 {
+            let s = m.now();
+            hi = hi.max(s.top);
+            lo = lo.min(s.top);
+            let top_y = bounds(&s.outline(CX).0).1;
+            if s.top == 0.0 {
+                assert!(
+                    top_y.abs() < 1e-3,
+                    "tepi atas outline lepas dari y=0: {top_y}"
+                );
+            }
+            if !m.step(dt * 1000.0, params) {
+                break;
+            }
+        }
+        (hi, lo)
+    }
+
+    /// Notch menempel di tepi layar: tidak boleh ada celah (top > 0) di seluruh lintasan, juga saat
+    /// meluncur masuk dari keadaan Hidden atau dari seed startup.
+    #[test]
+    fn notch_never_leaves_the_screen_edge() {
+        let modes = [
+            Mode::Hidden,
+            Mode::Idle,
+            Mode::Notice,
+            Mode::Open,
+            Mode::Media,
+        ];
+        let mut worst = 0.0f32;
+        for dt in [1.0 / 180.0, 1.0 / 60.0] {
+            for &from in &modes {
+                for &to in &modes {
+                    for (fh, th) in [(false, false), (false, true), (true, false)] {
+                        let (hi, _) = sweep(PillStyle::Notch, (from, fh), (to, th), dt);
+                        if to != Mode::Hidden {
+                            worst = worst.max(hi);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(worst <= 0.0, "celah maksimum di atas notch: {worst} px");
+    }
+
+    /// Island melayang boleh memantul tetapi tidak pernah menembus tepi atas layar.
+    #[test]
+    fn island_bounce_stays_on_screen() {
+        for dt in [1.0 / 180.0, 1.0 / 60.0] {
+            let (_, lo) = sweep(
+                PillStyle::Island,
+                (Mode::Idle, false),
+                (Mode::Open, false),
+                dt,
+            );
+            assert!(lo >= 0.0, "island menembus layar: {lo}");
+            let (_, lo) = sweep(
+                PillStyle::Island,
+                (Mode::Open, false),
+                (Mode::Idle, false),
+                dt,
+            );
+            assert!(lo >= 0.0, "island menembus layar: {lo}");
+        }
     }
 
     #[test]

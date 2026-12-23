@@ -60,17 +60,18 @@ menu, `reduce_transparency` membuatnya hampir pekat. Kalau transparansi Windows 
 penghemat energi aktif, bar dan menu jadi warna polos; kontras tinggi memakai warna sistem.
 `color`/`opacity` lama ("#RRGGBB") tetap berlaku dan menggantikan warna otomatis.
 
-Gaya visual (`[appearance] look`): `"sequoia"` (bawaan), `"tahoe"` (Liquid Glass bening: bar tanpa latar,
-item terbuka disorot kapsul kaca, menu radius 12 / baris 24, Pusat Kontrol berupa modul kaca terpisah) atau
-`"golden_gate"` (kaca buram macOS 27: menu radius 11, blur tambahan). Kaca dibuat DWM di GPU (host backdrop +
-saturasi, Golden Gate + blur gaussian) tanpa tangkapan layar. `backdrop = "auto"` (bawaan) memilih acrylic
-untuk Sequoia dan tanpa latar untuk Tahoe/Golden Gate.
+Gaya visual (`[appearance] look`) menentukan seluruh tampilan, tiga pilihan yang langsung berbeda:
 
-`[appearance] glass = "liquid"` (prototipe, bawaan `"classic"`) menambah ke panel menu Tahoe/Golden Gate tepi
-kaca berlekuk (cincin gelap/terang), tepi merah-biru tipis, kilau dan butiran halus. Ini tiruan visual tanpa
-tangkapan layar, jadi tidak ada refraksi latar yang sebenarnya. Terinspirasi tampilan
-[rust-glass](https://github.com/MasterKPG/rust-glass) (MIT/Apache-2.0); implementasinya ditulis sendiri,
-tidak ada kode, shader, atau aset yang disalin.
+- `"sequoia"` (bawaan): acrylic DWM polos, tepi ganda tipis, radius kecil.
+- `"tahoe"`: Liquid Glass bening. Tint tipis sehingga latar tembus, saturasi latar tinggi, tepi berlekuk
+  (bevel), kilau atas, dan benang warna di tepi; radius besar. Bar tanpa latar, item terbuka disorot
+  kapsul kaca, Pusat Kontrol dan Pusat Notifikasi berupa modul kaca terpisah.
+- `"golden_gate"`: kaca susu buram. Blur lebih dalam, tint pekat dan lebih terang, tanpa benang warna,
+  bevel dan kilau jauh lebih halus; radius sedikit lebih kecil dari Tahoe.
+
+Kaca dibuat DWM di GPU (host backdrop + saturasi, Golden Gate + blur gaussian) tanpa tangkapan layar;
+tepi dan kilau adalah tiruan visual (tidak ada refraksi latar yang sebenarnya; permukaan selalu mulus). `backdrop = "auto"` (bawaan) memilih acrylic untuk Sequoia dan tanpa latar untuk Tahoe/Golden Gate.
+Kunci lama `[appearance] glass` masih diterima agar config lama tetap termuat, tetapi diabaikan.
 
 Dengan `backdrop = "none"` warna teks ikut terang wallpaper di bawah bar. Wallpaper diukur saat mulai
 dan saat Windows mengumumkan wallpaper baru (bukan dicek berkala), jadi slideshow
@@ -110,12 +111,39 @@ compositor) kartu tetap tampil dengan lapisan warna saja.
 - **Baterai**: panel Baterai (persentase, sumber daya Power Adapter / Battery, Battery Settings…, diperbarui tiap 1 dtk selama terbuka; Enter = buka Battery Settings). Klik kanan ikon baterai langsung membuka pengaturan daya.
 - **Wi-Fi**: panel Wi-Fi (sakelar radio Wi-Fi, status Ethernet, jaringan tersambung dari profil koneksi tanpa izin lokasi, daftar jaringan / profil tersimpan bila diizinkan atau tombol `"Windows Wi-Fi List…"` saat izin lokasi dimatikan, Wi-Fi Settings…). Klik kanan langsung membuka Wi-Fi Settings.
 - **Bluetooth** (`[items] bluetooth = false` bawaan): panel Bluetooth (sakelar radio Bluetooth, daftar perangkat yang dipasangkan, Bluetooth Settings…). Klik kanan langsung membuka Bluetooth Settings.
-- **Control Center**: panel Pusat Kontrol Sequoia (lebar 320, ubin konektivitas Wi-Fi/Bluetooth/AirDrop, Focus, Stage/Mirror, slider kecerahan Display WMI+DDC/CI asinkron, slider Sound + tombol output, Now Playing, tombol Edit & Screenshot, serta halaman detail Wi-Fi, Bluetooth, Focus, Display dengan sakelar Dark Mode, dan Sound). Klik kanan membuka Quick Settings Windows.
+- **Control Center**: panel Pusat Kontrol Sequoia (lebar 320, ubin konektivitas Wi-Fi/Bluetooth/Airplane Mode, Focus, Stage/Mirror, slider kecerahan Display WMI+DDC/CI asinkron, slider Sound + tombol output, Now Playing, tombol Edit & Screenshot, serta halaman detail Wi-Fi, Bluetooth, Focus, Display dengan sakelar Dark Mode, dan Sound). Klik kanan membuka Quick Settings Windows.
 - **Focus** (`[items] focus = "when_active"` bawaan): ikon bulan muncul saat Focus aktif (atau selalu bila `"always"`), membuka panel Focus (Do Not Disturb, durasi 1 jam / sampai 19:00 / sampai 07:00 besok dengan mati otomatis, Focus Settings…). Saat aktif, notifikasi pill diredam.
 - **Cuaca** (`[items] weather = false` bawaan): ikon + suhu di bar dan panel Cuaca (suhu 34 pt, H/L, 5 kolom per jam, Open Weather), mengambil data Open-Meteo tiap 15 menit dari koordinat `[weather]` tanpa izin lokasi.
 - **Lirik** (`[pill] lyrics = false`, `[items] lyrics = false`, `[lyrics] online = false` bawaan): membaca `.lrc` lokal dari `%APPDATA%\wictop\lyrics` (dan opsional LRCLIB bila `online = true`), tampil lewat tombol lirik di pemutar pill dan/atau baris lirik di bar.
 - **Notification Center** (klik kiri jam): panel blur di kanan atas (`364 pt`), menampilkan tumpukan notifikasi per aplikasi (bisa diperluas, hapus per kartu, `Clear All`, atau tombol izin jika dimatikan) serta widget **Calendar** dan **Clock**. Klik kanan jam membuka menu tanggal + Date & Time Settings + Windows Notification Center.
 - **Ikon Tray** (`[items] tray_icons = "hidden"` bawaan): daftar aplikasi tray latar belakang dibaca secara aman (read-only dari `HKCU\Control Panel\NotifyIconSettings` + proses berjalan, tanpa menyentuh taskbar bawah). Saat `"hidden"`, dapat diakses lewat klik kanan Control Center (submenu `Tray Apps` dengan `Open`/`Quit`); saat `"grouped"`, tampil sebagai tombol `»` di bar.
+
+
+### Pusat Kontrol Tahoe/Golden Gate yang bisa disunting
+
+Pada gaya Tahoe dan Golden Gate, **Edit Controls** masuk ke mode sunting di dalam panel (Sequoia
+tidak berubah). Judul "Edit Controls" dengan tombol **OK** (keluar) dan **Reset** (susunan bawaan).
+Klik slot (garis putus, ikon ⇄) membuka daftar "Choose a control" berisi kontrol sekelas (kapsul,
+tombol bulat, atau slider); kontrol yang sudah dipakai slot lain bertukar tempat. Slider Display/Sound
+dan Now Playing punya badge "−" untuk dihapus dan muncul di "All Controls" untuk ditambahkan lagi;
+tinggi panel menyesuaikan. Esc mundur satu langkah (daftar, lalu mode sunting); Enter memilih/OK.
+Setiap perubahan langsung disimpan (atomik) ke `config.toml`:
+
+```toml
+[control_center]
+capsules   = ["wifi", "bluetooth", "airplane"]   # tiga kapsul kolom kiri
+focus_slot = "focus"                             # kapsul keempat (kanan)
+circles    = ["task_view", "mirror", "dark_mode", "screenshot"]
+sliders    = ["display", "sound"]                # 0..2 slider
+media      = true                                # Now Playing
+```
+
+Id yang salah (tak dikenal, kembar, kelas salah, jumlah salah) membuat kelompok itu kembali ke
+bawaan tanpa error. Katalog: kapsul `wifi bluetooth airplane focus hotspot battery_saver night_light
+nearby`; bulat `task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier
+clock settings`; slider `display sound`. **Airplane Mode** mematikan semua radio lewat
+Windows.Devices.Radios dan, saat dimatikan, menyalakan kembali radio yang tadinya menyala (bawaan
+Wi-Fi + Bluetooth).
 
 ## Pill
 
