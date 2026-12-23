@@ -15,6 +15,14 @@ letak yang bisa disunting lewat **Edit Controls**).
   `remove_slider`, `removed`, `add` mengelola slider/Now Playing yang dihapus ("All Controls").
 - `action(id)` memetakan id ke `Act` (aksi yang dijalankan panel).
 
+## Tombol "Windows Controls"
+
+Di baris bawah panel Tahoe/Golden Gate, di samping "Edit Controls", ada kapsul "Windows Controls" (cadangan
+bila Control Center buatan kita bermasalah). Klik menutup panel lalu membuka Quick Settings bawaan Windows
+lewat `system::open_quick_settings()` (Win+A), fungsi yang sama dengan menu klik kanan Control Center.
+Tata letak keduanya: `widgets::cc_edit_buttons` (murni, teruji: tak tumpang tindih, dalam panel, grup
+terpusat). Tombol tidak ada di mode Edit. Belum teruji langsung di desktop.
+
 ## Mode Edit Controls
 
 Judul "Edit Controls" dengan **OK** dan **Reset**. Klik slot membuka daftar "Choose a control" (kontrol

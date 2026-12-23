@@ -52,7 +52,6 @@ const STAT_W: f32 = 30.0;
 const STAT_NET_W: f32 = 46.0;
 const BADGE_H: f32 = 15.0;
 const BADGE_PAD: f32 = 3.5;
-const ICON_SEARCH: &str = "\u{E721}";
 const ICON_ETHERNET: &str = "\u{E839}";
 const ICON_BLUETOOTH: &str = "\u{E702}";
 const ICON_FOCUS: &str = "\u{E708}";
@@ -93,7 +92,6 @@ pub struct Fonts {
     small: IDWriteTextFormat,
     badge: IDWriteTextFormat,
     icon: IDWriteTextFormat,
-    search: IDWriteTextFormat,
     stat_label: IDWriteTextFormat,
     stat_value: IDWriteTextFormat,
     stat_net: IDWriteTextFormat,
@@ -140,7 +138,6 @@ impl Fonts {
                 small: format(&text, DWRITE_FONT_WEIGHT_NORMAL, size - 1.5, lead)?,
                 badge: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, center)?,
                 icon: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, ICON_SIZE, lead)?,
-                search: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, SEARCH_SIZE, lead)?,
                 stat_label: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 7.5, center)?,
                 stat_value: format(&text, DWRITE_FONT_WEIGHT_MEDIUM, 10.5, center)?,
                 stat_net: format(&text, DWRITE_FONT_WEIGHT_NORMAL, 9.0, lead)?,
@@ -667,10 +664,8 @@ impl Painter<'_> {
                 Net::Wifi(arcs) => self.fan((left + right) / 2.0, middle, arcs, false)?,
                 Net::Offline => self.fan((left + right) / 2.0, middle, 0, true)?,
             },
-            Item::Search => {
-                self.fg(1.0);
-                self.glyph(ICON_SEARCH, &self.fonts.search, left, right + 2.0);
-            }
+            // Slot lama "Search": kini ikon robot AI (tahap visual; klik masih membuka Search Windows).
+            Item::Search => self.ai_robot((left + right) / 2.0, middle)?,
             Item::Control => self.control((left + right) / 2.0, middle)?,
             Item::Privacy => {
                 if let Some(c) = view.privacy.color() {
@@ -894,6 +889,45 @@ impl Painter<'_> {
                         point: point(cx + knob * 4.6, y),
                         radiusX: 1.9,
                         radiusY: 1.9,
+                    },
+                    &self.brush,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Ikon robot AI sederhana: kepala kotak membulat bergaris, dua mata, antena kecil. Gaya garis
+    /// 1.3 pt sama dengan ikon Control Center; warna ikut teks bar (terang/gelap).
+    fn ai_robot(&self, cx: f32, cy: f32) -> Result<()> {
+        let (cx, cy) = (self.snap(cx), self.snap(cy + 0.5));
+        let caps = self.round_caps()?;
+        self.fg(1.0);
+        // SAFETY: di antara BeginDraw dan EndDraw.
+        unsafe {
+            self.dc.DrawRoundedRectangle(
+                &rounded(rect(cx - 6.0, cy - 3.2, 12.0, 9.4), 2.6),
+                &self.brush,
+                1.3,
+                None,
+            );
+            self.dc.DrawLine(
+                point(cx, cy - 3.2),
+                point(cx, cy - 5.6),
+                &self.brush,
+                1.3,
+                &caps,
+            );
+            for (x, y, r) in [
+                (cx, cy - 6.0, 1.2),
+                (cx - 2.4, cy + 1.4, 1.15),
+                (cx + 2.4, cy + 1.4, 1.15),
+            ] {
+                self.dc.FillEllipse(
+                    &D2D1_ELLIPSE {
+                        point: point(x, y),
+                        radiusX: r,
+                        radiusY: r,
                     },
                     &self.brush,
                 );
@@ -1327,6 +1361,64 @@ mod startup_tests {
                     capsule: *tahoe,
                 };
                 let slots = slots_for(&fonts, &config, &v, w as f32);
+                let frame = Frame {
+                    config: &config,
+                    look: &look,
+                    view: &v,
+                    slots: &slots,
+                    open: None,
+                    dragging: None,
+                    width: w as f32,
+                    height: h as f32,
+                    scale: 1.0,
+                    clock_in_notch: false,
+                };
+                let mut base = Matrix3x2::default();
+                dc.GetTransform(&mut base);
+                let top = (i as u32 * h) as f32;
+                dc.PushAxisAlignedClip(
+                    &rect(0.0, top, w as f32, h as f32),
+                    windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                );
+                dc.SetTransform(&Matrix3x2::translation(0.0, top));
+                let _ = paint(dc, &fonts, &frame);
+                dc.SetTransform(&base);
+                dc.PopAxisAlignedClip();
+            }
+        });
+    }
+
+    /// Ikon robot AI di bar (terang/gelap, tanpa dan dengan kapsul Tahoe), ke PNG.
+    /// `./build.sh test --release -- --ignored render_ai_icon --nocapture`
+    #[test]
+    #[ignore]
+    fn render_ai_icon() {
+        let config = Config::default();
+        let fonts = Fonts::new(&config).expect("font");
+        let v = view(true);
+        let cases = [(true, false), (false, false), (true, true), (false, true)];
+        let (w, h) = (900u32, 28u32);
+        crate::testutil::render_png("wictop-ai-icon.png", w, h * 4, |dc| unsafe {
+            for (i, (dark, tahoe)) in cases.iter().enumerate() {
+                let (bg, ink) = if *dark {
+                    (Rgb(34, 36, 44), Rgb(245, 245, 245))
+                } else {
+                    (Rgb(226, 228, 232), Rgb(20, 20, 20))
+                };
+                let look = BarLook {
+                    material: crate::theme::Material::Solid,
+                    dark: *dark,
+                    fill: (bg, if *tahoe { 0.55 } else { 1.0 }),
+                    text: (ink, 1.0),
+                    border: (Rgb(0, 0, 0), 0.0),
+                    highlight: 0.2,
+                    capsule: *tahoe,
+                };
+                let slots = slots_for(&fonts, &config, &v, w as f32);
+                assert!(
+                    slots.iter().any(|s| s.item == Item::Search),
+                    "slot ikon AI ada"
+                );
                 let frame = Frame {
                     config: &config,
                     look: &look,

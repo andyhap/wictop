@@ -849,6 +849,8 @@ fn matrix_spec() -> PanelSpec {
             Widget::CcEditButton {
                 id: 1,
                 label: "Edit Controls".into(),
+                side_id: 2,
+                side_label: "Windows Controls".into(),
             },
         ],
         enter_id: None,

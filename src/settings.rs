@@ -22,8 +22,8 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::Graphics::Gdi::ValidateRect;
@@ -144,9 +144,10 @@ enum Control {
     Autostart {
         on: bool,
     },
-    /// Pilih gambar logo kustom lewat dialog berkas; `label` = nama berkas atau "Choose…".
+    /// Pilih gambar logo kustom lewat dialog berkas. Tombol selalu "Choose…"; `name` = nama berkas
+    /// terpasang (kosong = tidak ada) yang tampil di subjudul baris.
     PickLogo {
-        label: String,
+        name: String,
     },
     OpenConfig,
     /// Tiga kartu pratinjau gaya visual; klik kartu memilih gaya itu.
@@ -180,6 +181,8 @@ enum HitKind {
 }
 
 struct Fonts {
+    /// Pabrik DirectWrite untuk mengukur teks (pemotongan nama berkas).
+    factory: IDWriteFactory,
     app: IDWriteTextFormat,
     page_title: IDWriteTextFormat,
     section: IDWriteTextFormat,
@@ -218,6 +221,7 @@ impl Fonts {
                 Ok::<_, windows::core::Error>(f)
             };
             Ok(Self {
+                factory: factory.clone(),
                 app: mk(
                     &text,
                     DWRITE_FONT_WEIGHT_BOLD,
@@ -1078,7 +1082,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         title: "Custom Logo",
                         subtitle: "Use your own image instead of the Windows logo",
                         control: Control::PickLogo {
-                            label: logo_button_label(&c.bar.logo_path),
+                            name: crate::system::imagepick::file_name(&c.bar.logo_path),
                         },
                     },
                     reset_logo_row(),
@@ -1104,8 +1108,8 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         "control_center",
                     ),
                     toggle_row(
-                        "Search",
-                        "Show the search icon",
+                        "AI Assistant",
+                        "Show the AI icon",
                         c.items.search,
                         "items",
                         "search",
@@ -1759,13 +1763,86 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
     }
 }
 
-/// Teks tombol "Custom Logo": nama berkas (bukan path penuh) bila ada, selain itu "Choose…".
-fn logo_button_label(path: &str) -> String {
-    let name = crate::system::imagepick::file_name(path);
-    if name.is_empty() {
-        "Choose…".to_string()
-    } else {
-        name
+/// Subjudul baris yang lebih panjang dari ruangnya: potong di tengah dengan "…" dan pertahankan
+/// ekstensi (mis. "avatars-XF0Q…iFZ.png"). `max` = jumlah karakter (bukan byte) maksimum hasil.
+fn middle_ellipsis(name: &str, max: usize) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max {
+        return name.to_string();
+    }
+    match max {
+        0 => return String::new(),
+        1 => return "…".to_string(),
+        _ => {}
+    }
+    // Ekstensi: titik terakhir (bukan di awal) dengan paling banyak 5 karakter sesudahnya.
+    let ext_at = chars
+        .iter()
+        .rposition(|&c| c == '.')
+        .filter(|&i| i > 0 && chars.len() - i <= 6);
+    if let Some(i) = ext_at {
+        let ext = &chars[i..];
+        // Sisa untuk bagian depan + belakang batang (minimal 2 karakter agar masih bermakna).
+        if let Some(keep) = max.checked_sub(1 + ext.len()).filter(|&k| k >= 2) {
+            let stem = &chars[..i];
+            let (head, tail) = (keep.div_ceil(2), keep / 2);
+            let mut out: String = stem[..head].iter().collect();
+            out.push('…');
+            out.extend(&stem[stem.len() - tail..]);
+            out.extend(ext);
+            return out;
+        }
+    }
+    let keep = max - 1;
+    let (head, tail) = (keep.div_ceil(2), keep / 2);
+    let mut out: String = chars[..head].iter().collect();
+    out.push('…');
+    out.extend(&chars[chars.len() - tail..]);
+    out
+}
+
+/// Potong `name` di tengah sampai `fits` (pengukur lebar nyata) menerimanya; hasil terpanjang yang muat.
+fn fit_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(name) {
+        return name.to_string();
+    }
+    let (mut lo, mut hi) = (0usize, name.chars().count());
+    // lo selalu muat (0 karakter = kosong), hi tidak.
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if fits(&middle_ellipsis(name, mid)) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    middle_ellipsis(name, lo)
+}
+
+/// Lebar teks (px logis) menurut DirectWrite untuk format `fmt`.
+fn text_width(factory: &IDWriteFactory, fmt: &IDWriteTextFormat, s: &str) -> f32 {
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    // SAFETY: objek DirectWrite lokal.
+    unsafe {
+        factory
+            .CreateTextLayout(&wide, fmt, 10_000.0, 100.0)
+            .and_then(|l| {
+                let mut m = DWRITE_TEXT_METRICS::default();
+                l.GetMetrics(&mut m)?;
+                Ok(m.widthIncludingTrailingWhitespace)
+            })
+            .unwrap_or(f32::MAX)
+    }
+}
+
+/// Subjudul yang ditampilkan: nama berkas logo kustom (dipotong di tengah agar muat) bila terpasang,
+/// selain itu subjudul biasa.
+fn row_subtitle(row: &SettingRow, fonts: &Fonts, width: f32) -> String {
+    match &row.control {
+        Control::PickLogo { name } if !name.is_empty() => {
+            fit_middle(name, |s| text_width(&fonts.factory, &fonts.sub, s) <= width)
+        }
+        _ => row.subtitle.to_string(),
     }
 }
 
@@ -1792,7 +1869,7 @@ fn cycle_view(ctrl: &Control) -> (String, String) {
             ..
         } => (label.to_string(), format!("{section}.{key}")),
         Control::Choice { label, id, .. } => (label.clone(), (*id).to_string()),
-        Control::PickLogo { label } => (label.clone(), "bar.logo_path".to_string()),
+        Control::PickLogo { .. } => ("Choose…".to_string(), "bar.logo_path".to_string()),
         _ => (String::new(), String::new()),
     }
 }
@@ -2302,7 +2379,7 @@ fn draw_content(
                 draw_text(
                     dc,
                     &brush,
-                    row.subtitle,
+                    &row_subtitle(row, fonts, text_w),
                     &fonts.sub,
                     rect(cx + inner, ry + 25.0, text_w, 16.0),
                     muted_a,
@@ -3533,7 +3610,11 @@ mod tests {
             .and_then(|v| v.parse().ok())
             .unwrap_or(715.0);
         let fonts = Fonts::new("Segoe UI").unwrap();
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        // Pratinjau baris Custom Logo dengan nama berkas tertentu (hanya teks; berkas tak dibuka).
+        if let Ok(p) = std::env::var("WICTOP_PREVIEW_LOGO") {
+            cfg.bar.logo_path = p;
+        }
         for (pi, (page, _, name)) in PAGES.iter().enumerate() {
             let groups = groups_for(&cfg, *page, false);
             let h = match page {
@@ -3840,6 +3921,65 @@ mod tests {
         assert!(d.contains(&("Time Format".into(), "24-hour".into())));
         assert!(d.contains(&("Date".into(), "Short".into())));
         assert!(d.contains(&("Menu Bar Height".into(), "Compact".into())));
+    }
+
+    #[test]
+    fn middle_ellipsis_cases() {
+        assert_eq!(middle_ellipsis("logo.png", 20), "logo.png");
+        assert_eq!(middle_ellipsis("logo.png", 8), "logo.png");
+        let r = middle_ellipsis("avatars-XF0QD2iFZabc.png", 20);
+        assert_eq!(r.chars().count(), 20);
+        assert!(r.ends_with(".png") && r.contains('…'), "{r}");
+        assert!(r.starts_with("avatars-"), "{r}");
+        let r = middle_ellipsis("abcdefghijklmnopqrstuvwxyz", 9);
+        assert_eq!(r, "abcd…wxyz");
+        assert_eq!(middle_ellipsis(".abcdefghijkl", 7), ".ab…jkl");
+        let r = middle_ellipsis("日本語のロゴ画像ファイル名前.png", 10);
+        assert_eq!(r.chars().count(), 10);
+        assert!(r.ends_with(".png") && r.contains('…'), "{r}");
+        let r = middle_ellipsis("ééééééééééééé", 6);
+        assert_eq!(r.chars().count(), 6);
+        assert_eq!(middle_ellipsis("abcdef.png", 0), "");
+        assert_eq!(middle_ellipsis("abcdef.png", 1), "…");
+        assert_eq!(middle_ellipsis("abcdef.png", 2).chars().count(), 2);
+        assert_eq!(middle_ellipsis("abcdefgh.png", 5).chars().count(), 5);
+        assert_eq!(middle_ellipsis("abcdef.verylongext", 8).chars().count(), 8);
+    }
+
+    #[test]
+    fn fit_middle_uses_the_measurer() {
+        let name = "avatars-XF0QD2iFZabcdefgh.png";
+        assert_eq!(fit_middle(name, |_| true), name);
+        let r = fit_middle(name, |s| s.chars().count() <= 14);
+        assert_eq!(r.chars().count(), 14);
+        assert!(r.ends_with(".png"));
+        assert_eq!(fit_middle(name, |s| s.is_empty()), "");
+        let fonts = Fonts::new("Segoe UI").unwrap();
+        let w = 120.0;
+        let r = fit_middle(name, |s| text_width(&fonts.factory, &fonts.sub, s) <= w);
+        assert!(text_width(&fonts.factory, &fonts.sub, &r) <= w, "{r}");
+    }
+
+    #[test]
+    fn custom_logo_row_shows_name_in_subtitle_and_short_button() {
+        let mut cfg = Config::default();
+        cfg.bar.logo_path = r"C:\Users\me\Pictures\avatars-XF0QD2iFZ.png".into();
+        let row = groups_for(&cfg, Page::Bar, false)
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .find(|r| r.title == "Custom Logo")
+            .unwrap();
+        let fonts = Fonts::new("Segoe UI").unwrap();
+        assert_eq!(cycle_view(&row.control).0, "Choose…");
+        assert_eq!(row_subtitle(&row, &fonts, 1000.0), "avatars-XF0QD2iFZ.png");
+        let narrow = row_subtitle(&row, &fonts, 100.0);
+        assert!(narrow.ends_with(".png") && narrow.contains('…'), "{narrow}");
+        let none = groups_for(&Config::default(), Page::Bar, false)
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .find(|r| r.title == "Custom Logo")
+            .unwrap();
+        assert_eq!(row_subtitle(&none, &fonts, 300.0), none.subtitle);
     }
 
     #[test]

@@ -75,6 +75,12 @@ pub fn open(target: &str, args: Option<&str>) {
     }
 }
 
+/// Buka Windows Quick Settings (Win+A). Jalur tunggal: menu klik kanan Control Center dan tombol
+/// "Windows Controls" memakai fungsi ini.
+pub fn open_quick_settings() {
+    press_windows(b'A' as u16);
+}
+
 /// Tombol Windows + `key` (mis. Win+A untuk Quick Settings).
 pub fn press_windows(key: u16) {
     let input = |vk: VIRTUAL_KEY, up: bool| INPUT {

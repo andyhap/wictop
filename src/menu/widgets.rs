@@ -60,6 +60,23 @@ pub fn grid_height(media: bool) -> f32 {
 pub const CC_LIST_ROW_H: f32 = 46.0;
 pub const CC_EDIT_HEADER_H: f32 = 34.0;
 pub const CC_EDIT_H: f32 = 22.0;
+/// Lebar tombol "Edit Controls", "Windows Controls", dan jarak di antaranya.
+const CC_EDIT_W: f32 = 110.0;
+const CC_SIDE_W: f32 = 134.0;
+const CC_EDIT_GAP: f32 = 8.0;
+
+/// Rentang x (kiri, kanan; relatif ke tepi kiri panel) tombol utama dan tombol sampingan; grup
+/// keduanya terpusat di panel berlebar `width`. Tanpa tombol samping, tombol utama saja di tengah.
+pub(crate) fn cc_edit_buttons(width: f32, has_side: bool) -> ((f32, f32), Option<(f32, f32)>) {
+    if !has_side {
+        let l = (width - CC_EDIT_W) / 2.0;
+        return ((l, l + CC_EDIT_W), None);
+    }
+    let total = CC_EDIT_W + CC_EDIT_GAP + CC_SIDE_W;
+    let l = (width - total) / 2.0;
+    let side_l = l + CC_EDIT_W + CC_EDIT_GAP;
+    ((l, l + CC_EDIT_W), Some((side_l, side_l + CC_SIDE_W)))
+}
 pub const BACK_HEADER_H: f32 = 28.0;
 pub const WEATHER_HEADER_H: f32 = 78.0;
 pub const WEATHER_HOURLY_H: f32 = 86.0;
@@ -500,7 +517,13 @@ pub enum Widget {
         mark: ListMark,
     },
     /// Tombol kapsul kecil di tengah ("Edit Controls").
-    CcEditButton { id: u32, label: String },
+    /// `side_id != 0`: tombol kedua di sebelahnya ("Windows Controls"); grup keduanya terpusat.
+    CcEditButton {
+        id: u32,
+        label: String,
+        side_id: u32,
+        side_label: String,
+    },
     /// Sepasang kartu aksi berdampingan (mis. Dark Mode & Night Shift di halaman Display).
     CcCardPair {
         left: CcSmallTile,
@@ -1074,9 +1097,16 @@ pub fn hit(
             (ly <= CC_LIST_ROW_H && x >= spec.margin && x <= spec.width - spec.margin && *id != 0)
                 .then_some((i, Hit::Click(*id)))
         }
-        Widget::CcEditButton { id, .. } => {
-            let cx = spec.width / 2.0;
-            ((x - cx).abs() <= 55.0 && ly <= CC_EDIT_H && *id != 0).then_some((i, Hit::Click(*id)))
+        Widget::CcEditButton { id, side_id, .. } => {
+            if ly > CC_EDIT_H {
+                return None;
+            }
+            let (main, side) = cc_edit_buttons(spec.width, *side_id != 0);
+            if *id != 0 && x >= main.0 && x <= main.1 {
+                return Some((i, Hit::Click(*id)));
+            }
+            side.filter(|s| x >= s.0 && x <= s.1)
+                .map(|_| (i, Hit::Click(*side_id)))
         }
         Widget::CcSliderTile {
             header_id,
@@ -2770,13 +2800,25 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         ListMark::None => {}
                     }
                 }
-                Widget::CcEditButton { id, label } => {
-                    let cx = x0 + w / 2.0;
+                Widget::CcEditButton {
+                    id,
+                    label,
+                    side_id,
+                    side_label,
+                } => {
+                    let (main, side) = cc_edit_buttons(w, *side_id != 0);
                     let hovered = *id != 0 && c.hover_id == Some(*id);
-                    let r = rect(cx - 55.0, y, 110.0, CC_EDIT_H);
+                    let r = rect(x0 + main.0, y, main.1 - main.0, CC_EDIT_H);
                     draw_tile_r(dc, &pen, r, look, hovered, Some(CC_EDIT_H / 2.0));
                     pen.set(look.text);
                     pen.text(label, &fonts.tile_center, r);
+                    if let Some(s) = side {
+                        let hovered = c.hover_id == Some(*side_id);
+                        let r = rect(x0 + s.0, y, s.1 - s.0, CC_EDIT_H);
+                        draw_tile_r(dc, &pen, r, look, hovered, Some(CC_EDIT_H / 2.0));
+                        pen.set(look.text);
+                        pen.text(side_label, &fonts.tile_center, r);
+                    }
                 }
                 Widget::CcBottomRow { edit_id, shot_id } => {
                     let m = spec.margin;
@@ -4028,6 +4070,22 @@ unsafe fn draw_icon(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cc_edit_buttons_layout_is_centered_and_inside_the_panel() {
+        for width in [300.0f32, 320.0, 340.0] {
+            let (main, side) = cc_edit_buttons(width, true);
+            let side = side.expect("tombol samping");
+            assert!(main.0 >= 0.0 && side.1 <= width, "dalam panel {width}");
+            assert!(main.1 + CC_EDIT_GAP <= side.0 + 1e-3, "tak tumpang tindih");
+            assert!(((main.0) - (width - side.1)).abs() < 1e-3, "grup terpusat");
+            assert!(main.0 >= 12.0, "margin kiri wajar");
+        }
+        // Tanpa tombol samping: tombol utama saja di tengah.
+        let (main, none) = cc_edit_buttons(320.0, false);
+        assert!(none.is_none());
+        assert!(((main.0 + main.1) / 2.0 - 160.0).abs() < 1e-3);
+    }
+
     #[test]
     fn nav_step_list_is_clamped_and_does_not_wrap() {
         use NavDir::*;

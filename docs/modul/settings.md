@@ -24,10 +24,14 @@ bila belum ada) → `persist::save_config` (atomik) → `Config::load()` → ref
 `WM_RELOAD_CONFIG` ke bar (hot reload). Kegagalan tulis memunculkan indikator kecil (`persist::save_failed`).
 Tes tidak menulis ke config sungguhan.
 
+Baris "AI Assistant" (Menu Bar) mengatur ikon robot AI di bar; kuncinya tetap `items.search`.
+
 ## Logo kustom
 
-Halaman Menu Bar punya baris "Custom Logo" (`Control::PickLogo`; tombol berisi nama berkas, bukan path
-penuh, atau "Choose…") dan "Reset Logo" (menulis `logo_path = ""`). "Choose…" membuka dialog berkas
+Halaman Menu Bar punya baris "Custom Logo" (`Control::PickLogo`; tombol selalu pendek "Choose…";
+nama berkas, bukan path penuh, tampil di subjudul baris saat logo terpasang, dipotong di tengah dengan "…"
+dan ekstensi dipertahankan bila tak muat: `middle_ellipsis` murni + `fit_middle` yang memakai ukuran teks
+DirectWrite (`text_width`, `Fonts.factory`), jadi mengikuti lebar jendela) dan "Reset Logo" (menulis `logo_path = ""`). "Choose…" membuka dialog berkas
 (`system/imagepick.rs`, `IFileOpenDialog`) di thread sendiri, jadi bar tidak terblokir; hasilnya kembali lewat
 `WM_LOGO_PICKED` lalu ditulis dengan `write_and_reload` (path di-escape lewat `toml_string`). Path hanya
 disimpan di config lokal dan tidak dicatat di log.

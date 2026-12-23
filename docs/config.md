@@ -181,7 +181,7 @@ slider `display sound` ([modul/pusat-kontrol.md](modul/pusat-kontrol.md)).
 | `weather` | bool | false | | ya | memakai internet (Open-Meteo) |
 | `lyrics` | bool | false | | ya | baris lirik di bar |
 | `tray_icons` | teks | `"grouped"` | `"grouped"`, `"hidden"` | ya | grouped = tombol di bar; hidden = klik kanan Pusat Kontrol |
-| `search` | bool | true | | ya | |
+| `search` | bool | true | | ya | ikon robot AI (nama kunci `search` dipertahankan demi kompatibilitas); klik sementara masih membuka Search Windows |
 | `control_center` | bool | true | | ya | |
 | `privacy` | bool | true | | ya | titik kamera/mikrofon |
 | `clock` | bool | true | | ya | |

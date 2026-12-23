@@ -121,7 +121,6 @@ const DELIVER_MS: u32 = 25;
 const DELIVER_TRIES: u32 = 40;
 /// Tombol yang dipakai `system::press_windows`.
 const KEY_SEARCH: u16 = b'S' as u16;
-const KEY_QUICK_SETTINGS: u16 = b'A' as u16;
 const KEY_NOTIFICATIONS: u16 = b'N' as u16;
 /// Tag zona menu (judul yang bisa disorot untuk berganti menu) dan panel status.
 const TAG_BRAND: usize = 1;
@@ -2074,7 +2073,7 @@ impl Bar {
                     );
                 }
             }
-            Action::QuickSettings => system::press_windows(KEY_QUICK_SETTINGS),
+            Action::QuickSettings => system::open_quick_settings(),
             Action::WinNotifications => system::press_windows(KEY_NOTIFICATIONS),
             Action::TrayOpen(app) => system::tray::activate(&app),
             Action::TrayQuit(pid) => system::tray::quit(pid),

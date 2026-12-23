@@ -76,6 +76,8 @@ const ID_CC_SOUND_OUTPUT_BTN: u32 = 1014;
 const ID_CC_MEDIA_PLAY: u32 = 1015;
 const ID_CC_MEDIA_NEXT: u32 = 1016;
 const ID_CC_EDIT: u32 = 1017;
+/// Tombol "Windows Controls": buka Quick Settings bawaan Windows.
+const ID_CC_WINDOWS: u32 = 1034;
 const ID_CC_SCREENSHOT: u32 = 1018;
 const ID_CC_DARK_MODE: u32 = 1019;
 const ID_CC_NIGHT_SHIFT: u32 = 1020;
@@ -796,6 +798,8 @@ impl ControlCenterPanel {
             widgets.push(Widget::CcEditButton {
                 id: ID_CC_EDIT,
                 label: "Edit Controls".into(),
+                side_id: ID_CC_WINDOWS,
+                side_label: "Windows Controls".into(),
             });
         }
         PanelSpec {
@@ -1624,6 +1628,10 @@ impl ControlCenterPanel {
             Event::Click(ID_CC_MEDIA_PREV) => {
                 pill::media_previous();
                 Outcome::Keep
+            }
+            Event::Click(ID_CC_WINDOWS) => {
+                system::open_quick_settings();
+                Outcome::Close
             }
             Event::Click(ID_CC_EDIT) if self.liquid => {
                 self.edit = Some(EditState::default());
