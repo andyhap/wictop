@@ -77,6 +77,7 @@ terbuka, menyorot logo/nama aplikasi/judul lain langsung berganti menu. Jendela 
 bar dan pill; jendela dan permukaannya dilepas saat menu tertutup. Tanpa blur (`blur = false`, tanpa
 compositor) kartu tetap tampil dengan lapisan warna saja.
 
+- **Logo > About wictop**: jendela kecil bergaya Settings berisi versi, build, dan tombol Open Config Folder ([modul/settings.md](modul/settings.md)).
 - **Logo**: About This PC, System Settings…, Microsoft Store…, Recent Items (10 item terbaru folder
   Recent Windows, dibaca saat menu dibuka), Force Quit… (Task Manager), Sleep, Restart…, Shut Down…,
   Lock Screen, Log Out <nama>…, submenu wictop, Restart wictop, Quit wictop. Restart, Shut Down, dan
@@ -178,6 +179,7 @@ Semuanya mati secara bawaan.
 - Ctrl+drag item status (bahasa, volume, baterai, Wi-Fi, ikon AI) untuk mengubah urutan; seret ke bawah
   keluar bar untuk menyembunyikannya. Hasilnya disimpan di `order.txt` di samping `config.toml`;
   hapus file itu lalu Restart wictop untuk mengembalikan.
+- `[ai] enabled`/`show_in_bar`: panel "AI Usage" dari log Claude Code dan Codex lokal (klik ikon robot; klik kanan = Refresh/Settings). Mati bawaan; lihat [modul/ai-usage.md](modul/ai-usage.md).
 - `[items] stats_cpu`, `stats_mem`, `stats_disk`, `stats_net`: sel statistik di bar (klik = Task Manager).
 
 ## Sapaan awal ("hello")

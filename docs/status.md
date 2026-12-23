@@ -11,6 +11,7 @@ Keadaan saat ini.
 - Panel: Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol (dengan mode Edit Controls, Airplane Mode), Focus,
   Cuaca (dengan pencarian kota dan lokasi tersimpan), Pusat Notifikasi, Tray.
 - Settings bawaan (5 halaman), konfirmasi daya, sapaan "hello", autostart per pengguna, instance tunggal.
+- AI Usage (`[ai]`): panel dan angka bar dari log lokal Claude Code dan Codex; mati bawaan ([modul/ai-usage.md](modul/ai-usage.md)).
 - Panel Wi-Fi menutup sendiri 700 ms setelah tersambung; pemilih kontrol bisa dinavigasi dengan panah/Enter/Spasi/Esc.
 - Stabilisasi: deteksi fullscreen tervalidasi dan dilacak, penahan jendela di bawah bar, `Settle` untuk media.
 
@@ -32,6 +33,12 @@ Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap ber
 - Penahan jendela: aplikasi yang memaksa posisinya sendiri bisa bergeser berulang saat fokus berganti
   (dibatasi sekali per 500 ms per jendela); hanya jendela foreground yang dikoreksi; jendela tanpa `WS_CAPTION`
   tidak disentuh.
+- Popup Background Apps: klik kanan sebuah ikon menutup popup lalu menu asli aplikasi tampil. Menahan popup tetap
+  terbuka sudah dicoba (23 Des 2026) dan dihapus karena tidak berfungsi di mesin pemilik; menerima batas ini.
+- AI Usage: Claude Code dan Antigravity tidak punya persen limit (hanya Codex menyediakan `rate_limits`); Antigravity
+  tidak didukung sama sekali (SQLite+blob tanpa format terdokumentasi); format log Codex belum diverifikasi pada data
+  nyata; format log semua alat bisa berubah tanpa pemberitahuan; WSL harus sedang berjalan agar log di dalamnya
+  terbaca (tidak pernah dibangunkan); angka bukan tagihan resmi. Belum teruji langsung di desktop.
 - Kaca: tidak ada refraksi latar yang sebenarnya; tepi dan kilau adalah tiruan visual.
 - Wallpaper slideshow bisa terlewat sampai Windows mengumumkan pergantian berikutnya.
 

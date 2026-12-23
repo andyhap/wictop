@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod about;
 mod activity;
+mod ai;
 mod appbar;
 mod autostart;
 mod backdrop;

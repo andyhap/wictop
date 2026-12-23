@@ -97,6 +97,13 @@ circles = ["task_view", "mirror", "dark_mode", "screenshot"]
 sliders = ["display", "sound"]
 media = true          # Now Playing
 
+[ai]                  # pemakaian alat AI dari log lokal (hanya baca; tanpa jaringan)
+enabled = false       # true = ikon robot membuka panel "AI Usage"
+show_in_bar = false   # angka kecil (token blok 5 jam aktif) di sebelah ikon
+# Akar profil tambahan, mis. WSL: extra_roots = ['\\wsl.localhost\Ubuntu\home\nama']
+# Akar WSL hanya dibaca bila WSL sedang berjalan (wictop tidak pernah membangunkannya).
+extra_roots = []
+
 [items]               # item bar; false = disembunyikan
 brand = true
 app_name = true       # nama aplikasi aktif

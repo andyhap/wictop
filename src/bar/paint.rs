@@ -79,6 +79,8 @@ pub struct View {
     pub weather: Option<(&'static str, String, Rgb)>,
     /// Baris lirik aktif di bar saat `[items] lyrics = true`.
     pub lyric: String,
+    /// Angka kecil di sebelah ikon AI (`[ai] show_in_bar`); None = tidak ditampilkan.
+    pub ai_bar: Option<String>,
     pub clock: String,
     /// Hanya tanggal (jam ada di notch).
     pub date: String,
@@ -161,6 +163,15 @@ impl Fonts {
     }
 }
 
+const AI_TEXT_GAP: f32 = 4.0;
+
+/// Teks angka di sebelah ikon AI, hanya bila fitur dan opsinya menyala.
+fn ai_bar_text<'a>(config: &Config, view: &'a View) -> Option<&'a str> {
+    (config.ai.enabled && config.ai.show_in_bar)
+        .then_some(view.ai_bar.as_deref())
+        .flatten()
+}
+
 fn percent_text(s: &Status) -> String {
     format!("{}%", s.percent)
 }
@@ -231,7 +242,11 @@ pub fn arrange(
                 }
             }
             Item::Wifi if on.wifi => right.push((Item::Wifi, WIFI_W)),
-            Item::Search if on.search => right.push((Item::Search, SEARCH_SIZE)),
+            Item::Search if on.search => {
+                let text = ai_bar_text(config, view)
+                    .map_or(0.0, |t| fonts.measure(t, &fonts.small) + AI_TEXT_GAP);
+                right.push((Item::Search, SEARCH_SIZE + text));
+            }
             _ => {}
         }
     }
@@ -664,8 +679,20 @@ impl Painter<'_> {
                 Net::Wifi(arcs) => self.fan((left + right) / 2.0, middle, arcs, false)?,
                 Net::Offline => self.fan((left + right) / 2.0, middle, 0, true)?,
             },
-            // Slot lama "Search": kini ikon robot AI (tahap visual; klik masih membuka Search Windows).
-            Item::Search => self.ai_robot((left + right) / 2.0, middle)?,
+            // Slot lama "Search": ikon robot AI; klik membuka panel "AI Usage".
+            Item::Search => match ai_bar_text(f.config, view) {
+                Some(text) => {
+                    self.ai_robot(left + SEARCH_SIZE / 2.0, middle)?;
+                    self.fg(1.0);
+                    self.text(
+                        text,
+                        &self.fonts.small,
+                        left + SEARCH_SIZE + AI_TEXT_GAP,
+                        right,
+                    );
+                }
+                None => self.ai_robot((left + right) / 2.0, middle)?,
+            },
             Item::Control => self.control((left + right) / 2.0, middle)?,
             Item::Privacy => {
                 if let Some(c) = view.privacy.color() {

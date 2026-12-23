@@ -171,11 +171,7 @@ fn edit_menu() -> Menu {
 }
 
 fn panel_min_radius(look: LookStyle) -> f32 {
-    match look {
-        LookStyle::Sequoia => 0.0,
-        LookStyle::Tahoe => 20.0,
-        LookStyle::GoldenGate => 14.0,
-    }
+    crate::menu::panel::min_radius(look)
 }
 
 fn draw_spec(dc: &ID2D1DeviceContext, spec: PanelSpec, look: LookStyle, dark: bool) {
@@ -195,14 +191,30 @@ fn draw_spec_focus(
 /// Seperti `draw_spec_focus`, dengan `hover_id` (id klik yang sedang disorot pointer).
 fn draw_card(
     dc: &ID2D1DeviceContext,
-    mut spec: PanelSpec,
+    spec: PanelSpec,
     look: LookStyle,
     dark: bool,
     focus: Option<u32>,
     hover_id: Option<u32>,
 ) {
+    draw_card_with(dc, spec, look, dark, focus, hover_id, true, 1.0);
+}
+
+/// `floating` = modul kaca terpisah (Pusat Kontrol/Notifikasi); false = wadah biasa seperti panel
+/// Baterai/Background Apps/AI. `scale` = DPI (1.0, 1.25, 1.5).
+#[allow(clippy::too_many_arguments)]
+fn draw_card_with(
+    dc: &ID2D1DeviceContext,
+    mut spec: PanelSpec,
+    look: LookStyle,
+    dark: bool,
+    focus: Option<u32>,
+    hover_id: Option<u32>,
+    floating: bool,
+    scale: f32,
+) {
     let mut pl = panel_look(&sys(dark), &appearance(look), &MenuCfg::default(), false);
-    pl.floating = pl.glass != crate::theme::GlassMaterial::Classic;
+    pl.floating = floating && pl.glass != crate::theme::GlassMaterial::Classic;
     spec.radius = spec.radius.max(panel_min_radius(look));
     let fonts = widgets::PanelFonts::new("Segoe UI", 13.0).expect("font");
     let lay = layout(&spec);
@@ -227,7 +239,7 @@ fn draw_card(
         view: lay.height,
         margin: MARGIN,
         look: &pl,
-        scale: 1.0,
+        scale,
     };
     widgets::draw_panel(dc, &fonts, &card).expect("draw_panel");
 }

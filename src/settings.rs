@@ -1236,6 +1236,25 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
+                header: "AI USAGE",
+                rows: vec![
+                    toggle_row(
+                        "Enable",
+                        "Reads local logs only. Nothing is sent anywhere.",
+                        c.ai.enabled,
+                        "ai",
+                        "enabled",
+                    ),
+                    toggle_row(
+                        "Show in Menu Bar",
+                        "A small token count next to the AI icon",
+                        c.ai.show_in_bar,
+                        "ai",
+                        "show_in_bar",
+                    ),
+                ],
+            },
+            SettingGroup {
                 header: "BEHAVIOR",
                 rows: vec![
                     toggle_row(
@@ -1959,17 +1978,17 @@ struct View<'a> {
     dragging_bar: bool,
 }
 
-struct Pal {
-    bg: Rgb,
-    sidebar_bg: Rgb,
-    card_bg: (Rgb, f32),
-    border: (Rgb, f32),
-    text: (Rgb, f32),
-    muted: (Rgb, f32),
-    hover_bg: (Rgb, f32),
+pub(crate) struct Pal {
+    pub(crate) bg: Rgb,
+    pub(crate) sidebar_bg: Rgb,
+    pub(crate) card_bg: (Rgb, f32),
+    pub(crate) border: (Rgb, f32),
+    pub(crate) text: (Rgb, f32),
+    pub(crate) muted: (Rgb, f32),
+    pub(crate) hover_bg: (Rgb, f32),
 }
 
-fn pal(dark: bool) -> Pal {
+pub(crate) fn pal(dark: bool) -> Pal {
     let (white, black) = (Rgb(255, 255, 255), Rgb(0, 0, 0));
     if dark {
         Pal {
@@ -3618,7 +3637,7 @@ mod tests {
         for (pi, (page, _, name)) in PAGES.iter().enumerate() {
             let groups = groups_for(&cfg, *page, false);
             let h = match page {
-                Page::Bar => 1600.0,
+                Page::Bar => 1760.0,
                 Page::Island => 1250.0,
                 Page::Layout => 900.0,
                 _ => 640.0,
@@ -3987,7 +4006,7 @@ mod tests {
         let cfg = Config::default();
         for (page, _, name) in PAGES {
             let h = content_height(&groups_for(&cfg, page, false));
-            assert!(h <= 1600.0, "{name}: {h}");
+            assert!(h <= 1760.0, "{name}: {h}");
         }
     }
 

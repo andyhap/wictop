@@ -35,6 +35,8 @@ pub enum Action {
     Power(Power),
     AboutWictop,
     OpenSettings,
+    /// Pindai ulang log pemakaian AI sekarang.
+    AiRefresh,
     OpenConfig,
     Reload,
     Autostart,
@@ -362,6 +364,15 @@ pub fn volume(b: &mut Builder, muted: bool) -> Menu {
         Row::separator(),
         b.item("Sound Settings…", open("ms-settings:sound")),
         b.item("Volume Mixer…", open("ms-settings:apps-volume")),
+    ])
+}
+
+/// Menu klik kanan ikon AI: segarkan pemakaian atau buka Settings.
+pub fn ai_context(b: &mut Builder) -> Menu {
+    Menu::new(vec![
+        b.item("Refresh", Action::AiRefresh),
+        Row::separator(),
+        b.item("Settings…", Action::OpenSettings),
     ])
 }
 

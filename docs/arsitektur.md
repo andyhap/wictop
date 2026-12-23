@@ -41,6 +41,7 @@ Bar (`src/bar/mod.rs`). Angka 9 = `WM_MOVED`.
 | `WM_CC_SAVED` | 14 | Pusat Kontrol (simpan susunan) | salin hanya `control_center` ke config memori |
 | `WM_GEOCODE` | 15 | thread geocoding | `WeatherPanel::on_geo_done` |
 | `WM_WEATHER_SAVED` | 16 | panel Cuaca (simpan lokasi) | salin hanya `weather`, `weather::clear()`, ambil ulang |
+| `WM_AI_USAGE` | 17 | thread `ai-usage` (snapshot berubah) | segarkan `View.ai_bar` |
 
 Dari pill ke bar: `WM_OPEN_SOUND` (+46), `WM_LYRICS_CHANGED` (+47), `WM_OPEN_SETTINGS` (+48), `WM_OPEN_NC` (+49),
 `WM_HELLO_DONE` (+60). Dari bar ke pill (pesan lokal pill di `src/pill/mod.rs`): `WM_HELLO` (+21), `WM_MEDIA`
@@ -157,6 +158,7 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/wallpaper.rs` | terang wallpaper di bawah bar (WIC, thread sekali pakai) |
 | `src/menu/` | mesin dropdown & panel: `model.rs` tata letak/keyboard menu (murni), `draw.rs` gambar menu, `host.rs` blur (Windows.UI.Composition) + animasi buka, `widgets.rs` widget panel bersama (slider, sakelar, header, baris lingkaran), `panel.rs` jendela panel status |
 | `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
+| `src/about.rs` | dialog About (Direct2D, satu instance, tanpa timer) |
 | `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
 | `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe` / `golden_gate`) |
 | `src/menu/alert.rs` | alert konfirmasi kaca daya (logika murni + jendela kartu/scrim di atas mesin `host`) |

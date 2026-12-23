@@ -165,6 +165,16 @@ slider `display sound` ([modul/pusat-kontrol.md](modul/pusat-kontrol.md)).
 | `sliders` | daftar teks | `["display","sound"]` | 0..2 id slider | tidak (Edit Controls) | |
 | `media` | bool | true | | tidak (Edit Controls) | Now Playing |
 
+## [ai]
+
+Pemakaian alat AI dari log lokal ([modul/ai-usage.md](modul/ai-usage.md)); hanya baca, tanpa jaringan.
+
+| Kunci | Tipe | Bawaan | Nilai sah | Settings | Keterangan |
+|---|---|---|---|---|---|
+| `enabled` | bool | false | | ya (Menu Bar > AI Usage > Enable) | menyalakan thread pembaca; ikon robot membuka panel |
+| `show_in_bar` | bool | false | | ya (Show in Menu Bar) | angka token blok 5 jam aktif di sebelah ikon |
+| `extra_roots` | daftar teks | `[]` | jalur profil, mis. `'\\wsl.localhost\Ubuntu\home\nama'` | tidak | akar tambahan; akar WSL hanya dibaca bila WSL sedang berjalan |
+
 ## [items]
 
 | Kunci | Tipe | Bawaan | Nilai sah | Settings | Keterangan |

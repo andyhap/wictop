@@ -24,7 +24,23 @@ bila belum ada) → `persist::save_config` (atomik) → `Config::load()` → ref
 `WM_RELOAD_CONFIG` ke bar (hot reload). Kegagalan tulis memunculkan indikator kecil (`persist::save_failed`).
 Tes tidak menulis ke config sungguhan.
 
-Baris "AI Assistant" (Menu Bar) mengatur ikon robot AI di bar; kuncinya tetap `items.search`.
+Baris "AI Assistant" (Menu Bar) mengatur ikon robot AI di bar; kuncinya tetap `items.search`. Grup "AI USAGE"
+(Enable, Show in Menu Bar) menulis `[ai] enabled`/`show_in_bar`; kalimat privasi "Reads local logs only. Nothing is
+sent anywhere." ada di subjudul Enable (tidak ada kontrol info terpisah). Anggaran tinggi halaman Menu Bar 1760.
+
+## Dialog About (`src/about.rs`)
+
+Menu logo > "About wictop" membuka jendela kecil bergaya Settings (kartu, `settings::pal` terang/gelap, DPI-aware),
+bukan MessageBox. Jendela biasa di thread bar (tidak memblokir), satu instance (membuka lagi mengangkat yang ada),
+dipusatkan di area kerja monitor tempat bar berada, tombol taskbar seperti Settings. Esc/Enter/tombol Close
+menutup; "Open Config Folder" membuka Explorer dengan `config.toml` terpilih. Isi: ikon aplikasi (sumber daya exe),
+"wictop", versi (`CARGO_PKG_VERSION`), deskripsi, kartu Build (hash git 7 digit · tanggal build UTC) dan nama berkas
+config (tanpa path), baris "Made for personal use · Built with Rust". Tanpa jaringan dan tanpa cek update.
+`build.rs` mengisi `WICTOP_GIT` (`git rev-parse --short=7 HEAD`) dan `WICTOP_BUILD_DATE`; bila git tak ada, variabel
+tidak diset dan kartu menampilkan "Built with Rust" (build tidak pernah gagal karenanya). `build.rs` dijalankan ulang
+saat `src/` atau `.git/HEAD` berubah, jadi tanggal = build terakhir yang menyentuh sumber. Dibangun saat dibuka, dibuang
+penuh di `WM_DESTROY` (tanpa timer/thread/animasi). Teks murni (`Texts`, `build_text`, `config_file_name`) dan tata letak
+tombol diuji; render: `./build.sh test --release -- --ignored render_about` (PNG `about*.png` di %TEMP%).
 
 ## Logo kustom
 

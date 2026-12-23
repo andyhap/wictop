@@ -32,13 +32,14 @@ pub enum Item {
 
 /// Urutan bawaan item status yang bisa dipindah dengan Ctrl+drag.
 pub const DEFAULT_ORDER: [Item; 7] = [
+    // Ikon AI tepat di kanan ikon Background Apps (TrayOverflow); order.txt tersimpan tetap menang.
+    Item::Search,
     Item::Focus,
     Item::Input,
     Item::Bluetooth,
     Item::Volume,
     Item::Battery,
     Item::Wifi,
-    Item::Search,
 ];
 
 pub fn is_movable(item: Item) -> bool {
@@ -420,11 +421,11 @@ mod tests {
             vec![
                 Item::Wifi,
                 Item::Volume,
+                Item::Search,
                 Item::Focus,
                 Item::Input,
                 Item::Bluetooth,
-                Item::Battery,
-                Item::Search
+                Item::Battery
             ]
         );
         let mut o = empty;
@@ -435,8 +436,8 @@ mod tests {
                 Item::Focus,
                 Item::Input,
                 Item::Bluetooth,
-                Item::Search,
                 Item::Volume,
+                Item::Search,
                 Item::Battery,
                 Item::Wifi
             ]

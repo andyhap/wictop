@@ -21,6 +21,7 @@ pub struct Config {
     pub startup: Startup,
     pub power: Power,
     pub control_center: ControlCenter,
+    pub ai: Ai,
 }
 
 #[derive(Deserialize)]
@@ -519,6 +520,19 @@ impl Default for Power {
     }
 }
 
+/// Pemakaian alat AI dari log lokal (`[ai]`). Mati bawaan; tanpa jaringan dan tanpa kredensial.
+#[derive(Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct Ai {
+    /// Nyalakan pembaca log (ikon robot membuka panel "AI Usage").
+    pub enabled: bool,
+    /// Tampilkan angka kecil (token blok 5 jam yang aktif) di sebelah ikon.
+    pub show_in_bar: bool,
+    /// Akar profil tambahan (mis. `\\wsl.localhost\<distro>\home\<user>`); akar WSL hanya dibaca bila WSL
+    /// sedang berjalan (tidak pernah dibangunkan).
+    pub extra_roots: Vec<String>,
+}
+
 /// Susunan Pusat Kontrol Tahoe/Golden Gate (diubah lewat "Edit Controls"). Nilai yang salah
 /// (id tak dikenal, kembar, jumlah salah) jatuh ke bawaan; lihat `bar::cc_layout`.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
@@ -895,6 +909,23 @@ mod tests {
         assert_eq!(Config::default().bar.logo, Logo::Windows);
         let c = Config::parse("[bar]\nlogo = \"wictop\"").unwrap();
         assert_eq!(c.bar.logo, Logo::Wictop);
+    }
+
+    #[test]
+    fn ai_section_is_off_by_default_and_parses() {
+        let d = Config::default().ai;
+        assert!(!d.enabled && !d.show_in_bar && d.extra_roots.is_empty());
+        assert_eq!(Config::parse(DEFAULT).unwrap().ai, d);
+        let c = Config::parse(
+            "[ai]\nenabled = true\nshow_in_bar = true\nextra_roots = ['\\\\wsl.localhost\\Ubuntu\\home\\u']",
+        )
+        .unwrap();
+        assert!(c.ai.enabled && c.ai.show_in_bar);
+        assert_eq!(
+            c.ai.extra_roots,
+            vec![r"\\wsl.localhost\Ubuntu\home\u".to_string()]
+        );
+        assert!(Config::parse("[ai]\nenable = true").is_err());
     }
 
     #[test]

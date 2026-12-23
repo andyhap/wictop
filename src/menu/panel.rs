@@ -81,6 +81,8 @@ pub struct Request {
     pub font: String,
     pub font_size: f32,
     pub spec: PanelSpec,
+    /// Radius minimum gaya tampilan (`min_radius`); berlaku untuk spec awal DAN setiap pembaruan.
+    pub min_radius: f32,
     /// Interval segarkan saat terbuka (ms); None = tanpa timer.
     pub refresh_ms: Option<u32>,
     pub on_event: Handler,
@@ -102,6 +104,7 @@ struct Session {
     anchor_y: i32,
     margin: f32,
     spec: PanelSpec,
+    min_radius: f32,
     layout: PanelLayout,
     card: Rect,
     view: f32,
@@ -424,6 +427,21 @@ pub fn recently_closed(tag: usize) -> bool {
 }
 
 /// Perbarui isi panel yang sedang terbuka (mis. dari WM_VOLUME / WM_POWERBROADCAST).
+/// Radius kartu yang dipakai panel: spec boleh meminta lebih kecil dari minimum gaya, tidak boleh dipakai.
+pub fn effective_radius(requested: f32, min_radius: f32) -> f32 {
+    requested.max(min_radius)
+}
+
+/// Radius minimum kartu panel per gaya tampilan.
+pub fn min_radius(look: crate::config::LookStyle) -> f32 {
+    use crate::config::LookStyle;
+    match look {
+        LookStyle::Sequoia => 0.0,
+        LookStyle::Tahoe => 20.0,
+        LookStyle::GoldenGate => 14.0,
+    }
+}
+
 pub fn update(spec: PanelSpec) {
     SESSION.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
@@ -474,7 +492,8 @@ impl Session {
         }
     }
 
-    fn new(gpu: &Gpu, r: Request) -> Option<Self> {
+    fn new(gpu: &Gpu, mut r: Request) -> Option<Self> {
+        r.spec.radius = effective_radius(r.spec.radius, r.min_radius);
         let (scale, area) = monitor_at(r.x, r.y);
         let margin = (SHADOW_MARGIN * scale).round() / scale;
         let fonts = PanelFonts::new(&r.font, r.font_size).ok()?;
@@ -531,6 +550,7 @@ impl Session {
             anchor_y: r.y,
             margin,
             spec: r.spec,
+            min_radius: r.min_radius,
             layout,
             card,
             view,
@@ -777,7 +797,10 @@ impl Session {
         self.view = self.shown_px(now) / self.scale;
     }
 
-    fn apply_spec(&mut self, spec: PanelSpec) {
+    fn apply_spec(&mut self, mut spec: PanelSpec) {
+        // Pembaruan dari pemilik panel tidak membawa radius minimum gaya; tanpa ini sudut kartu
+        // dan wilayah blur berganti radius pada pembaruan pertama.
+        spec.radius = effective_radius(spec.radius, self.min_radius);
         // Panel bernomor layar: refresh berkala yang tidak mengubah apa pun tidak perlu menggambar.
         if spec.anim.screen.is_some() && spec == self.spec {
             return;
@@ -1038,7 +1061,8 @@ impl Session {
     fn emit(&mut self, ev: Event) -> bool {
         match (self.on_event)(ev) {
             Outcome::Keep => false,
-            Outcome::Update(spec) => {
+            Outcome::Update(mut spec) => {
+                spec.radius = effective_radius(spec.radius, self.min_radius);
                 // Refresh berkala tanpa perubahan isi: tidak perlu menggambar ulang.
                 if matches!(ev, Event::Refresh) && !anim::needs_repaint(&self.spec, &spec) {
                     return false;
@@ -1964,5 +1988,20 @@ mod anim_tests {
             anim::fade_amount(5.0, 5.0 + anim::FOCUS_FADE_MS, anim::FOCUS_FADE_MS),
             1.0
         );
+    }
+
+    #[test]
+    fn card_radius_never_drops_below_the_look_minimum_on_updates() {
+        use crate::config::LookStyle;
+        // Spec awal dan pembaruan berkala (radius 12 dari pemilik) harus berujung radius yang sama.
+        for look in [LookStyle::Sequoia, LookStyle::Tahoe, LookStyle::GoldenGate] {
+            let min = min_radius(look);
+            let open = effective_radius(12.0, min);
+            let refreshed = effective_radius(12.0, min);
+            assert_eq!(open, refreshed, "{look:?}");
+            assert!(open >= min && open >= 12.0);
+        }
+        assert_eq!(effective_radius(12.0, 20.0), 20.0);
+        assert_eq!(effective_radius(18.0, 14.0), 18.0);
     }
 }

@@ -2,6 +2,7 @@
 //! Semuanya digerakkan pesan/event; tidak ada timer selain jam (dan timer pendek selama sebuah
 //! aksi menu menunggu aplikasi kembali ke depan).
 
+mod ai_panel;
 mod app;
 mod appmenu;
 pub(crate) mod battery;
@@ -87,6 +88,8 @@ const WM_CC_SAVED: u32 = WM_APP + 14;
 const WM_GEOCODE: u32 = WM_APP + 15;
 /// Lokasi cuaca baru saja disimpan: segarkan hanya bagian `weather` di config memori dan ambil ulang.
 const WM_WEATHER_SAVED: u32 = WM_APP + 16;
+/// Snapshot pemakaian AI berubah: segarkan angka kecil di sebelah ikon AI.
+const WM_AI_USAGE: u32 = WM_APP + 17;
 const TIMER_CLOCK: usize = 1;
 /// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
 const TIMER_STARTUP: usize = 10;
@@ -120,7 +123,6 @@ const HIDE_MS: u32 = 400;
 const DELIVER_MS: u32 = 25;
 const DELIVER_TRIES: u32 = 40;
 /// Tombol yang dipakai `system::press_windows`.
-const KEY_SEARCH: u16 = b'S' as u16;
 const KEY_NOTIFICATIONS: u16 = b'N' as u16;
 /// Tag zona menu (judul yang bisa disorot untuk berganti menu) dan panel status.
 const TAG_BRAND: usize = 1;
@@ -135,6 +137,8 @@ const TAG_FOCUS: usize = 9;
 const TAG_WEATHER: usize = 10;
 const TAG_NOTIFICATIONS: usize = 11;
 const TAG_TRAY: usize = 12;
+/// Jauh di atas `TAG_TITLE + indeks` supaya tidak bertabrakan dengan judul menu aplikasi.
+const TAG_AI: usize = 200;
 const TAG_TITLE: usize = 10;
 /// Jendela desktop/taskbar yang tidak boleh ditutup "Quit".
 const SHELL_CLASSES: [&str; 4] = [
@@ -237,6 +241,7 @@ struct Bar {
     cc_panel: RefCell<Option<Rc<RefCell<panels::ControlCenterPanel>>>>,
     focus_panel: RefCell<Option<Rc<RefCell<panels::FocusPanel>>>>,
     focus_state: Cell<panels::FocusState>,
+    ai: RefCell<crate::ai::Service>,
     weather_running: Cell<bool>,
     /// Item yang menunya sedang terbuka (disorot).
     open: Cell<Option<Item>>,
@@ -344,6 +349,7 @@ pub fn run(config: Config) -> Result<bool> {
             menu_window: Cell::new(HWND::default()),
             volume,
             wheel: RefCell::new(volume::Wheel::default()),
+            ai: RefCell::new(crate::ai::Service::default()),
             sound_panel: RefCell::new(None),
             wifi_panel: RefCell::new(None),
             weather_panel: RefCell::new(None),
@@ -465,6 +471,26 @@ impl Bar {
         self.sync_stats_timer();
         self.sync_weather_timer();
         self.sync_suppress();
+        self.sync_ai();
+    }
+
+    /// Nyalakan/matikan pembaca log AI sesuai `[ai]` dan segarkan angka di bar.
+    fn sync_ai(&self) {
+        let cfg = self.config.borrow().ai.clone();
+        self.ai
+            .borrow_mut()
+            .apply(&cfg, Notify::new(self.hwnd, WM_AI_USAGE));
+        self.update_ai_bar();
+    }
+
+    fn update_ai_bar(&self) {
+        let text = {
+            let cfg = self.config.borrow();
+            (cfg.ai.enabled && cfg.ai.show_in_bar)
+                .then(|| crate::ai::model::bar_text(&self.ai.borrow().snapshot()))
+                .flatten()
+        };
+        self.change(|v| v.ai_bar = text);
     }
 
     /// Baca ulang tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) dan warnai bar.
@@ -1228,7 +1254,6 @@ impl Bar {
     fn run_simple_item(&self, item: Item) {
         match item {
             Item::Lyrics => pill::toggle_lyrics(),
-            Item::Search => system::press_windows(KEY_SEARCH),
             Item::StatCpu | Item::StatMem | Item::StatDisk | Item::StatNet => {
                 system::open("taskmgr.exe", None);
             }
@@ -1335,6 +1360,10 @@ impl Bar {
                 menu::panel::close();
                 self.open_menu(Item::Volume, false);
             }
+            Some(Item::Search) => {
+                menu::panel::close();
+                self.open_menu(Item::Search, false);
+            }
             _ => self.open_menu(Item::Brand, false),
         }
     }
@@ -1388,6 +1417,10 @@ impl Bar {
             Some(Item::Volume) => {
                 menu::panel::close();
                 self.open_menu(Item::Volume, false);
+            }
+            Some(Item::Search) => {
+                menu::panel::close();
+                self.open_menu(Item::Search, false);
             }
             _ => self.open_menu(Item::Brand, false),
         }
@@ -1452,6 +1485,7 @@ impl Bar {
                 let apps = system::tray::running_tray_apps();
                 Some(menus::control_context(&mut b, &apps))
             }
+            Item::Search => Some(menus::ai_context(&mut b)),
             Item::Title(i) => self.title_menu(&mut b, &target, i, keyboard),
             _ => None,
         };
@@ -1769,14 +1803,24 @@ impl Bar {
                     Box::new(move |ev| state.borrow_mut().handle(ev)),
                 )
             }
+            Item::Search => {
+                let reader = self.ai.borrow().reader();
+                let state = Rc::new(RefCell::new(ai_panel::AiPanel::new(
+                    reader,
+                    Notify::new(self.hwnd, pill::WM_OPEN_SETTINGS),
+                )));
+                let spec = state.borrow().spec();
+                self.ai.borrow().set_viewing(true);
+                (
+                    spec,
+                    Some(1000),
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
+            }
             _ => return,
         };
-        let min_radius = match look_style {
-            crate::config::LookStyle::Sequoia => 0.0,
-            crate::config::LookStyle::Tahoe => 20.0,
-            crate::config::LookStyle::GoldenGate => 14.0,
-        };
-        spec.radius = spec.radius.max(min_radius);
+        let min_radius = menu::panel::min_radius(look_style);
+        spec.radius = menu::panel::effective_radius(spec.radius, min_radius);
         let req = menu::panel::Request {
             owner: self.hwnd,
             tag,
@@ -1786,6 +1830,7 @@ impl Bar {
             font,
             font_size,
             spec,
+            min_radius,
             refresh_ms,
             on_event,
         };
@@ -1804,6 +1849,9 @@ impl Bar {
     }
 
     fn panel_done(&self) {
+        if menu::panel::open_tag() != Some(TAG_AI) {
+            self.ai.borrow().set_viewing(false);
+        }
         if menu::panel::is_open() {
             return;
         }
@@ -1930,11 +1978,10 @@ impl Bar {
         match action {
             Action::Open(target, args) => system::open(&target, args.as_deref()),
             Action::Power(p) => power_action(self, p),
-            Action::AboutWictop => system::info_box(concat!(
-                "wictop ",
-                env!("CARGO_PKG_VERSION"),
-                "\n\nMenu bar + pill ringan untuk Windows 11.\nPemakaian pribadi."
-            )),
+            Action::AboutWictop => {
+                let cfg = self.config.borrow();
+                crate::about::open(self.hwnd, &self.gpu, &cfg);
+            }
             Action::OpenSettings => {
                 let cfg = self.config.borrow();
                 crate::settings::open(self.hwnd, WM_RELOAD_CONFIG, &self.gpu, &cfg);
@@ -1943,6 +1990,7 @@ impl Bar {
                 let path = Config::path();
                 system::open("notepad.exe", Some(&format!("\"{}\"", path.display())));
             }
+            Action::AiRefresh => self.ai.borrow().refresh(),
             Action::Reload => self.reload(),
             Action::Autostart => {
                 if let Err(e) = crate::autostart::set(!crate::autostart::enabled()) {
@@ -2455,6 +2503,7 @@ fn has_panel(item: Item) -> bool {
             | Item::Weather
             | Item::Clock
             | Item::TrayOverflow
+            | Item::Search
     )
 }
 
@@ -2472,6 +2521,7 @@ fn tag_of(item: Item) -> Option<usize> {
         Item::Weather => Some(TAG_WEATHER),
         Item::Clock => Some(TAG_NOTIFICATIONS),
         Item::TrayOverflow => Some(TAG_TRAY),
+        Item::Search => Some(TAG_AI),
         Item::Title(i) => Some(TAG_TITLE + i as usize),
         _ => None,
     }
@@ -2821,6 +2871,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
+        WM_AI_USAGE => {
+            bar.update_ai_bar();
+            LRESULT(0)
+        }
         WM_WEATHER => {
             bar.refresh_weather_view();
             LRESULT(0)
@@ -3073,6 +3127,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             system::suppress::stop();
             system::trayui::restore_overflow();
             crate::settings::close();
+            crate::about::close();
             bar.kill(TIMER_REVEAL);
             bar.kill(TIMER_HIDE_POLL);
             bar.kill(TIMER_HIDE);

@@ -172,6 +172,12 @@ unsafe fn measure_text(format: &IDWriteTextFormat, s: &str) -> f32 {
 const NC_WIDGET_GAP: f32 = 16.0;
 /// Kolom teks 30 pt + jarak 6.
 const FIELD_H: f32 = 36.0;
+const HEADING_LARGE_H: f32 = 34.0;
+const HEADING_H: f32 = 30.0;
+const STAT_PAIR_H: f32 = 54.0;
+const KEY_VALUE_H: f32 = 24.0;
+const METER_H: f32 = 42.0;
+const METER_BAR_H: f32 = 6.0;
 const DEVICE_ROW_H: f32 = 40.0;
 const BIG_CODE_H: f32 = 56.0;
 const BUTTON_PAIR_H: f32 = 38.0;
@@ -598,6 +604,27 @@ pub enum Widget {
     },
     /// Paragraf yang dibungkus (pesan galat atau keterangan panjang).
     Paragraph { text: String, error: bool },
+    /// Judul besar panel (`large`) atau kepala bagian semibold dengan titik aksen kecil di kiri.
+    Heading {
+        label: String,
+        accent: Option<Rgb>,
+        large: bool,
+    },
+    /// Dua angka besar berdampingan, masing-masing (nilai, label kecil di bawahnya).
+    StatPair {
+        left: (String, String),
+        right: (String, String),
+    },
+    /// Label di kiri, nilai di kanan; kontras teks penuh (bukan abu-abu pudar).
+    KeyValue { label: String, value: String },
+    /// Label + teks kanan + kapsul progres `fraction` (0..1). `warn` = warna naik kuning/merah
+    /// pada >= 75% / >= 90% (untuk "terpakai"); tanpa `warn` selalu warna aksen.
+    Meter {
+        label: String,
+        right: String,
+        fraction: f32,
+        warn: bool,
+    },
     /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
     NcWidgets {
         cal_weekday: String,
@@ -648,6 +675,11 @@ impl Widget {
             Widget::Paragraph { text, .. } => {
                 wrap_count(text, PARA_CHARS) as f32 * PARA_LINE_H + 4.0
             }
+            Widget::Heading { large: true, .. } => HEADING_LARGE_H,
+            Widget::Heading { .. } => HEADING_H,
+            Widget::StatPair { .. } => STAT_PAIR_H,
+            Widget::KeyValue { .. } => KEY_VALUE_H,
+            Widget::Meter { .. } => METER_H,
         }
     }
 
@@ -1229,6 +1261,9 @@ pub struct PanelFonts {
     button: IDWriteTextFormat,
     tile_right: IDWriteTextFormat,
     temp_big: IDWriteTextFormat,
+    heading_large: IDWriteTextFormat,
+    heading: IDWriteTextFormat,
+    stat: IDWriteTextFormat,
     icon_xs: IDWriteTextFormat,
     icon_sm: IDWriteTextFormat,
     icon_md: IDWriteTextFormat,
@@ -1358,6 +1393,24 @@ impl PanelFonts {
                     (base - 2.5).max(9.0),
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 )?,
+                heading_large: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (base + 3.0).clamp(13.0, 24.0),
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                heading: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (base + 1.0).clamp(12.0, 22.0),
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
+                stat: format(
+                    &text,
+                    DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                    (base + 7.0).clamp(16.0, 28.0),
+                    DWRITE_TEXT_ALIGNMENT_LEADING,
+                )?,
                 temp_big: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
@@ -1396,6 +1449,20 @@ impl PanelFonts {
                 )?,
             })
         }
+    }
+}
+
+/// Teks sekunder yang tetap terbaca di atas kaca blur (lebih kontras daripada `look.secondary`).
+fn soft_text(look: &PanelLook) -> (Rgb, f32) {
+    (look.text.0, look.text.1 * 0.74)
+}
+
+/// Warna isi kapsul progres: aksen; dengan `warn` kuning mulai 75% dan merah mulai 90%.
+pub fn meter_tone(fraction: f32, warn: bool, accent: Rgb) -> Rgb {
+    match fraction {
+        f if warn && f >= 0.9 => Rgb(255, 69, 58),
+        f if warn && f >= 0.75 => Rgb(255, 159, 10),
+        _ => accent,
     }
 }
 
@@ -1611,6 +1678,9 @@ pub fn row_key(w: &Widget) -> u64 {
         Widget::ActionRow { id, label, .. } => ("action", id, label).hash(&mut h),
         Widget::Subtitle { text } | Widget::Note { text } => ("text", text).hash(&mut h),
         Widget::NcClear { id, .. } => ("clear", id).hash(&mut h),
+        Widget::Heading { label, .. } => ("heading", label).hash(&mut h),
+        Widget::KeyValue { label, .. } | Widget::Meter { label, .. } => ("kv", label).hash(&mut h),
+        Widget::StatPair { left, right } => ("stat", &left.1, &right.1).hash(&mut h),
         Widget::CcSliderTile { title, .. } => ("slider", title).hash(&mut h),
         Widget::CcListRow { name, .. } => ("cclist", name).hash(&mut h),
         // Menurut nama saja (bukan id/posisi) agar baris yang pindah bagian atau urutan bergeser.
@@ -1933,6 +2003,72 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     } else if !right.is_empty() {
                         pen.set(look.secondary);
                         pen.text(right, &fonts.right, rect(right_edge - 64.0, y, 64.0, h));
+                    }
+                }
+                Widget::Heading {
+                    label,
+                    accent,
+                    large,
+                } => {
+                    let left = x0 + spec.margin;
+                    let mut tx = left;
+                    if let Some(a) = accent {
+                        pen.set((*a, 1.0));
+                        pen.circle(left + 4.5, y + h / 2.0, 4.5);
+                        tx += 17.0;
+                    }
+                    pen.set(look.text);
+                    let font = if *large {
+                        &fonts.heading_large
+                    } else {
+                        &fonts.heading
+                    };
+                    pen.text(label, font, rect(tx, y, x0 + w - spec.margin - tx, h));
+                }
+                Widget::StatPair { left, right } => {
+                    let m = spec.margin;
+                    let half = (w - 2.0 * m) / 2.0;
+                    for (i, (value, label)) in [left, right].into_iter().enumerate() {
+                        let cx = x0 + m + i as f32 * half;
+                        pen.set(look.text);
+                        pen.text(value, &fonts.stat, rect(cx, y + 2.0, half - 6.0, 30.0));
+                        pen.set(soft_text(look));
+                        pen.text(label, &fonts.subtitle, rect(cx, y + 32.0, half - 6.0, 16.0));
+                    }
+                }
+                Widget::KeyValue { label, value } => {
+                    let r = rect(x0 + spec.margin, y, w - 2.0 * spec.margin, h);
+                    pen.set(soft_text(look));
+                    pen.text(label, &fonts.row, r);
+                    pen.set(look.text);
+                    pen.text(value, &fonts.right, r);
+                }
+                Widget::Meter {
+                    label,
+                    right,
+                    fraction,
+                    warn,
+                } => {
+                    let l = x0 + spec.margin;
+                    let tw = w - 2.0 * spec.margin;
+                    pen.set(soft_text(look));
+                    pen.text(label, &fonts.subtitle, rect(l, y + 4.0, tw, 18.0));
+                    pen.set(look.text);
+                    pen.text(right, &fonts.right, rect(l, y + 4.0, tw, 18.0));
+                    let by = y + 28.0;
+                    pen.set((look.text.0, 0.18));
+                    dc.FillRoundedRectangle(
+                        &rounded(rect(l, by, tw, METER_BAR_H), METER_BAR_H / 2.0),
+                        &pen.brush,
+                    );
+                    let f = fraction.clamp(0.0, 1.0);
+                    if f > 0.0 {
+                        pen.set((meter_tone(f, *warn, look.accent), 1.0));
+                        let fw = (tw * f).max(METER_BAR_H);
+                        dc.FillRoundedRectangle(
+                            &rounded(rect(l, by, fw, METER_BAR_H), METER_BAR_H / 2.0),
+                            &pen.brush,
+                        );
                     }
                 }
                 Widget::Subtitle { text } => {
@@ -4797,5 +4933,46 @@ mod tests {
             art: None,
         };
         assert!(layout(&mk(None)).height < layout(&mk(Some(with))).height);
+    }
+
+    #[test]
+    fn ai_widgets_have_fixed_heights_and_meter_tone_thresholds() {
+        let h = |w: Widget| w.height();
+        assert_eq!(
+            h(Widget::Heading {
+                label: "x".into(),
+                accent: None,
+                large: true
+            }),
+            HEADING_LARGE_H
+        );
+        assert_eq!(
+            h(Widget::StatPair {
+                left: ("1".into(), "a".into()),
+                right: ("2".into(), "b".into())
+            }),
+            STAT_PAIR_H
+        );
+        assert_eq!(
+            h(Widget::KeyValue {
+                label: "a".into(),
+                value: "b".into()
+            }),
+            KEY_VALUE_H
+        );
+        assert_eq!(
+            h(Widget::Meter {
+                label: "a".into(),
+                right: "b".into(),
+                fraction: 0.5,
+                warn: true
+            }),
+            METER_H
+        );
+        let acc = Rgb(1, 2, 3);
+        assert_eq!(meter_tone(0.5, true, acc), acc);
+        assert_eq!(meter_tone(0.75, true, acc), Rgb(255, 159, 10));
+        assert_eq!(meter_tone(0.9, true, acc), Rgb(255, 69, 58));
+        assert_eq!(meter_tone(0.95, false, acc), acc);
     }
 }

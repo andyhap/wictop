@@ -8,8 +8,8 @@ Satu thread UI; semuanya digerakkan pesan/event (lihat [../arsitektur.md](../ars
 | Berkas | Isi |
 |---|---|
 | `mod.rs` | struct `Bar`, window proc, `place()` (AppBar + z-order), `apply`/`reload`, auto-hide, fullscreen, penahan jendela, klik, menu terbuka, tag zona |
-| `layout.rs` | tata letak dan hit test, **murni**. Kiri: logo, nama aplikasi, judul menu; tengah: ruang pill; kanan: bahasa input, volume, baterai, Wi-Fi, ikon robot AI (slot `Item::Search`, kunci config `search`), pusat kontrol, jam. Nama dipotong, judul menu disembunyikan dari belakang, item kanan dari paling kiri bila tak muat |
-| `paint.rs` | gambar bar, sorotan, teks, ikon (`Fonts`, `Frame`, `View`). Ikon robot AI (`ai_robot`) vektor D2D: kepala kotak membulat bergaris 1.3 pt, dua mata, antena; warna ikut teks bar. Tahap visual saja: klik masih membuka Search Windows, belum ada pembacaan limit/jaringan |
+| `layout.rs` | tata letak dan hit test, **murni**. Kiri: logo, nama aplikasi, judul menu; tengah: ruang pill; kanan: bahasa input, volume, baterai, Wi-Fi, ikon robot AI (slot `Item::Search`, kunci config `search`; bawaan tepat di kanan ikon Background Apps), pusat kontrol, jam. Nama dipotong, judul menu disembunyikan dari belakang, item kanan dari paling kiri bila tak muat |
+| `paint.rs` | gambar bar, sorotan, teks, ikon (`Fonts`, `Frame`, `View`). Ikon robot AI (`ai_robot`) vektor D2D: kepala kotak membulat bergaris 1.3 pt, dua mata, antena; warna ikut teks bar. Klik membuka panel AI Usage ([ai-usage.md](ai-usage.md)); `View.ai_bar` menambah angka kecil di slot saat `[ai] show_in_bar` |
 | `menus.rs` | isi menu bar (label Inggris) dan aksinya (`Action`, `Builder`); menu dibangun saat dibuka, aksi dijalankan setelah menu tertutup |
 | `appmenu.rs` | judul menu aplikasi: (1) menu Win32 asli (`GetMenu`, `WM_INITMENU` di thread lain dengan batas 400 ms, pilihan = `WM_COMMAND`); (2) tabel per aplikasi dengan kombinasi tombol; (3) menu Window selalu dari wictop |
 | `app.rs` | nama aplikasi aktif dan hook WinEvent (`hook`, `watch_moves`); urutan nama: AppUserModelID → FileDescription → nama exe; kelas shell dikenali |

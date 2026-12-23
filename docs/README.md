@@ -13,6 +13,7 @@
 | [modul/cuaca.md](modul/cuaca.md) | cuaca, pencarian kota, lokasi tersimpan, data yang dikirim |
 | [modul/settings.md](modul/settings.md) | jendela Settings: jenis kontrol, halaman, cara menambah baris |
 | [modul/sistem.md](modul/sistem.md) | audio, kecerahan, radio, sesi daya, tray, suppress, keys, http, autostart, persist |
+| [modul/ai-usage.md](modul/ai-usage.md) | pemakaian alat AI dari log lokal: sumber data, aturan WSL, pembaca, panel |
 | [modul/tema.md](modul/tema.md) | tema, tiga gaya kaca, latar bar, wallpaper |
 | [pengembangan.md](pengembangan.md) | build dan cek, tes render, konvensi, cara menambah fitur, pelajaran debugging |
 | [status.md](status.md) | keadaan saat ini, batas, yang belum teruji langsung, roadmap |
