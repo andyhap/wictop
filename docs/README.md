@@ -1,0 +1,20 @@
+# Dokumentasi wictop
+
+| Berkas | Isi |
+|---|---|
+| [fitur.md](fitur.md) | panduan fitur dan perilaku yang terlihat pengguna (pemakaian, tema, menu, panel, pill, perilaku bar, sapaan awal) |
+| [arsitektur.md](arsitektur.md) | model thread, tabel pesan, render dan idle, AppBar/z-order (halo), deteksi fullscreen, penahan jendela, muat ulang config, peta berkas |
+| [config.md](config.md) | referensi lengkap `config.toml`: lokasi, tiap bagian dengan tipe/bawaan/nilai sah, yang bisa diubah dari Settings |
+| [modul/bar.md](modul/bar.md) | bar: tata letak, gambar, menu, item status, sekunder/edge, penahan jendela |
+| [modul/pill.md](modul/pill.md) | pill: state machine, bentuk/pegas, media dan `Settle`, notifikasi, lirik, tab |
+| [modul/menu-panel.md](modul/menu-panel.md) | mesin dropdown dan panel: `PanelSpec`/`Widget`, kaca per gaya, alert |
+| [modul/pusat-kontrol.md](modul/pusat-kontrol.md) | Pusat Kontrol: katalog 21 kontrol, mode Edit Controls, Airplane Mode |
+| [modul/jaringan-bluetooth.md](modul/jaringan-bluetooth.md) | Wi-Fi dan Bluetooth: model, pekerja, manajer, batas |
+| [modul/cuaca.md](modul/cuaca.md) | cuaca, pencarian kota, lokasi tersimpan, data yang dikirim |
+| [modul/settings.md](modul/settings.md) | jendela Settings: jenis kontrol, halaman, cara menambah baris |
+| [modul/sistem.md](modul/sistem.md) | audio, kecerahan, radio, sesi daya, tray, suppress, keys, http, autostart, persist |
+| [modul/tema.md](modul/tema.md) | tema, tiga gaya kaca, latar bar, wallpaper |
+| [pengembangan.md](pengembangan.md) | build dan cek, tes render, konvensi, cara menambah fitur, pelajaran debugging |
+| [status.md](status.md) | keadaan saat ini, batas, yang belum teruji langsung, roadmap |
+
+Dokumen dalam bahasa Indonesia; nama API dan istilah teknis tetap asli.

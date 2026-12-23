@@ -1,0 +1,95 @@
+# Panduan pengembangan
+
+## Build dan cek
+
+Target: `x86_64-pc-windows-gnu`, dilintas-kompilasi dari WSL/NixOS lewat `build.sh` (toolchain nix dibuat
+sekali di `.toolchain/`; `build.sh` mengatur `PATH`, target, dan linker mingw). Tanpa argumen = `build --release`
+(hasil `target/x86_64-pc-windows-gnu/release/wictop.exe`).
+
+```sh
+./build.sh fmt --check
+./build.sh clippy --release --all-targets -- -D warnings
+./build.sh test --release
+./build.sh build --release
+```
+
+Tes dijalankan lewat interop WSL (exe tes Windows dipanggil dari WSL). Perintah panjang melebihi batas
+waktu foreground? Arahkan keluaran ke berkas lalu baca. Di Windows dengan rustup: `cargo build --release`,
+`cargo test` (belum pernah dicoba dengan MSVC). Peringatan clippy diperlakukan sebagai galat; jangan
+menambah `#[allow(dead_code)]` atau impor yang tak terpakai.
+
+## Tes render offscreen
+
+Tes bertanda `#[ignore]` dengan awalan `render_*` menggambar ke bitmap WIC (`src/testutil.rs`) dan menulis PNG
+ke `%TEMP%` Windows (dari WSL: `/mnt/c/Users/<pengguna>/AppData/Local/Temp/`). Jalankan satu per satu:
+
+```sh
+./build.sh test --release render_settings_pages -- --ignored
+```
+
+Contoh: `render_settings_pages`, `render_look_previews`, `render_scroll_cached` (Settings);
+`render_theme_menus`, `render_theme_notifications`, `render_theme_control_center`, `render_wifi_states`,
+`render_bt_states`, `render_cc1_*`, `render_anim2_filmstrips` (`bar/panels/preview.rs`); `render_hello_frames`
+(`hello.rs`); tes pill di `pill/draw.rs`. Variabel: `WICTOP_PREVIEW_TAG` (awalan nama berkas) dan
+`WICTOP_PREVIEW_W` (lebar) di `settings.rs`. Catatan: variabel lingkungan dari WSL **tidak diteruskan** ke
+proses Windows lewat interop, jadi tag tetap "x". Render WIC tidak memiliki blur/saturasi backdrop DWM,
+jadi pratinjau kaca hanya perkiraan.
+
+## Variabel lingkungan
+
+- `WICTOP_POWER_DRYRUN=1`: semua aksi daya hanya ditulis ke `%TEMP%\wictop-power-dryrun.log`, tidak dijalankan.
+  Tes tidak boleh memanggil `ExitWindowsEx`/`SetSuspendState`/`LockWorkStation` apa pun alasannya.
+- `WICTOP_PREVIEW_TAG`, `WICTOP_PREVIEW_W`: lihat di atas.
+
+## Konvensi
+
+- **Clean-room.** Semua kode ditulis sendiri; tidak ada kode, shader, atau aset pihak lain yang disalin.
+  Repo ini pribadi dan tidak untuk dipublikasikan.
+- **Tulis berkas hanya lewat jalur atomik** (`persist::write_atomic` / `save_config`). Tes **tidak menulis ke
+  disk milik pengguna**: penyimpanan di panel adalah no-op di bawah `#[cfg(test)]`.
+- Logika murni dipisah dari Win32 agar bisa diuji (`layout`, `state`, `shape`, `cc_layout`, `*_model`,
+  `fullscreen`, `clamp`, `Settle`). Win32 yang tidak bisa diuji ditandai di [status.md](status.md).
+- Tanpa thread atau timer permanen baru; timer hanya selama dibutuhkan. Idle CPU tidak boleh naik.
+- Jangan mencatat nama perangkat, alamat, PIN, password, SSID, atau teks pencarian.
+- Jangan menyentuh taskbar/dock bawah; AppBar dilepas di setiap jalur keluar.
+- Komentar kode berbahasa Indonesia; teks UI Settings berbahasa Inggris tanpa istilah teknis.
+
+## Cara menambah
+
+- **Kunci config**: `src/config.rs` (field + `Default`) → `config.toml` (nilai bawaan + komentar) →
+  [config.md](config.md) → bila perlu baris Settings → tes (`default_file_parses` otomatis memuat `config.toml`).
+  Semua bagian memakai `deny_unknown_fields`, jadi kunci baru wajib didaftarkan di struct.
+- **Baris Settings**: [modul/settings.md](modul/settings.md#menambah-satu-baris).
+- **Panel status**: buat pemilik panel di `bar/panels.rs` yang menghasilkan `PanelSpec` dari `Widget` dan
+  menangani `Event` → `Outcome` ([modul/menu-panel.md](modul/menu-panel.md)); daftarkan tag zona di `bar/mod.rs`;
+  pakai `Notify` + pesan ringan bila ada penyimpanan dari dalam panel.
+- **Kontrol Pusat Kontrol**: tambah `Info` di `CATALOG` (`cc_layout.rs`, kelas ukuran yang benar), petakan aksinya di
+  `action(id)`, dan perbarui katalog di [config.md](config.md) dan [modul/pusat-kontrol.md](modul/pusat-kontrol.md).
+
+## Pelajaran debugging
+
+### Halo
+Gejala: lingkaran gelap di sekitar pill. Akar masalah: urutan z bar berubah naik di atas pill (panggilan
+`SetWindowPos(HWND_TOPMOST)` pada bar yang sudah topmost, atau aktivasi oleh klik) sehingga blur acrylic bar
+menangkap pill hitam. Pembuktian yang berhasil: **log bertimestamp** pada setiap `place()` dan perubahan
+z-order, dipadukan dengan **pemantau piksel eksternal** (tangkap piksel di sekitar pill dari luar proses) untuk
+mengaitkan kemunculan halo dengan kejadian z-order tertentu. Perbaikan: [arsitektur.md](arsitektur.md#3-appbar-z-order-dan-pelajaran-halo).
+
+### Fullscreen palsu
+Gejala: notch hilang dan bar turun padahal tidak ada game. Pembuktian: **pemantau pasif bertimestamp** yang
+mencatat `SHQueryUserNotificationState` (quns), jendela foreground (kelas/geometri), dan z-order saat
+gejala muncul. Hasil: shell melaporkan BUSY untuk jendela Tauri (maximize atau biasa) di **monitor kedua**,
+dan ABN_FULLSCREENAPP(true) mentah diterima. Perbaikan: validasi ABN(true), pelacak jendela fullscreen,
+rekonsiliasi ([arsitektur.md](arsitektur.md#4-deteksi-fullscreen-srcfullscreenrs-barset_fullscreen)).
+
+### SMTC dan Limusic
+Pembuktian: pencatat pasif status sesi SMTC (status, posisi, `LastUpdatedTime` per sesi) memperlihatkan
+sesi Limusic melapor Playing/Paused bolak-balik dalam sub-detik dan posisi melompat antara nilai lama dan
+baru setelah seek; wictop hanya mengirim satu perintah per klik, jadi flapping berasal dari aplikasinya.
+Limusic dalam mode remote (mengontrol pemutaran di HP) tidak selalu meneruskan perintah ke HP. Tindakan sisi
+wictop: putar/jeda eksplisit + jendela penyelesaian `Settle` ([modul/pill.md](modul/pill.md#media-dan-settle)).
+
+### Kebocoran handle
+Saat mengukur handle proses, lonjakan sementara setelah membuka panel yang **turun kembali sekitar 90 detik
+setelah panel ditutup** itu normal (objek WinRT/COM dilepas bertahap); yang patut dicurigai hanya kenaikan
+yang tidak pernah turun setelah banyak siklus buka-tutup.
