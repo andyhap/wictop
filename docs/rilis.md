@@ -19,7 +19,7 @@ Repo `andyhap/wictop` privat, jadi cek versi di About memakai token GitHub. Cara
 2. Build: `./build.sh build --release`.
 3. Commit, lalu buat tag `vX.Y.Z` (mis. `v0.1.1`) dan push tag.
 4. GitHub > Releases > Draft a new release > pilih tag > terbitkan (bukan draft, bukan pre-release: endpoint
-   `latest` mengabaikan keduanya). Unggah `wictop.exe` sebagai aset.
+   `latest` mengabaikan keduanya). Unggah `wictop-setup.exe` (dibangun dengan `installer/build.sh`, lihat [installer.md](installer.md)) dan `wictop.exe` sebagai aset.
 5. About di mesin lain menampilkan "Version X.Y.Z available" bila tag lebih besar dari versi yang berjalan;
    **Open Release Page** membuka halaman rilis, unduh dan ganti exe secara manual (wictop tidak mengganti dirinya).
 

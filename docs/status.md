@@ -15,6 +15,7 @@ Keadaan saat ini.
 - Panel Wi-Fi menutup sendiri 700 ms setelah tersambung; pemilih kontrol bisa dinavigasi dengan panah/Enter/Spasi/Esc.
 - Stabilisasi: deteksi fullscreen tervalidasi dan dilacak, penahan jendela di bawah bar, `Settle` untuk media.
 - About: baris "Made by" dan cek versi GitHub saat tombol diklik (token di Credential Manager; [modul/about-update.md](modul/about-update.md), [rilis.md](rilis.md)); belum teruji langsung terhadap GitHub.
+- Installer `wictop-setup.exe` (`installer/`, [installer.md](installer.md)): pasang/perbarui/copot per pengguna, mode senyap; dibangun dan lulus tes murni, belum dijalankan di Windows (belum teruji langsung); tidak ditandatangani (SmartScreen).
 - Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
 - Pusat Notifikasi: Clear/tutup diingat di RAM dan disaring dari bacaan berikutnya; bila `ClearNotifications` gagal, tiap notifikasi dihapus satu per satu.
 - Animasi konten dibatasi 60 fps (`MAX_FPS` di `frame.rs`); lihat [pengembangan.md](pengembangan.md).
