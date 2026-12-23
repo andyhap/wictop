@@ -1229,6 +1229,13 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         "hide_on_maximized",
                     ),
                     toggle_row(
+                        "Keep Windows Below Menu Bar",
+                        "Move a window down if its top is hidden behind the bar",
+                        c.bar.keep_windows_below,
+                        "bar",
+                        "keep_windows_below",
+                    ),
+                    toggle_row(
                         "Show on All Displays",
                         "Show a menu bar on your other screens",
                         c.bar.all_monitors,

@@ -12,6 +12,7 @@ highlight_radius = 3.0 # sudut sorotan item saat menunya terbuka
 logo = "windows"      # "windows" (logo Windows 11, empat kotak) | "wictop"
 auto_hide = false     # sembunyikan bar otomatis (muncul saat kursor di tepi atas 120 ms)
 hide_on_maximized = false # sembunyikan bar saat ada jendela yang dimaksimalkan
+keep_windows_below = true # turunkan jendela yang puncaknya tertinggal di balik bar
 all_monitors = false  # tampilkan bar di semua monitor
 exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 

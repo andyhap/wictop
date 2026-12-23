@@ -185,6 +185,7 @@ Semuanya mati secara bawaan.
 
 - `[bar] auto_hide`: bar tersembunyi, muncul saat kursor menyentuh tepi atas.
 - `[bar] hide_on_maximized`: bar tersembunyi selama ada jendela dimaksimalkan di monitor itu.
+- `[bar] keep_windows_below` (bawaan `true`): jendela biasa yang puncaknya tertinggal di balik bar diturunkan ke bawah bar (hanya ukuran tetap, tanpa polling; dicek saat fokus berganti atau selesai dipindah/dipulihkan).
 - `[bar] all_monitors` (kecualikan lewat `exclude_monitors`): bar di setiap monitor.
 - Ctrl+drag item status (bahasa, volume, baterai, Wi-Fi, cari) untuk mengubah urutan; seret ke bawah
   keluar bar untuk menyembunyikannya. Hasilnya disimpan di `order.txt` di samping `config.toml`;

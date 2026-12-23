@@ -7,6 +7,7 @@ mod appmenu;
 pub(crate) mod battery;
 pub(crate) mod bluetooth;
 mod cc_layout;
+mod clamp;
 pub(crate) mod clock;
 mod keyboard;
 mod layout;
@@ -25,6 +26,9 @@ use std::rc::Rc;
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL,
+};
 use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
@@ -87,6 +91,11 @@ const TIMER_CLOCK: usize = 1;
 const TIMER_STARTUP: usize = 10;
 /// Rekonsiliasi fullscreen, hanya berjalan selama flag fullscreen menyala.
 const TIMER_FULLSCREEN: usize = 11;
+/// Satu kali, 100 ms setelah pergantian fokus/gerak jendela: turunkan jendela dari balik bar.
+const TIMER_CLAMP: usize = 12;
+/// Cek ulang ABN(true) yang belum terkonfirmasi (sekali pakai, paling banyak 3 kali).
+const TIMER_FS_PENDING: usize = 13;
+const CLAMP_MS: u32 = 100;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
 const TIMER_STATS: usize = 4;
@@ -196,7 +205,12 @@ struct Bar {
     hidden_mode: Cell<bool>,
     /// Bar menganggap ada aplikasi fullscreen (notch disembunyikan, bar diturunkan).
     fullscreen: Cell<bool>,
+    /// Jendela fullscreen yang dilacak (monitor utama); None = Presentation / tak diketahui.
+    fs_window: Cell<Option<HWND>>,
+    /// Jendela terakhir yang diturunkan dari balik bar (hwnd, tick).
+    last_clamp: Cell<Option<(isize, u64)>>,
     fullscreen_votes: RefCell<fullscreen::Votes>,
+    fullscreen_gate: RefCell<fullscreen::Gate>,
     /// Bar utama sedang ditampilkan sementara karena kursor di tepi atas.
     revealed: Cell<bool>,
     /// Sapaan awal berjalan: isi bar disembunyikan (opasitas 0) sampai pill melapor selesai.
@@ -312,7 +326,10 @@ pub fn run(config: Config) -> Result<bool> {
             secondaries: RefCell::new(Vec::new()),
             hidden_mode: Cell::new(false),
             fullscreen: Cell::new(false),
+            fs_window: Cell::new(None),
+            last_clamp: Cell::new(None),
             fullscreen_votes: RefCell::new(fullscreen::Votes::default()),
+            fullscreen_gate: RefCell::new(fullscreen::Gate::default()),
             revealed: Cell::new(false),
             startup: Cell::new(false),
             reveal_start: Cell::new(None),
@@ -2105,9 +2122,59 @@ impl Bar {
         self.kill(TIMER_DELIVER);
     }
 
+    /// ABN_FULLSCREENAPP: "false" diterapkan apa adanya; "true" divalidasi dulu (shell kadang
+    /// melapor palsu untuk jendela di monitor lain), dengan cek ulang singkat untuk balapan.
+    fn on_abn_fullscreen(&self, on: bool) {
+        let own = [self.hwnd, self.pill.get()];
+        if !on {
+            self.fullscreen_gate.borrow_mut().cancel();
+            self.kill(TIMER_FS_PENDING);
+            // Fokus pindah ke monitor lain membuat shell melapor "false" padahal jendela
+            // fullscreen-nya masih menutup monitor utama: abaikan.
+            let tracked = self.fs_window.get();
+            let still = self.fullscreen.get()
+                && tracked.is_some_and(|w| fullscreen::still_fullscreen_now(w, &own));
+            if fullscreen::accept_abn_false(tracked.is_some() && self.fullscreen.get(), still) {
+                self.set_fullscreen(false);
+            }
+            return;
+        }
+        let p = fullscreen::probe(&own);
+        let step = self.fullscreen_gate.borrow_mut().on_abn_true(p.fullscreen);
+        self.run_gate_step(step, p.window);
+    }
+
+    fn fullscreen_pending_timer(&self) {
+        self.kill(TIMER_FS_PENDING);
+        let own = [self.hwnd, self.pill.get()];
+        let p = fullscreen::probe(&own);
+        let step = self.fullscreen_gate.borrow_mut().on_timer(p.fullscreen);
+        self.run_gate_step(step, p.window);
+    }
+
+    fn run_gate_step(&self, step: fullscreen::Step, window: Option<HWND>) {
+        match step {
+            fullscreen::Step::Apply => {
+                self.set_fullscreen(true);
+                // Setelah set_fullscreen: ABN(true) berikutnya (jendela baru) mengganti yang lama.
+                self.fs_window.set(window);
+            }
+            fullscreen::Step::Wait(ms) => {
+                // SAFETY: timer pada jendela sendiri.
+                unsafe {
+                    SetTimer(Some(self.hwnd), TIMER_FS_PENDING, ms, None);
+                }
+            }
+            fullscreen::Step::Drop => {}
+        }
+    }
+
     /// Satu jalur masuk/keluar fullscreen: dipakai ABN dan rekonsiliasi.
     fn set_fullscreen(&self, on: bool) {
         self.fullscreen.set(on);
+        if !on {
+            self.fs_window.set(None);
+        }
         self.fullscreen_votes.borrow_mut().reset();
         // SAFETY: jendela milik kita; timer hanya hidup selama fullscreen.
         unsafe {
@@ -2157,9 +2224,75 @@ impl Bar {
             return;
         }
         let own = [self.hwnd, self.pill.get()];
-        let real = fullscreen::is_fullscreen_now(&own);
+        let real = fullscreen::is_fullscreen_now(self.fs_window.get(), &own);
         if self.fullscreen_votes.borrow_mut().observe(real) {
             self.set_fullscreen(false);
+        }
+    }
+
+    /// Turunkan jendela depan yang puncaknya di balik bar (lihat `clamp::clamp_top`).
+    fn clamp_foreground(&self) {
+        if !self.config.borrow().bar.keep_windows_below
+            || self.hidden_mode.get()
+            || self.fullscreen.get()
+        {
+            return;
+        }
+        // SAFETY: hanya membaca fakta jendela depan, lalu satu SetWindowPos tanpa ukuran/z/aktivasi.
+        unsafe {
+            let h = GetForegroundWindow();
+            if h.is_invalid() || h == self.hwnd || h == self.pill.get() {
+                return;
+            }
+            let mut win = RECT::default();
+            let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if mon.is_invalid()
+                || GetWindowRect(h, &mut win).is_err()
+                || !GetMonitorInfoW(mon, &mut info).as_bool()
+            {
+                return;
+            }
+            let style = GetWindowLongW(h, GWL_STYLE) as u32;
+            let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            let mut pid = 0u32;
+            let thread = GetWindowThreadProcessId(h, Some(&mut pid));
+            let mut gui = GUITHREADINFO {
+                cbSize: size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            let dragging =
+                GetGUIThreadInfo(thread, &mut gui).is_ok() && gui.flags.0 & GUI_INMOVESIZE.0 != 0;
+            let flags = clamp::Flags {
+                visible: IsWindowVisible(h).as_bool(),
+                iconic: IsIconic(h).as_bool(),
+                zoomed: IsZoomed(h).as_bool(),
+                caption: style & WS_CAPTION.0 == WS_CAPTION.0,
+                tool_window: ex & WS_EX_TOOLWINDOW.0 != 0,
+                own_process: pid == std::process::id(),
+                shell: is_shell(h),
+                dragging,
+            };
+            let Some(top) = clamp::clamp_top(win, info.rcMonitor, info.rcWork, flags) else {
+                return;
+            };
+            let now = GetTickCount64();
+            if !clamp::rate_ok(self.last_clamp.get(), h, now) {
+                return;
+            }
+            self.last_clamp.set(Some((h.0 as isize, now)));
+            let _ = SetWindowPos(
+                h,
+                None,
+                win.left,
+                top,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -2259,6 +2392,11 @@ impl Bar {
         match id {
             TIMER_STARTUP => self.finish_startup(),
             TIMER_FULLSCREEN => self.reconcile_fullscreen(),
+            TIMER_FS_PENDING => self.fullscreen_pending_timer(),
+            TIMER_CLAMP => {
+                self.kill(TIMER_CLAMP);
+                self.clamp_foreground();
+            }
             TIMER_MAXIMIZED => {
                 self.kill(TIMER_MAXIMIZED);
                 self.sync_visibility();
@@ -2525,7 +2663,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match wparam.0 as u32 {
                 ABN_POSCHANGED => bar.place("abn_poschanged"),
                 // Aplikasi fullscreen (game, video): bar mundur, lalu naik lagi.
-                ABN_FULLSCREENAPP => bar.set_fullscreen(lparam.0 != 0),
+                ABN_FULLSCREENAPP => bar.on_abn_fullscreen(lparam.0 != 0),
                 _ => {}
             }
             LRESULT(0)
@@ -2536,6 +2674,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_FOREGROUND => {
             bar.reconcile_fullscreen();
+            if bar.config.borrow().bar.keep_windows_below {
+                // Setel ulang timer sekali pakai: rentetan event digabung.
+                SetTimer(Some(hwnd), TIMER_CLAMP, CLAMP_MS, None);
+            }
             bar.refresh_app();
             LRESULT(0)
         }

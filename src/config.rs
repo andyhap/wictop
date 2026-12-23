@@ -42,6 +42,8 @@ pub struct Bar {
     pub auto_hide: bool,
     /// Sembunyikan bar saat ada jendela yang dimaksimalkan di monitor itu.
     pub hide_on_maximized: bool,
+    /// Turunkan jendela biasa yang puncaknya tertinggal di balik bar.
+    pub keep_windows_below: bool,
     /// Tampilkan bar di semua monitor (bawaan: monitor utama saja).
     pub all_monitors: bool,
     /// Nama monitor yang dilewati saat `all_monitors = true` (mis. "\\\\.\\DISPLAY2").
@@ -61,6 +63,7 @@ impl Default for Bar {
             logo: Logo::Windows,
             auto_hide: false,
             hide_on_maximized: false,
+            keep_windows_below: true,
             all_monitors: false,
             exclude_monitors: Vec::new(),
         }
@@ -717,6 +720,14 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_windows_below_defaults_on_and_parses_off() {
+        assert!(Config::default().bar.keep_windows_below);
+        assert!(Config::parse(DEFAULT).unwrap().bar.keep_windows_below);
+        let off = DEFAULT.replace("keep_windows_below = true", "keep_windows_below = false");
+        assert!(!Config::parse(&off).unwrap().bar.keep_windows_below);
+    }
 
     #[test]
     fn default_file_parses() {

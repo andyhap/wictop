@@ -4,6 +4,7 @@
 //! (`SHQueryUserNotificationState` + jendela latar depan), bukan dari pemberitahuan saja.
 
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
@@ -12,7 +13,9 @@ use windows::Win32::UI::Shell::{
     QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowRect, IsIconic,
+    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV,
+    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 /// Selang rekonsiliasi saat flag fullscreen menyala.
@@ -105,43 +108,253 @@ fn query() -> Option<Quns> {
     })
 }
 
-fn foreground(own: &[HWND]) -> Foreground {
+const SHELL_CLASSES: [&str; 4] = [
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+];
+
+fn primary_rect() -> Option<RECT> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: struct lokal.
+    unsafe {
+        let mon = MonitorFromPoint(Default::default(), MONITOR_DEFAULTTOPRIMARY);
+        GetMonitorInfoW(mon, &mut info)
+            .as_bool()
+            .then_some(info.rcMonitor)
+    }
+}
+
+/// Jendela depan bila ia menutup monitor utama (dan layak dihitung).
+fn foreground(own: &[HWND]) -> (Foreground, Option<HWND>) {
+    let none = (
+        Foreground {
+            covers_monitor: false,
+        },
+        None,
+    );
     // SAFETY: hanya membaca jendela latar depan dan monitor utama.
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.is_invalid() || own.contains(&hwnd) {
-            return Foreground {
-                covers_monitor: false,
-            };
-        }
-        let mut win = RECT::default();
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            ..Default::default()
+        let Some(mon) = primary_rect() else {
+            return none;
         };
-        let mon = MonitorFromPoint(Default::default(), MONITOR_DEFAULTTOPRIMARY);
-        if GetWindowRect(hwnd, &mut win).is_err() || !GetMonitorInfoW(mon, &mut info).as_bool() {
-            return Foreground {
-                covers_monitor: false,
-            };
+        let mut win = RECT::default();
+        if hwnd.is_invalid() || own.contains(&hwnd) || GetWindowRect(hwnd, &mut win).is_err() {
+            return none;
         }
-        let class = class_of(hwnd);
-        let shell = [
-            "Progman",
-            "WorkerW",
-            "Shell_TrayWnd",
-            "Shell_SecondaryTrayWnd",
-        ]
-        .contains(&class.as_str());
-        Foreground {
-            covers_monitor: covers(win, info.rcMonitor, IsIconic(hwnd).as_bool(), shell),
+        let shell = SHELL_CLASSES.contains(&class_of(hwnd).as_str());
+        if covers(win, mon, IsIconic(hwnd).as_bool(), shell) {
+            (
+                Foreground {
+                    covers_monitor: true,
+                },
+                Some(hwnd),
+            )
+        } else {
+            none
         }
     }
 }
 
+/// Fakta satu jendela fullscreen yang dilacak.
+#[derive(Clone, Copy, Debug)]
+pub struct WindowFacts {
+    /// Masih ada dan terlihat.
+    pub alive: bool,
+    pub iconic: bool,
+    pub cloaked: bool,
+    pub rect: RECT,
+}
+
+/// Satu jendela di atas jendela fullscreen dalam z-order.
+#[derive(Clone, Copy, Debug)]
+pub struct Above {
+    /// Luas irisannya dengan monitor utama (px persegi).
+    pub area: i64,
+    /// Overlay/toolwindow/shell/milik wictop: tidak dihitung sebagai penutup.
+    pub ignorable: bool,
+}
+
+/// Jendela yang dilacak masih benar-benar fullscreen di monitor utama? Tidak bergantung pada
+/// jendela depan: fokus pindah ke monitor lain tidak melepas. Tertutup bila ada jendela lain
+/// (bukan overlay) di atasnya yang menutup >= 90% luas monitor.
+pub fn still_fullscreen(w: WindowFacts, mon: RECT, above: &[Above]) -> bool {
+    if !w.alive || w.iconic || w.cloaked || !covers(w.rect, mon, false, false) {
+        return false;
+    }
+    let mon_area = i64::from(mon.right - mon.left) * i64::from(mon.bottom - mon.top);
+    !above
+        .iter()
+        .any(|a| !a.ignorable && a.area * 10 >= mon_area * 9)
+}
+
+/// ABN(false) diterima kecuali jendela fullscreen yang dilacak masih benar-benar fullscreen.
+pub fn accept_abn_false(tracked: bool, still: bool) -> bool {
+    !(tracked && still)
+}
+
+fn is_cloaked(hwnd: HWND) -> bool {
+    let mut v = 0u32;
+    // SAFETY: buffer lokal sebesar atribut.
+    unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut v as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && v != 0
+    }
+}
+
+fn rect_of(hwnd: HWND) -> RECT {
+    let mut r = RECT::default();
+    // SAFETY: struct lokal; gagal = rect kosong (tidak menutup).
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut r);
+    }
+    r
+}
+
+/// Bacaan nyata untuk jendela fullscreen yang dilacak. `own` = jendela wictop.
+pub fn still_fullscreen_now(hwnd: HWND, own: &[HWND]) -> bool {
+    let Some(mon) = primary_rect() else {
+        return false;
+    };
+    // SAFETY: hanya membaca jendela dan z-order.
+    unsafe {
+        let facts = WindowFacts {
+            alive: IsWindow(Some(hwnd)).as_bool() && IsWindowVisible(hwnd).as_bool(),
+            iconic: IsIconic(hwnd).as_bool(),
+            cloaked: is_cloaked(hwnd),
+            rect: rect_of(hwnd),
+        };
+        if !facts.alive || facts.iconic || facts.cloaked {
+            return false;
+        }
+        let me = std::process::id();
+        let mut above = Vec::new();
+        let mut cur = GetWindow(hwnd, GW_HWNDPREV).ok();
+        for _ in 0..300 {
+            let Some(w) = cur else { break };
+            cur = GetWindow(w, GW_HWNDPREV).ok();
+            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || is_cloaked(w) {
+                continue;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(w, Some(&mut pid));
+            let ex = GetWindowLongW(w, GWL_EXSTYLE) as u32;
+            let r = rect_of(w);
+            let (iw, ih) = (
+                i64::from((r.right.min(mon.right) - r.left.max(mon.left)).max(0)),
+                i64::from((r.bottom.min(mon.bottom) - r.top.max(mon.top)).max(0)),
+            );
+            above.push(Above {
+                area: iw * ih,
+                ignorable: pid == me
+                    || own.contains(&w)
+                    || ex & (WS_EX_TRANSPARENT.0 | WS_EX_TOOLWINDOW.0) != 0
+                    || SHELL_CLASSES.contains(&class_of(w).as_str()),
+            });
+        }
+        still_fullscreen(facts, mon, &above)
+    }
+}
+
+/// Hasil satu langkah gerbang ABN(true).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Terkonfirmasi: terapkan fullscreen.
+    Apply,
+    /// Belum terkonfirmasi: cek ulang setelah sekian ms.
+    Wait(u32),
+    /// Semua pengecekan gagal / dibatalkan: buang.
+    Drop,
+}
+
+/// Gerbang untuk ABN(true): shell kadang melapor fullscreen palsu (mis. jendela Tauri di monitor
+/// kedua), jadi "true" mentah tidak diterapkan sebelum keadaan nyata mengonfirmasinya. Bila belum
+/// cocok (balapan: foreground belum berpindah), cek ulang beberapa kali dengan timer sekali pakai.
+/// Gerbang tidak pernah menghasilkan `Apply` tanpa konfirmasi.
+#[derive(Default, Debug)]
+pub struct Gate {
+    next: Option<usize>,
+}
+
+impl Gate {
+    /// Jeda cek ulang setelah ABN(true) yang belum terkonfirmasi.
+    pub const DELAYS_MS: [u32; 3] = [250, 500, 1000];
+
+    #[cfg(test)]
+    pub fn pending(&self) -> bool {
+        self.next.is_some()
+    }
+
+    /// ABN(true) datang; `confirmed` = keputusan nyata saat ini.
+    pub fn on_abn_true(&mut self, confirmed: bool) -> Step {
+        if confirmed {
+            self.next = None;
+            return Step::Apply;
+        }
+        self.next = Some(1);
+        Step::Wait(Self::DELAYS_MS[0])
+    }
+
+    /// Timer cek ulang berbunyi.
+    pub fn on_timer(&mut self, confirmed: bool) -> Step {
+        let Some(i) = self.next else {
+            return Step::Drop;
+        };
+        if confirmed {
+            self.next = None;
+            return Step::Apply;
+        }
+        match Self::DELAYS_MS.get(i) {
+            Some(&ms) => {
+                self.next = Some(i + 1);
+                Step::Wait(ms)
+            }
+            None => {
+                self.next = None;
+                Step::Drop
+            }
+        }
+    }
+
+    /// ABN(false) atau keadaan sudah diterapkan: buang yang menunggu.
+    pub fn cancel(&mut self) {
+        self.next = None;
+    }
+}
+
+/// Bacaan nyata saat ini.
+pub struct Probe {
+    pub fullscreen: bool,
+    /// Jendela depan yang menutup monitor utama (bila ada), untuk dilacak setelah terkonfirmasi.
+    pub window: Option<HWND>,
+}
+
 /// Bacaan nyata saat ini; `own` = jendela milik wictop yang tidak boleh dihitung.
-pub fn is_fullscreen_now(own: &[HWND]) -> bool {
-    decide(query(), foreground(own))
+pub fn probe(own: &[HWND]) -> Probe {
+    let (fg, window) = foreground(own);
+    Probe {
+        fullscreen: decide(query(), fg),
+        window,
+    }
+}
+
+/// Bacaan untuk rekonsiliasi: jendela yang dilacak bila ada, selain itu keputusan lama.
+pub fn is_fullscreen_now(tracked: Option<HWND>, own: &[HWND]) -> bool {
+    match tracked {
+        Some(w) => still_fullscreen_now(w, own),
+        None => probe(own).fullscreen,
+    }
 }
 
 #[cfg(test)]
@@ -213,5 +426,178 @@ mod tests {
         assert!(v.observe(false));
         v.reset();
         assert!(!v.observe(false));
+    }
+
+    const MON: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+
+    fn facts(rect: RECT) -> WindowFacts {
+        WindowFacts {
+            alive: true,
+            iconic: false,
+            cloaked: false,
+            rect,
+        }
+    }
+
+    #[test]
+    fn still_fullscreen_table() {
+        let full = r(0, 0, 1920, 1080);
+        let maxed = Above {
+            area: 1920 * 1040,
+            ignorable: false,
+        };
+        let small = Above {
+            area: 400 * 600,
+            ignorable: false,
+        };
+        let overlay = Above {
+            area: 1920 * 1080,
+            ignorable: true,
+        };
+        assert!(still_fullscreen(facts(full), MON, &[]));
+        assert!(
+            still_fullscreen(facts(full), MON, &[small]),
+            "jendela kecil di atas"
+        );
+        assert!(
+            still_fullscreen(facts(full), MON, &[overlay]),
+            "overlay diabaikan"
+        );
+        assert!(
+            !still_fullscreen(facts(full), MON, &[maxed]),
+            "tertutup maximize"
+        );
+        assert!(!still_fullscreen(facts(full), MON, &[small, maxed]));
+        let mut w = facts(full);
+        w.alive = false;
+        assert!(!still_fullscreen(w, MON, &[]), "hilang");
+        let mut w = facts(full);
+        w.iconic = true;
+        assert!(!still_fullscreen(w, MON, &[]));
+        let mut w = facts(full);
+        w.cloaked = true;
+        assert!(!still_fullscreen(w, MON, &[]));
+        assert!(
+            !still_fullscreen(facts(r(0, 0, 1920, 1040)), MON, &[]),
+            "tak menutup"
+        );
+    }
+
+    #[test]
+    fn abn_false_ignored_only_while_tracked_window_is_still_fullscreen() {
+        assert!(!accept_abn_false(true, true));
+        assert!(
+            accept_abn_false(true, false),
+            "jendela hilang/tertutup/keluar fullscreen"
+        );
+        assert!(
+            accept_abn_false(false, true),
+            "tanpa jendela dilacak: logika lama"
+        );
+        assert!(accept_abn_false(false, false));
+    }
+
+    /// Fokus pindah ke monitor lain: jendela fullscreen tetap menutup, tidak ada suara negatif.
+    /// Pelepasan sah (tertutup maximize) tetap lewat hysteresis dua bacaan.
+    #[test]
+    fn focus_on_other_monitor_keeps_flag_but_real_exit_releases() {
+        let full = facts(r(0, 0, 1920, 1080));
+        let mut v = Votes::default();
+        for _ in 0..5 {
+            assert!(!v.observe(still_fullscreen(full, MON, &[])));
+        }
+        let maxed = [Above {
+            area: 1920 * 1080,
+            ignorable: false,
+        }];
+        assert!(!v.observe(still_fullscreen(full, MON, &maxed)));
+        assert!(v.observe(still_fullscreen(full, MON, &maxed)));
+    }
+
+    #[test]
+    fn abn_true_acceptance_table() {
+        let cases = [
+            (Some(Quns::Busy), NOFG, false),
+            (Some(Quns::Busy), FG, true),
+            (Some(Quns::D3d), FG, true),
+            (Some(Quns::D3d), NOFG, false),
+            (Some(Quns::Presentation), NOFG, true),
+            (Some(Quns::Accepts), FG, false),
+            (Some(Quns::Other), FG, false),
+        ];
+        for (q, fg, want) in cases {
+            assert_eq!(decide(q, fg), want, "{q:?} {fg:?}");
+        }
+    }
+
+    #[test]
+    fn gate_confirms_immediately() {
+        let mut g = Gate::default();
+        assert_eq!(g.on_abn_true(true), Step::Apply);
+        assert!(!g.pending());
+    }
+
+    #[test]
+    fn gate_confirms_on_second_recheck() {
+        let mut g = Gate::default();
+        assert_eq!(g.on_abn_true(false), Step::Wait(250));
+        assert!(g.pending());
+        assert_eq!(g.on_timer(false), Step::Wait(500));
+        assert_eq!(g.on_timer(true), Step::Apply);
+        assert!(!g.pending());
+    }
+
+    #[test]
+    fn gate_drops_after_all_rechecks_fail() {
+        let mut g = Gate::default();
+        let mut applied = false;
+        let mut step = g.on_abn_true(false);
+        let mut waits = 0;
+        while let Step::Wait(_) = step {
+            waits += 1;
+            step = g.on_timer(false);
+            applied |= step == Step::Apply;
+        }
+        assert_eq!((waits, step, applied), (3, Step::Drop, false));
+        assert!(!g.pending());
+        assert_eq!(
+            g.on_timer(true),
+            Step::Drop,
+            "timer nyasar tidak menerapkan"
+        );
+    }
+
+    #[test]
+    fn abn_false_cancels_pending() {
+        let mut g = Gate::default();
+        g.on_abn_true(false);
+        g.cancel();
+        assert!(!g.pending());
+        assert_eq!(g.on_timer(true), Step::Drop);
+    }
+
+    /// Kasus ditolak tidak pernah sampai ke Machine: tanpa Apply tidak ada Event::Fullscreen(true).
+    #[test]
+    fn rejected_true_never_hides_the_pill() {
+        use crate::pill::state::{Event, Machine, Mode};
+        let mut m = Machine::default();
+        let mut g = Gate::default();
+        let mut step = g.on_abn_true(decide(Some(Quns::Busy), NOFG));
+        loop {
+            match step {
+                Step::Apply => {
+                    m.handle(Event::Fullscreen(true));
+                    break;
+                }
+                Step::Wait(_) => step = g.on_timer(decide(Some(Quns::Busy), NOFG)),
+                Step::Drop => break,
+            }
+        }
+        assert_eq!(m.mode(), Mode::Idle);
     }
 }

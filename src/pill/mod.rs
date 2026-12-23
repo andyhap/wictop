@@ -10,7 +10,7 @@ pub(crate) mod notices;
 mod shape;
 mod shelf;
 pub(crate) mod spring;
-mod state;
+pub(crate) mod state;
 mod sysmon;
 mod timer;
 
