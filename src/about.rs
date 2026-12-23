@@ -531,7 +531,7 @@ fn register() {
 
 /// Buka About (atau angkat yang sudah terbuka). `bar` menentukan monitor tempat jendela dipusatkan.
 pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
-    if let Some(hwnd) = WINDOW.with(|w| w.borrow().as_ref().map(|s| s.hwnd)) {
+    if let Some(hwnd) = WINDOW.with(|w| w.try_borrow().ok()?.as_ref().map(|s| s.hwnd)) {
         // SAFETY: jendela milik kita.
         unsafe {
             if IsIconic(hwnd).as_bool() {
@@ -618,7 +618,11 @@ pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
         tracking: false,
     };
     st.paint();
-    WINDOW.with(|w| *w.borrow_mut() = Some(st));
+    WINDOW.with(|w| {
+        if let Ok(mut slot) = w.try_borrow_mut() {
+            *slot = Some(st);
+        }
+    });
     // SAFETY: jendela milik kita.
     unsafe {
         let _ = SetForegroundWindow(hwnd);
@@ -627,7 +631,7 @@ pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
 
 /// Tutup About bila terbuka (dipanggil saat wictop keluar).
 pub fn close() {
-    if let Some(h) = WINDOW.with(|w| w.borrow().as_ref().map(|s| s.hwnd)) {
+    if let Some(h) = WINDOW.with(|w| w.try_borrow().ok()?.as_ref().map(|s| s.hwnd)) {
         // SAFETY: jendela milik kita.
         unsafe {
             let _ = DestroyWindow(h);

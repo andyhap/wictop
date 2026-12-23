@@ -171,6 +171,8 @@ unsafe fn measure_text(format: &IDWriteTextFormat, s: &str) -> f32 {
 }
 const NC_WIDGET_GAP: f32 = 16.0;
 /// Kolom teks 30 pt + jarak 6.
+/// Lantai ukuran font teks sekunder di panel (pt); tidak ada teks sekunder yang lebih kecil.
+pub const MIN_SECONDARY_PT: f32 = 11.5;
 const FIELD_H: f32 = 36.0;
 const HEADING_LARGE_H: f32 = 34.0;
 const HEADING_H: f32 = 30.0;
@@ -1325,20 +1327,20 @@ impl PanelFonts {
                 subtitle: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.0).max(9.0),
+                    (base - 1.0).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 subtitle_center: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 1.0).max(9.0),
+                    (base - 1.0).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 para: {
                     let f = format(
                         &text,
                         DWRITE_FONT_WEIGHT_NORMAL,
-                        (base - 1.0).max(9.0),
+                        (base - 1.0).max(MIN_SECONDARY_PT),
                         DWRITE_TEXT_ALIGNMENT_LEADING,
                     )?;
                     f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
@@ -1354,31 +1356,31 @@ impl PanelFonts {
                 header: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base - 2.0).max(9.0),
+                    (base - 1.5).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 tile_title: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base - 1.0).max(10.0),
+                    (base - 1.0).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 tile_sub: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 2.5).max(9.0),
+                    (base - 1.5).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 tile_center: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 2.5).max(9.0),
+                    (base - 1.5).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 button: format(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    (base - 1.0).max(10.0),
+                    (base - 1.0).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                 )?,
                 tile_center_bold: format(
@@ -1390,7 +1392,7 @@ impl PanelFonts {
                 tile_right: format(
                     &text,
                     DWRITE_FONT_WEIGHT_NORMAL,
-                    (base - 2.5).max(9.0),
+                    (base - 1.5).max(MIN_SECONDARY_PT),
                     DWRITE_TEXT_ALIGNMENT_TRAILING,
                 )?,
                 heading_large: format(
@@ -2341,8 +2343,8 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             &fonts.icon_md,
                             rect(cx - 11.0, cy - 11.0, 22.0, 22.0),
                         );
-                        let tx = x0 + m + 46.0;
-                        let tw = left_w - 54.0;
+                        let tx = x0 + m + 43.0;
+                        let tw = left_w - 46.0;
                         pen.set(look.text);
                         pen.text(&item.title, &fonts.tile_title, rect(tx, ry + 4.0, tw, 16.0));
                         pen.set(look.secondary);
@@ -2382,8 +2384,8 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         &fonts.icon_md,
                         rect(fcx - 11.0, fcy - 11.0, 22.0, 22.0),
                     );
-                    let ftx = right_x + 46.0;
-                    let ftw = right_w - 52.0;
+                    let ftx = right_x + 43.0;
+                    let ftw = right_w - 46.0;
                     if focus_sub.is_empty() {
                         pen.set(look.text);
                         pen.text(focus_label, &fonts.tile_title, rect(ftx, y, ftw, focus_h));
@@ -2717,8 +2719,8 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             &pen,
                             fonts,
                             look,
-                            x0 + cell[0] + 60.0,
-                            cell[2] - 66.0,
+                            x0 + cell[0] + 56.0,
+                            cell[2] - 60.0,
                             cy,
                             &item.title,
                             &item.subtitle,
@@ -4974,5 +4976,19 @@ mod tests {
         assert_eq!(meter_tone(0.75, true, acc), Rgb(255, 159, 10));
         assert_eq!(meter_tone(0.9, true, acc), Rgb(255, 69, 58));
         assert_eq!(meter_tone(0.95, false, acc), acc);
+    }
+
+    #[test]
+    fn secondary_font_floor_is_enforced_at_any_menu_size() {
+        // Font sekunder dibentuk dari (base - k).max(MIN_SECONDARY_PT): untuk base terkecil tetap >= lantai.
+        for base in [9.0_f32, 11.0, 13.0, 16.0] {
+            for k in [1.0_f32, 1.5, 2.5] {
+                assert!((base - k).max(MIN_SECONDARY_PT) >= 11.5);
+            }
+        }
+        assert!(!include_str!("widgets.rs")
+            .lines()
+            .filter(|l| l.contains("(base -") && l.contains(".max(") && !l.contains(".filter("))
+            .any(|l| !l.contains("MIN_SECONDARY_PT")));
     }
 }

@@ -335,6 +335,8 @@ struct State {
 
 thread_local! {
     static WINDOW: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
+    /// HWND jendela yang terbuka (0 = tidak ada); bisa dibaca walau `WINDOW`/state sedang dipinjam.
+    static OPEN_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
 fn register() {
@@ -362,9 +364,17 @@ fn register() {
     });
 }
 
+/// HWND jendela yang terbuka. Tidak meminjam state: pesan yang datang sinkron saat state sedang
+/// dipinjam (mis. klik ganda tombol taskbar) tidak boleh panic (panic = abort) maupun membuat
+/// jendela kedua.
+fn current_hwnd() -> Option<HWND> {
+    let raw = OPEN_HWND.with(|c| c.get());
+    (raw != 0).then_some(HWND(raw as *mut _))
+}
+
 /// Buka jendela Settings (atau fokuskan yang sudah terbuka).
 pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
-    if let Some(hwnd) = WINDOW.with(|w| w.borrow().as_ref().map(|s| s.borrow().hwnd)) {
+    if let Some(hwnd) = current_hwnd() {
         // SAFETY: jendela milik kita.
         unsafe {
             if IsIconic(hwnd).as_bool() {
@@ -423,6 +433,7 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
 
     let fresh = Config::load().unwrap_or_default();
     let canvas = Canvas::new(gpu, hwnd).ok();
+    OPEN_HWND.with(|c| c.set(hwnd.0 as isize));
     let state = Rc::new(RefCell::new(State {
         hwnd,
         owner,
@@ -457,15 +468,18 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
         animating: false,
         last_tick: 0.0,
     }));
-    WINDOW.with(|w| *w.borrow_mut() = Some(state.clone()));
+    WINDOW.with(|w| {
+        if let Ok(mut slot) = w.try_borrow_mut() {
+            *slot = Some(state.clone());
+        }
+    });
     state.borrow_mut().refresh_groups();
     state.borrow_mut().paint();
 }
 
 /// Tutup jendela Settings bila sedang terbuka (dipanggil saat wictop keluar).
 pub fn close() {
-    let hwnd = WINDOW.with(|w| w.borrow().as_ref().map(|s| s.borrow().hwnd));
-    if let Some(h) = hwnd {
+    if let Some(h) = current_hwnd() {
         // SAFETY: jendela milik kita.
         unsafe {
             let _ = DestroyWindow(h);
@@ -532,7 +546,7 @@ impl State {
     }
 
     fn start_anim(&mut self) {
-        if crate::pill::reduced_motion() {
+        if crate::motion::reduced() {
             self.snap_anim();
             return;
         }
@@ -745,7 +759,12 @@ impl State {
     }
 
     fn paint(&mut self) {
+        // SAFETY: hwnd milik kita.
+        let minimized = unsafe { IsIconic(self.hwnd).as_bool() };
         let (w, h, pw, ph) = self.client_size();
+        if !paintable(pw, ph, minimized) {
+            return;
+        }
         let scale = self.scale();
         if self.canvas.is_none() {
             self.canvas = Canvas::new(&self.gpu, self.hwnd).ok();
@@ -2043,13 +2062,29 @@ fn content_height(groups: &[SettingGroup]) -> f32 {
     y
 }
 
+/// Ukuran klien minimum (piksel fisik) agar menggambar masuk akal; di bawahnya (jendela
+/// diminimalkan = klien 0x0) frame dilewati dan digambar ulang saat dipulihkan.
+const MIN_PAINT_PX: u32 = 64;
+
+/// Layak digambar? Tidak saat diminimalkan atau klien terlalu kecil.
+fn paintable(pw: u32, ph: u32, minimized: bool) -> bool {
+    !minimized && pw >= MIN_PAINT_PX && ph >= MIN_PAINT_PX
+}
+
+/// Tinggi minimum thumb scrollbar (dp).
+const THUMB_MIN: f32 = 28.0;
+
 /// Geometri thumb scrollbar (y, tinggi) bila konten lebih tinggi dari jendela.
 fn thumb_geom(h: f32, total: f32, scroll: f32) -> Option<(f32, f32)> {
     if total <= h + 1.0 {
         return None;
     }
     let track = h - 2.0 * S2;
-    let thumb = (track * h / total).clamp(28.0, track);
+    // Jendela kecil/diminimalkan: tidak ada tempat untuk thumb (clamp akan panic bila min > max).
+    if track < THUMB_MIN {
+        return None;
+    }
+    let thumb = (track * h / total).clamp(THUMB_MIN, track);
     let y = S2 + (track - thumb) * (scroll / (total - h)).clamp(0.0, 1.0);
     Some((y, thumb))
 }
@@ -3104,7 +3139,7 @@ unsafe fn draw_toggle(
 /// Jalankan `f` pada state Settings bila tidak sedang dipinjam (reentrancy aman).
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     WINDOW.with(|w| {
-        let rc = w.borrow().as_ref().cloned()?;
+        let rc = w.try_borrow().ok()?.as_ref().cloned()?;
         let mut st = rc.try_borrow_mut().ok()?;
         Some(f(&mut st))
     })
@@ -3185,7 +3220,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         m if m == frame::message() => {
             frame::ack(hwnd);
             WINDOW.with(|w| {
-                if let Some(s) = w.borrow().as_ref() {
+                if let Some(s) = w.try_borrow().ok().and_then(|g| g.as_ref().cloned()) {
                     if let Ok(mut st) = s.try_borrow_mut() {
                         if st.animating {
                             st.tick_anim();
@@ -3208,7 +3243,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_DESTROY => {
             frame::stop(hwnd);
-            let gpu = WINDOW.with(|w| w.borrow_mut().take().map(|s| s.borrow().gpu.clone()));
+            OPEN_HWND.with(|c| c.set(0));
+            let gpu = WINDOW.with(|w| {
+                let rc = w.try_borrow_mut().ok()?.take()?;
+                let gpu = rc.try_borrow().ok().map(|s| s.gpu.clone());
+                gpu
+            });
             // Cache D2D dibuang; working set tidak dipaksa turun (hanya memicu page fault ulang).
             if let Some(gpu) = gpu {
                 gpu.trim();
@@ -3760,6 +3800,25 @@ mod tests {
             steps as f32 / 180.0 < 0.5,
             "terlalu lambat: {steps} langkah"
         );
+    }
+
+    #[test]
+    fn paintable_skips_minimized_and_tiny() {
+        assert!(paintable(800, 600, false));
+        assert!(!paintable(800, 600, true));
+        assert!(!paintable(1, 1, false));
+        assert!(!paintable(0, 0, true));
+        assert!(!paintable(800, 63, false));
+    }
+
+    #[test]
+    fn thumb_geom_never_panics_on_tiny_heights() {
+        // Jendela diminimalkan: h ~ 1 dp, konten jauh lebih tinggi (dulu clamp min > max).
+        for h in [0.0_f32, 0.5, 1.0, 10.0, 16.0, 40.0, 43.9, 44.0, 60.0] {
+            let _ = thumb_geom(h, 1500.0, 0.0);
+            let _ = scroll_for_thumb(h, 1500.0, 100.0);
+        }
+        assert!(thumb_geom(1.0, 1500.0, 0.0).is_none());
     }
 
     #[test]

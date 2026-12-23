@@ -215,7 +215,7 @@ fn draw_card_with(
 ) {
     let mut pl = panel_look(&sys(dark), &appearance(look), &MenuCfg::default(), false);
     pl.floating = floating && pl.glass != crate::theme::GlassMaterial::Classic;
-    spec.radius = spec.radius.max(panel_min_radius(look));
+    spec.radius = crate::menu::panel::effective_radius(spec.radius, panel_min_radius(look));
     let fonts = widgets::PanelFonts::new("Segoe UI", 13.0).expect("font");
     let lay = layout(&spec);
     let hover = hover_id.and_then(|id| {
@@ -389,7 +389,8 @@ fn render_wifi_states() {
                 .iter()
                 .map(|(l, _)| {
                     let mut sp = preview_spec(kind);
-                    sp.radius = sp.radius.max(panel_min_radius(*l));
+                    sp.radius =
+                        crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
                     spec_height(&sp)
                 })
                 .fold(0.0, f32::max);
@@ -431,7 +432,8 @@ fn render_bt_states() {
                 .iter()
                 .map(|(l, _)| {
                     let mut sp = preview_spec(kind);
-                    sp.radius = sp.radius.max(panel_min_radius(*l));
+                    sp.radius =
+                        crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
                     spec_height(&sp)
                 })
                 .fold(0.0, f32::max);
@@ -448,7 +450,7 @@ fn render_bt_states() {
             .iter()
             .map(|(l, _)| {
                 let mut sp = preview_spec("searching");
-                sp.radius = sp.radius.max(panel_min_radius(*l));
+                sp.radius = crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
                 spec_height(&sp)
             })
             .fold(0.0, f32::max);
@@ -474,7 +476,7 @@ fn film(
     pl.floating = pl.glass != crate::theme::GlassMaterial::Classic;
     let (mut old, mut new) = (old, new);
     for sp in [&mut old, &mut new] {
-        sp.radius = sp.radius.max(panel_min_radius(look));
+        sp.radius = crate::menu::panel::effective_radius(sp.radius, panel_min_radius(look));
     }
     let (lo, ln) = (layout(&old), layout(&new));
     let plan = panel::plan_content(&old, &lo.rows, &new, &ln.rows);
@@ -877,7 +879,7 @@ fn render_cc1_text_matrix() {
         .iter()
         .map(|(l, _)| {
             let mut sp = matrix_spec();
-            sp.radius = sp.radius.max(panel_min_radius(*l));
+            sp.radius = crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
             spec_height(&sp)
         })
         .fold(0.0, f32::max);
@@ -1057,4 +1059,182 @@ fn render_settings2_weather_location() {
         }
     }
     textedit::clear_all();
+}
+
+/// Pratinjau panel AI Usage dengan data sintetis: terisi (Claude + Codex + WSL mati), kosong, dan mati.
+#[test]
+#[ignore]
+fn render_ai_panel() {
+    use crate::ai::model::{Block, Limit, Snapshot, Tool, ToolSummary};
+    const NOW: i64 = 1_800_000_000_000;
+    let full = Snapshot {
+        tools: vec![
+            ToolSummary {
+                tool: Tool::Claude,
+                m5: 1_240,
+                m30: 48_600,
+                today: 2_350_000,
+                block: Some(Block {
+                    start_ms: NOW - 2 * 3_600_000,
+                    end_ms: NOW + 3 * 3_600_000 - 420_000,
+                    tokens: 912_000,
+                }),
+                limits: vec![],
+            },
+            ToolSummary {
+                tool: Tool::Codex,
+                m5: 0,
+                m30: 12_300,
+                today: 188_000,
+                block: Some(Block {
+                    start_ms: NOW - 3_600_000,
+                    end_ms: NOW + 4 * 3_600_000,
+                    tokens: 61_500,
+                }),
+                limits: vec![
+                    Limit {
+                        slot: 0,
+                        used_percent: 23.0,
+                        window_min: 300,
+                        resets_at: NOW / 1000 + 4_800,
+                    },
+                    Limit {
+                        slot: 1,
+                        used_percent: 61.0,
+                        window_min: 10_080,
+                        resets_at: NOW / 1000 + 3 * 86_400,
+                    },
+                ],
+            },
+        ],
+        wsl_skipped: true,
+        at_ms: NOW,
+    };
+    let empty = Snapshot {
+        at_ms: NOW,
+        ..Default::default()
+    };
+    let cases: [(&str, bool, &Snapshot); 3] = [
+        ("data", true, &full),
+        ("none", true, &empty),
+        ("off", false, &empty),
+    ];
+    for dark in [true, false] {
+        for (name, enabled, snap) in cases {
+            let mk = || crate::bar::ai_panel::spec(enabled, snap, NOW);
+            let h = LOOKS
+                .iter()
+                .map(|(l, _)| {
+                    let mut sp = mk();
+                    sp.radius =
+                        crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
+                    spec_height(&sp)
+                })
+                .fold(0.0, f32::max);
+            let w = mk().width + 2.0 * MARGIN;
+            let file = format!("ai2-{name}-{}.png", if dark { "dark" } else { "light" });
+            grid(&file, dark, (w, h), |dc, look| {
+                draw_card_with(dc, mk(), look, dark, None, None, false, 1.0)
+            });
+            if name == "data" {
+                // DPI 150%: seluruh kanvas dan transformasi diskalakan.
+                let sc = 1.5_f32;
+                let file = format!("ai2-{name}-150-{}.png", if dark { "dark" } else { "light" });
+                grid(&file, dark, (w * sc, h * sc), |dc, look| unsafe {
+                    let mut base = Matrix3x2::default();
+                    dc.GetTransform(&mut base);
+                    dc.SetTransform(
+                        &(Matrix3x2 {
+                            M11: sc,
+                            M12: 0.0,
+                            M21: 0.0,
+                            M22: sc,
+                            M31: 0.0,
+                            M32: 0.0,
+                        } * base),
+                    );
+                    draw_card_with(dc, mk(), look, dark, None, None, false, sc);
+                    dc.SetTransform(&base);
+                });
+            }
+        }
+    }
+}
+
+/// Pratinjau Baterai dan Cuaca (data sintetis) untuk perbandingan kontras teks sekunder.
+#[test]
+#[ignore]
+fn render_battery_weather() {
+    use crate::bar::battery::Status;
+    let battery = || {
+        crate::bar::panels::battery_spec(Some(Status {
+            percent: 72,
+            plugged: false,
+            charging: false,
+            saver: false,
+        }))
+    };
+    let weather = || {
+        crate::bar::panels::weather_spec(
+            Some(&sample_weather()),
+            &crate::config::Weather::default(),
+        )
+    };
+    type Make<'a> = &'a dyn Fn() -> PanelSpec;
+    for dark in [true, false] {
+        for (name, mk) in [("battery", &battery as Make), ("weather", &weather as Make)] {
+            let h = LOOKS
+                .iter()
+                .map(|(l, _)| {
+                    let mut sp = mk();
+                    sp.radius =
+                        crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
+                    spec_height(&sp)
+                })
+                .fold(0.0, f32::max);
+            let w = mk().width + 2.0 * MARGIN;
+            let file = format!("uia-{name}-{}.png", if dark { "dark" } else { "light" });
+            grid(&file, dark, (w, h), |dc, look| {
+                draw_card_with(dc, mk(), look, dark, None, None, false, 1.0)
+            });
+        }
+    }
+}
+
+/// Pratinjau panel Suara: radius dasar lama (10) dan baru (12), gelap, semua gaya.
+#[test]
+#[ignore]
+fn render_sound_radius() {
+    use crate::bar::panels::{sound_spec, OutputDevice};
+    let outputs = vec![OutputDevice {
+        id: "1".into(),
+        name: "Speakers".into(),
+        default: true,
+        headphones: false,
+    }];
+    let apps = vec![("Spotify", 0.7, false)];
+    for (tag, base) in [("before", Some(10.0)), ("after", None)] {
+        let mk = || {
+            let mut sp = sound_spec(0.42, false, &outputs, &apps);
+            if let Some(r) = base {
+                sp.radius = r;
+            }
+            sp
+        };
+        let h = LOOKS
+            .iter()
+            .map(|(l, _)| {
+                let mut sp = mk();
+                sp.radius = crate::menu::panel::effective_radius(sp.radius, panel_min_radius(*l));
+                spec_height(&sp)
+            })
+            .fold(0.0, f32::max);
+        let w = mk().width + 2.0 * MARGIN;
+        grid(
+            &format!("uiCD-sound-{tag}-dark.png"),
+            true,
+            (w, h),
+            |dc, look| draw_card_with(dc, mk(), look, true, None, None, false, 1.0),
+        );
+    }
 }

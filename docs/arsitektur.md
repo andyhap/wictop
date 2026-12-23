@@ -152,6 +152,7 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | File | Isi |
 |---|---|
 | `src/main.rs` | argumen, single instance, panic hook |
+| `src/crashlog.rs` | log crash: hook panic menambah entri ke `%LOCALAPPDATA%\wictop\crash.log` |
 | `src/appbar.rs` | `SHAppBarMessage` (ABE_TOP), dilepas di setiap jalur keluar |
 | `src/backdrop.rs` | acrylic / Mica dari warna `theme` |
 | `src/theme.rs` | tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) → warna bar dan menu |

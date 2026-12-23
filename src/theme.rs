@@ -468,6 +468,15 @@ pub struct PanelLook {
     pub floating: bool,
 }
 
+/// Opasitas teks sekunder panel (perkiraan kontras >= 4.5:1 di atas kaca gelap/terang pekat).
+pub fn secondary_alpha(dark: bool, mat: GlassMaterial) -> f32 {
+    match (dark, mat) {
+        (true, _) => 0.62,
+        (false, GlassMaterial::Liquid) => 0.62,
+        (false, _) => 0.60,
+    }
+}
+
 pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: bool) -> PanelLook {
     let shadow = if menu.shadow { 0.30 } else { 0.0 };
     if let Some(hc) = theme.contrast {
@@ -512,14 +521,7 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         glass: mat,
         tint,
         text: (ink, if dark { 0.92 } else { 0.86 }),
-        secondary: (
-            ink,
-            match (dark, mat) {
-                (true, _) => 0.48,
-                (false, GlassMaterial::Liquid) => 0.58,
-                (false, _) => 0.45,
-            },
-        ),
+        secondary: (ink, secondary_alpha(dark, mat)),
         separator: (ink, if dark { 0.12 } else { 0.10 }),
         hover: (ink, if dark { 0.10 } else { 0.07 }),
         accent,
@@ -718,7 +720,7 @@ mod tests {
         let dark = panel_look(&Theme::default(), &appearance(), &m, false);
         assert_eq!(dark.tint, (Rgb(43, 43, 46), 0.80));
         assert_eq!(dark.text, (WHITE, 0.92));
-        assert_eq!(dark.secondary, (WHITE, 0.48));
+        assert_eq!(dark.secondary, (WHITE, 0.62));
         assert_eq!(dark.hover, (WHITE, 0.10));
         assert_eq!(dark.accent, Rgb(10, 133, 255));
         assert_eq!(dark.border_outer, (BLACK, 0.45));
@@ -732,7 +734,7 @@ mod tests {
         let light = panel_look(&light_theme, &appearance(), &m, false);
         assert_eq!(light.tint, (Rgb(246, 246, 246), 0.80));
         assert_eq!(light.text, (BLACK, 0.86));
-        assert_eq!(light.secondary, (BLACK, 0.45));
+        assert_eq!(light.secondary, (BLACK, 0.60));
         assert_eq!(light.hover, (BLACK, 0.07));
         assert_eq!(light.border_outer, (BLACK, 0.12));
         assert_eq!(light.border_inner, (WHITE, 0.50));
@@ -783,5 +785,26 @@ mod tests {
         assert_eq!(GlassMaterial::from_look(LookStyle::Tahoe, true), Classic);
         assert!(radius_for(Liquid) > radius_for(Frosted));
         assert!(radius_for(Frosted) > radius_for(Classic));
+    }
+
+    #[test]
+    fn secondary_text_stays_readable_on_glass() {
+        for dark in [true, false] {
+            for mat in [
+                GlassMaterial::Classic,
+                GlassMaterial::Liquid,
+                GlassMaterial::Frosted,
+            ] {
+                assert!(secondary_alpha(dark, mat) >= 0.60, "{dark} {mat:?}");
+            }
+        }
+        // Teks utama tetap lebih kuat daripada sekunder.
+        let l = panel_look(
+            &Theme::default(),
+            &appearance(),
+            &config::Menu::default(),
+            false,
+        );
+        assert!(l.text.1 > l.secondary.1);
     }
 }

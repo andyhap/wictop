@@ -8,7 +8,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::time::{Duration, Instant};
 
-use windows::core::{w, BOOL, PCWSTR};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
@@ -366,20 +366,6 @@ fn register() {
     });
 }
 
-pub(super) fn animations_enabled() -> bool {
-    let mut enabled = BOOL(1);
-    // SAFETY: struct keluaran BOOL dengan ukuran yang sesuai.
-    unsafe {
-        let _ = SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some(&mut enabled as *mut BOOL as *mut _),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-    }
-    enabled.as_bool()
-}
-
 pub fn open(gpu: &Gpu, req: Request) -> bool {
     register();
     // Tutup panel lama dan sisa animasi tutup sebelumnya secara instan.
@@ -580,7 +566,7 @@ impl Session {
         };
         s.arrange();
         s.sync_live();
-        if animations_enabled() && widgets::animates(&s.spec) {
+        if !crate::motion::reduced() && widgets::animates(&s.spec) {
             let rows = anim::enter_plan(s.spec.widgets.len());
             let end = rows.iter().map(RowAnim::end).fold(0.0, f64::max);
             s.anim = Some(Anim {
@@ -592,7 +578,7 @@ impl Session {
             s.ensure_frames();
         }
         s.paint();
-        if animations_enabled() {
+        if !crate::motion::reduced() {
             let m_px = s.px(s.margin) as f32;
             let anchor = (m_px + s.card.width() as f32 / 2.0, m_px);
             with_composer(&s.gpu, |c| {
@@ -805,7 +791,7 @@ impl Session {
         if spec.anim.screen.is_some() && spec == self.spec {
             return;
         }
-        let motion = animations_enabled();
+        let motion = !crate::motion::reduced();
         let animate = should_animate(motion, &self.spec, &spec);
         let old_rows = self.layout.rows.clone();
         let old_widgets = animate.then(|| self.spec.widgets.clone());
@@ -940,7 +926,7 @@ impl Session {
             self.focus = fields.first().copied();
             self.last_input = frame::now_ms();
             // Cincin fokus memudar masuk; tanpa animasi sistem langsung penuh.
-            self.focus_since = if animations_enabled() {
+            self.focus_since = if !crate::motion::reduced() {
                 frame::now_ms()
             } else {
                 frame::now_ms() - anim::FOCUS_FADE_MS
@@ -1161,7 +1147,7 @@ impl Session {
                         Hit::Click(id) | Hit::Toggle(id) => Some(id),
                         Hit::Slider { .. } => None,
                     };
-                    let instant = !animations_enabled();
+                    let instant = crate::motion::reduced();
                     self.press = Some(Pressing {
                         row,
                         id,
@@ -1219,7 +1205,7 @@ impl Session {
     fn release_press(&mut self) {
         if let Some(p) = self.press.as_mut() {
             p.target = 0.0;
-            if animations_enabled() {
+            if !crate::motion::reduced() {
                 self.ensure_frames();
             } else {
                 self.press = None;
@@ -1462,7 +1448,7 @@ impl Session {
                 let _ = SetForegroundWindow(self.previous);
             }
         }
-        if animate && animations_enabled() {
+        if animate && !crate::motion::reduced() {
             if let Some(host) = self.host.take() {
                 let m_px = self.px(self.margin) as f32;
                 let anchor = (m_px + self.card.width() as f32 / 2.0, m_px);
@@ -1747,6 +1733,21 @@ mod anim_tests {
         assert!(screen);
         assert!(t.end() <= 250.0, "{}", t.end());
         assert!(t.rows.iter().any(|r| r.shake > 0.0));
+    }
+
+    #[test]
+    fn effective_radius_never_below_style_minimum() {
+        use crate::config::LookStyle::{GoldenGate, Sequoia, Tahoe};
+        for req in [10.0_f32, 12.0, 16.0, 18.0] {
+            for look in [Sequoia, Tahoe, GoldenGate] {
+                assert!(effective_radius(req, min_radius(look)) >= min_radius(look));
+                assert!(effective_radius(req, min_radius(look)) >= req);
+            }
+        }
+        assert_eq!(effective_radius(12.0, min_radius(Sequoia)), 12.0);
+        assert_eq!(effective_radius(12.0, min_radius(Tahoe)), 20.0);
+        assert_eq!(effective_radius(12.0, min_radius(GoldenGate)), 14.0);
+        assert_eq!(effective_radius(18.0, min_radius(Tahoe)), 20.0);
     }
 
     #[test]

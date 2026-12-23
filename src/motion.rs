@@ -173,9 +173,64 @@ impl Curve {
     }
 }
 
+/// Umur cache pembacaan "Tampilkan animasi di Windows" (ms). Query SPI dibaca ulang paling sering
+/// sekali per detik; tanpa timer atau polling: hanya dibaca saat ada yang bertanya.
+const REDUCED_TTL_MS: u64 = 1000;
+
+/// Kebijakan cache murni: apakah nilai tersimpan (dibaca di `at`) masih berlaku pada `now`?
+fn cache_fresh(at: Option<u64>, now: u64, ttl: u64) -> bool {
+    at.is_some_and(|t| now.saturating_sub(t) < ttl)
+}
+
+/// Windows meminta animasi dimatikan ("Tampilkan animasi di Windows" off)? Satu-satunya pembaca
+/// SPI_GETCLIENTAREAANIMATION; semua animasi (bar, pill, panel, menu, Settings, Hello) memakainya.
+pub fn reduced() -> bool {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    // 0 = belum pernah dibaca (GetTickCount64 selalu > 0 setelah boot).
+    static READ_AT: AtomicU64 = AtomicU64::new(0);
+    static VALUE: AtomicBool = AtomicBool::new(false);
+    // SAFETY: tanpa prasyarat.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let at = READ_AT.load(Ordering::Relaxed);
+    if cache_fresh((at != 0).then_some(at), now, REDUCED_TTL_MS) {
+        return VALUE.load(Ordering::Relaxed);
+    }
+    let value = read_reduced();
+    VALUE.store(value, Ordering::Relaxed);
+    READ_AT.store(now.max(1), Ordering::Relaxed);
+    value
+}
+
+fn read_reduced() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut on: i32 = 1;
+    // SAFETY: SPI_GETCLIENTAREAANIMATION menulis satu BOOL (4 byte).
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut i32 as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_ok() && on == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_cache_policy() {
+        assert!(!cache_fresh(None, 5000, 1000));
+        assert!(cache_fresh(Some(5000), 5000, 1000));
+        assert!(cache_fresh(Some(5000), 5999, 1000));
+        assert!(!cache_fresh(Some(5000), 6000, 1000));
+        // Jam mundur tidak membuat cache basi selamanya valid-salah: dianggap segar.
+        assert!(cache_fresh(Some(5000), 4000, 1000));
+    }
 
     #[test]
     fn bezier_ends_and_linear() {

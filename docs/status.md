@@ -17,6 +17,8 @@ Keadaan saat ini.
 
 Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap berkas di [modul/](modul/).
 
+- Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
+
 ## Batas yang diketahui
 
 - Wi-Fi: jaringan tersembunyi WPA3-only tidak didukung.

@@ -8,6 +8,7 @@ mod autostart;
 mod backdrop;
 mod bar;
 mod config;
+mod crashlog;
 mod frame;
 mod fullscreen;
 mod hello;
@@ -121,6 +122,7 @@ fn start() {
         appbar::release();
         system::suppress::restore_moved();
         system::trayui::restore_overflow();
+        crashlog::record(info);
         previous(info);
     }));
 

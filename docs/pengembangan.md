@@ -66,6 +66,24 @@ jadi pratinjau kaca hanya perkiraan.
 - **Kontrol Pusat Kontrol**: tambah `Info` di `CATALOG` (`cc_layout.rs`, kelas ukuran yang benar), petakan aksinya di
   `action(id)`, dan perbarui katalog di [config.md](config.md) dan [modul/pusat-kontrol.md](modul/pusat-kontrol.md).
 
+## Log crash
+
+Build memakai `panic = "abort"` dan binari di-strip, jadi crash hanya terlihat di Event Viewer sebagai
+`0xc0000409` tanpa pesan. Hook panic (`src/main.rs`) melepas AppBar dan memulihkan jendela lebih dulu,
+lalu menambah satu entri ke `%LOCALAPPDATA%\wictop\crash.log` (`src/crashlog.rs`):
+
+```
+[2026-12-23 23:20:08] wictop 0.1.0 (abc1234)
+  lokasi : src/settings.rs:2053:14
+  pesan  : min > max, or either was NaN. min = 28.0, max = -5.0
+  thread : main
+```
+
+Isinya waktu lokal, versi (+ hash git), lokasi panic, pesan (maks 300 karakter, satu baris), nama thread.
+Folder profil diganti `%USERPROFILE%`. Tanpa dump memori dan tanpa backtrace. File dibatasi 64 KB: bagian
+lama dibuang. Semua galat tulis diabaikan supaya hook tidak panic lagi. Bila wictop mati mendadak, lihat
+file ini dulu.
+
 ## Pelajaran debugging
 
 ### Halo
@@ -93,3 +111,10 @@ wictop: putar/jeda eksplisit + jendela penyelesaian `Settle` ([modul/pill.md](mo
 Saat mengukur handle proses, lonjakan sementara setelah membuka panel yang **turun kembali sekitar 90 detik
 setelah panel ditutup** itu normal (objek WinRT/COM dilepas bertahap); yang patut dicurigai hanya kenaikan
 yang tidak pernah turun setelah banyak siklus buka-tutup.
+
+### Minimize jendela Settings
+
+`thumb_geom` memanggil `f32::clamp(28.0, track)`; saat jendela diminimalkan klien menjadi 0x0, `track`
+negatif, dan `clamp` panic (min > max) lalu seluruh wictop abort. Jendela Canvas harus melewati frame bila
+diminimalkan atau terlalu kecil (`settings::paintable`), dan `clamp` dengan batas dari ukuran jendela harus
+diperiksa dulu.

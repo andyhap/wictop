@@ -239,21 +239,6 @@ fn now() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// "Tampilkan animasi di Windows" dimatikan?
-pub fn reduced_motion() -> bool {
-    let mut on: i32 = 1;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION menulis satu BOOL.
-    let read = unsafe {
-        SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some(&mut on as *mut i32 as *mut _),
-            Default::default(),
-        )
-    };
-    read.is_ok() && on == 0
-}
-
 /// Membuat jendela pill di atas bar `owner` (bukan owner Win32: pill harus tetap tampil saat bar disembunyikan). Dipanggil sekali dari thread UI (COM sudah siap).
 /// Volume dipakai bersama bar; bar meneruskan event-nya lewat `volume_changed`.
 pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>>) -> Result<HWND> {
@@ -865,7 +850,7 @@ impl Pill {
             .sizes
             .target_with_privacy(next, self.machine.hover, priv_on, self.bar);
         if next != self.mode {
-            let reduced = reduced_motion();
+            let reduced = crate::motion::reduced();
             self.motion = state::motion(self.mode, next, reduced);
             self.fade = self.fade.begin(now(), next, reduced);
             self.mode = next;
@@ -885,7 +870,7 @@ impl Pill {
         let paused = crate::activity::paused();
         let equalize = self.playing()
             && !paused
-            && !reduced_motion()
+            && !crate::motion::reduced()
             && (self.mode == Mode::Media
                 || (self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_some()));
         let outside = self.mode == Mode::Open;

@@ -40,3 +40,36 @@ dicek berkala, sehingga slideshow wallpaper bisa terlewat sampai pengumuman beri
 
 `theme.rs` (resep warna per keadaan), `liquid.rs`, pratinjau `bar/panels/preview.rs` (`render_theme_*`;
 perhatikan bahwa render WIC tidak punya blur/saturasi backdrop DWM, jadi pratinjau hanya menyerupai).
+
+## Teks sekunder panel (kontras)
+
+`theme::secondary_alpha` menentukan opasitas teks sekunder `PanelLook.secondary`: gelap 0.62, terang 0.60, terang
+Liquid 0.62 (sebelumnya 0.48/0.45/0.58). Perkiraan kontras WCAG terhadap kaca (tint 0.80) di atas latar blur gelap /
+sedang / terang: gelap 6.8 / 5.4 / 4.1:1, terang 4.8 / 5.2 / 5.6:1 (sebelumnya gelap 4.7 / 3.9 / 3.1, terang
+3.0 / 3.2 / 3.3). Lantai ukuran font sekunder di widget panel: `widgets::MIN_SECONDARY_PT` = 11.5 pt (subtitle, kepala
+bagian, keterangan ubin Pusat Kontrol, tombol); tes menjaga keduanya. Panel AI Usage tetap memakai `soft_text` (teks
+utama 74%) untuk label karena lebih kuat daripada sekunder baru.
+
+## Radius kanonik
+
+Radius kartu panel diminta oleh spec (`PanelSpec.radius`), lalu dijepit ke minimum gaya lewat
+`menu::panel::effective_radius(requested, min_radius(look))` (dipakai `Session::new`, `emit`, `apply_spec`
+dan render pratinjau). Jadi radius efektif = `max(radius spec, minimum gaya)`.
+
+| Permukaan | Radius spec | Sequoia (min 0) | Tahoe (min 20) | Golden Gate (min 14) |
+|---|---|---|---|---|
+| Panel dasar (Baterai, Suara, Cuaca, Wi-Fi, Bluetooth, AI Usage, dll.) | 12 | 12 | 20 | 14 |
+| Pusat Notifikasi | 16 | 16 | 20 | 16 |
+| Pusat Kontrol | 18 | 18 | 20 | 18 |
+| Dropdown/menu | per gaya (`menu::draw`) | - | - | - |
+| Settings / About | kartu 10, kontrol 7 | sama di semua gaya | | |
+
+Panel Suara semula 10 dan kini 12 agar sama dengan panel sejenis. Hover 6 vs 7 sengaja dibiarkan (paket B).
+Tes: `effective_radius_never_below_style_minimum` (panel.rs) dan cek radius Suara = 12 (panels.rs). Tidak ada
+daftar tunggal semua spec panel, jadi tidak ada tes yang menyapu seluruhnya; kepatuhan dijaga karena semua
+jalur buka/ubah panel lewat `Session`.
+
+## Reduce Motion
+
+`motion::reduced()` adalah satu-satunya pembaca `SPI_GETCLIENTAREAANIMATION`. Hasilnya di-cache paling lama
+1 detik (tanpa timer/polling; dibaca saat ada yang bertanya), jadi tidak ada panggilan API per frame.

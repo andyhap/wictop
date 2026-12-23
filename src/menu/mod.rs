@@ -181,20 +181,6 @@ thread_local! {
     static COMPOSER: OnceCell<Option<Composer>> = const { OnceCell::new() };
 }
 
-fn animations_enabled() -> bool {
-    let mut enabled = windows::core::BOOL(1);
-    // SAFETY: struct keluaran BOOL dengan ukuran yang sesuai.
-    unsafe {
-        let _ = SystemParametersInfoW(
-            SPI_GETCLIENTAREAANIMATION,
-            0,
-            Some(&mut enabled as *mut windows::core::BOOL as *mut _),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        );
-    }
-    enabled.as_bool()
-}
-
 fn drop_ghosts() {
     let list = GHOSTS.with_borrow_mut(std::mem::take);
     for g in list {
@@ -282,7 +268,7 @@ fn finish(mut s: Session, restore: bool) {
         s.give_back();
     }
     let owner = s.owner;
-    if notify && animations_enabled() {
+    if notify && !crate::motion::reduced() {
         s.stop_timers();
         // SAFETY: capture milik kita.
         unsafe {
@@ -570,7 +556,7 @@ impl Session {
         }
         self.arrange(&mut level);
         self.paint(&mut level);
-        if animations_enabled() {
+        if !crate::motion::reduced() {
             let m_px = self.px(self.metrics.margin) as f32;
             with_composer(&self.gpu, |c| {
                 if let Some(h) = level.host.as_ref() {
@@ -698,7 +684,7 @@ impl Session {
 
     /// Tutup tingkat `keep` dan yang lebih dalam (dengan animasi tutup halus bila aktif).
     fn truncate(&mut self, keep: usize) {
-        let animate = animations_enabled();
+        let animate = !crate::motion::reduced();
         let m_px = self.px(self.metrics.margin) as f32;
         while self.levels.len() > keep.max(1) {
             if let Some(mut level) = self.levels.pop() {

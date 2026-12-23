@@ -410,7 +410,7 @@ pub fn run(config: Config) -> Result<bool> {
                 bar.finish_startup();
             } else {
                 let ms = bar.config.borrow().startup.hello_duration_ms;
-                let reduced = pill::reduced_motion();
+                let reduced = crate::motion::reduced();
                 pill::start_hello(bar.pill.get(), ms, reduced);
                 // Jaring pengaman bila pill tidak pernah melapor selesai.
                 SetTimer(
@@ -591,7 +591,7 @@ impl Bar {
         self.prime();
         // Latar dipasang penuh sekali selagi isi masih opasitas 0 (tanpa kedip); setelah itu hanya
         // isi yang fade + geser.
-        self.reveal_reduced.set(pill::reduced_motion());
+        self.reveal_reduced.set(crate::motion::reduced());
         self.reveal_start.set(Some(frame::now_ms()));
         self.restyle();
         self.sync_monitors();

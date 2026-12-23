@@ -366,7 +366,7 @@ pub fn sound_spec(
     });
     PanelSpec {
         width: 320.0,
-        radius: 10.0,
+        radius: 12.0,
         margin: 14.0,
         top_pad: 10.0,
         bottom_pad: 6.0,
@@ -2668,6 +2668,10 @@ mod tests {
         ];
         let apps = vec![("Spotify", 0.7, false), ("Chrome", 0.5, true)];
         let spec = sound_spec(0.42, false, &outputs, &apps);
+        assert_eq!(
+            spec.radius, 12.0,
+            "radius dasar panel = 12 (sama dengan Baterai)"
+        );
         let l = widgets::layout(&spec);
         assert_eq!(l.width, 320.0);
         // Slider utama berada di y=30..58 (tengah y=44, dekat spesifikasi y=46).

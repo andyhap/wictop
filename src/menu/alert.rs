@@ -873,7 +873,7 @@ impl Session {
     fn new(gpu: &Gpu, r: Request) -> Option<Self> {
         let (mon, work_top, scale) = active_monitor();
         let fonts = Fonts::new(&r.font, r.font_size.clamp(10.0, 20.0)).ok()?;
-        let reduced = !super::panel::animations_enabled();
+        let reduced = crate::motion::reduced();
         let px = |v: f32| (v * scale).round() as i32;
         let (ww, wh) = (px(CARD_W + 2.0 * MARGIN), px(CARD_H + 2.0 * MARGIN));
         let (mw, mh) = (mon.right - mon.left, mon.bottom - mon.top);
