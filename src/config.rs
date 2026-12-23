@@ -573,6 +573,9 @@ pub struct Weather {
     pub unit: TempUnit,
     /// Ikon berwarna di panel Cuaca (bawaan true).
     pub colored_icons: bool,
+    /// Lokasi yang baru dipakai (maks 5, terbaru dulu), dikelola panel Cuaca: "Nama|lat|lon".
+    /// Entri rusak diabaikan saat dibaca.
+    pub recent: Vec<String>,
 }
 
 impl Default for Weather {
@@ -583,6 +586,7 @@ impl Default for Weather {
             lon: 106.8456,
             unit: TempUnit::C,
             colored_icons: true,
+            recent: Vec::new(),
         }
     }
 }
@@ -687,7 +691,7 @@ impl Default for Menu {
 }
 
 impl Config {
-    fn parse(text: &str) -> Result<Self, toml::de::Error> {
+    pub(crate) fn parse(text: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(text)
     }
 

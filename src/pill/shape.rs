@@ -802,6 +802,19 @@ mod tests {
         }
     }
 
+    /// Hidden lalu kembali ke mode lain: target baru tercapai penuh (tidak tersangkut di atas layar).
+    #[test]
+    fn leaving_hidden_reaches_visible_target() {
+        for style in [PillStyle::Notch, PillStyle::Island] {
+            let a = sizes(style);
+            let mut m = Morph::at(a.target(Mode::Hidden, false, BAR));
+            let idle = a.target(Mode::Idle, false, BAR);
+            m.retarget(idle);
+            while m.step(16.0, (0.36, 0.72)) {}
+            assert!(m.now().alpha > 0.99 && m.now().top + m.now().height > 0.0);
+        }
+    }
+
     #[test]
     fn hidden_slides_up_and_fades() {
         for style in [PillStyle::Notch, PillStyle::Island] {

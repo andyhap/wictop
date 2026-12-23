@@ -1,6 +1,7 @@
 //! Data cuaca dari Open-Meteo (tanpa izin lokasi, tanpa kunci API).
 //! Hanya berjalan saat `[items] weather = true`; hasil disimpan di cache memori.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -73,13 +74,25 @@ pub fn wmo_info(code: u8) -> (&'static str, &'static str, Rgb) {
 
 static CACHED: Mutex<Option<WeatherData>> = Mutex::new(None);
 
+/// Naik tiap lokasi diganti: hasil unduhan lokasi lama yang datang terlambat dibuang.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
 pub fn cached() -> Option<WeatherData> {
     CACHED.lock().ok().and_then(|g| g.clone())
+}
+
+/// Kosongkan cache (lokasi berganti) dan batalkan unduhan yang sedang berjalan.
+pub fn clear() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut g) = CACHED.lock() {
+        *g = None;
+    }
 }
 
 /// Ambil data cuaca terbaru di thread sekali pakai, simpan di cache, lalu kirim `msg` ke `notify`.
 pub fn fetch_async(cfg: WeatherCfg, notify: HWND, msg: u32) {
     let target = notify.0 as usize;
+    let generation = GENERATION.load(Ordering::SeqCst);
     let _ = std::thread::Builder::new()
         .name("wictop-weather".into())
         .spawn(move || {
@@ -90,6 +103,10 @@ pub fn fetch_async(cfg: WeatherCfg, notify: HWND, msg: u32) {
             if let Some(body) = http::https_get("api.open-meteo.com", &path) {
                 if let Some(data) = parse_open_meteo(&body, &cfg.city) {
                     if let Ok(mut g) = CACHED.lock() {
+                        // Lokasi sudah berganti selama unduhan: jangan menimpa cache baru.
+                        if GENERATION.load(Ordering::SeqCst) != generation {
+                            return;
+                        }
                         *g = Some(data);
                     }
                     // SAFETY: HWND valid untuk PostMessageW.

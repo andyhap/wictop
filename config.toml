@@ -144,6 +144,9 @@ lat = -6.2088
 lon = 106.8456
 unit = "c"            # "c" | "f"
 colored_icons = true
+# Lokasi yang baru dipakai ("Nama|lat|lon", maks 5, terbaru dulu): diisi otomatis saat Anda mengganti
+# lokasi di panel Cuaca (klik nama kota). Entri rusak diabaikan; aman dikosongkan.
+recent = []
 
 [lyrics]              # .lrc lokal di %APPDATA%\wictop\lyrics selalu jalan offline
 online = false        # true = cari lirik daring di LRCLIB bila .lrc lokal tidak ada

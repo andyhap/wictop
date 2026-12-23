@@ -5,6 +5,7 @@ pub mod audio;
 pub mod brightness;
 pub mod bt_model;
 pub mod btdev;
+pub mod geocode;
 pub mod http;
 pub mod keys;
 pub mod radios;

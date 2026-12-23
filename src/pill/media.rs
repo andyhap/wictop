@@ -123,7 +123,8 @@ pub fn format_time(ms: u64) -> String {
 #[derive(Clone, Copy)]
 pub enum Command {
     Previous,
-    PlayPause,
+    /// Putar/jeda eksplisit (bukan toggle): `true` = putar.
+    SetPlaying(bool),
     Next,
     Seek(u64),
     ToggleShuffle,
@@ -329,9 +330,23 @@ fn pick(manager: &Manager, sessions: &[Session]) -> Option<Session> {
 }
 
 fn send(session: &Session, command: Command) {
+    if let Command::SetPlaying(want) = command {
+        let explicit = if want {
+            session.TryPlayAsync()
+        } else {
+            session.TryPauseAsync()
+        };
+        // Cadangan: sesi yang tak mendukung perintah eksplisit dan masih di keadaan sebaliknya.
+        if !explicit.and_then(|op| op.get()).unwrap_or(false)
+            && (status(session) == Some(Status::Playing)) != want
+        {
+            let _ = session.TryTogglePlayPauseAsync().and_then(|op| op.get());
+        }
+        return;
+    }
     let _ = match command {
+        Command::SetPlaying(_) => return,
         Command::Previous => session.TrySkipPreviousAsync(),
-        Command::PlayPause => session.TryTogglePlayPauseAsync(),
         Command::Next => session.TrySkipNextAsync(),
         Command::Seek(ms) => {
             let start = session
@@ -397,6 +412,87 @@ fn with_timeline(session: &Session, mut track: Track) -> Track {
     // SAFETY: tanpa prasyarat.
     track.updated_ms = unsafe { GetTickCount64() };
     track
+}
+
+/// Lama jendela penyelesaian setelah perintah pengguna.
+pub const SETTLE_MS: u64 = 1500;
+/// Selisih posisi (ms) yang masih dianggap cocok dengan hasil seek.
+const SEEK_TOLERANCE_MS: u64 = 2500;
+
+enum Intent {
+    Play(bool),
+    Seek { target: u64, at: u64 },
+}
+
+struct Window {
+    intent: Intent,
+    until: u64,
+    title: String,
+}
+
+/// Jendela penyelesaian: sesaat setelah pengguna memutar/menjeda/seek, laporan SMTC yang
+/// bertentangan dengan niat (pemutar remote sering melapor status/posisi lama bergantian)
+/// diabaikan sampai ada laporan yang cocok atau 1,5 detik habis. Di luar jendela tampilan
+/// mengikuti laporan sepenuhnya. Logika murni: waktu diberikan pemanggil.
+#[derive(Default)]
+pub struct Settle {
+    window: Option<Window>,
+}
+
+impl Settle {
+    /// Pengguna meminta putar/jeda.
+    pub fn play(&mut self, want: bool, title: &str, now: u64) {
+        self.window = Some(Window {
+            intent: Intent::Play(want),
+            until: now + SETTLE_MS,
+            title: title.to_owned(),
+        });
+    }
+
+    /// Pengguna meminta posisi `target` (ms).
+    pub fn seek(&mut self, target: u64, title: &str, now: u64) {
+        self.window = Some(Window {
+            intent: Intent::Seek { target, at: now },
+            until: now + SETTLE_MS,
+            title: title.to_owned(),
+        });
+    }
+
+    /// Lagu berganti / perintah tanpa jendela.
+    pub fn clear(&mut self) {
+        self.window = None;
+    }
+
+    /// Track yang ditampilkan untuk laporan `report` pada waktu `now`.
+    pub fn apply(&mut self, mut report: Track, now: u64) -> Track {
+        let Some(w) = &self.window else {
+            return report;
+        };
+        let other_track = !report.title.is_empty() && report.title != w.title;
+        let matches = match w.intent {
+            Intent::Play(want) => report.playing == want,
+            Intent::Seek { target, at } => {
+                let expect = if report.playing {
+                    target.saturating_add(now.saturating_sub(at))
+                } else {
+                    target
+                };
+                report.position_at(now).abs_diff(expect) <= SEEK_TOLERANCE_MS
+            }
+        };
+        if now >= w.until || other_track || matches {
+            self.window = None;
+            return report;
+        }
+        match w.intent {
+            Intent::Play(want) => report.playing = want,
+            Intent::Seek { target, at } => {
+                report.position_ms = target;
+                report.updated_ms = at;
+            }
+        }
+        report
+    }
 }
 
 fn read(session: &Session, cache: &mut ArtCache) -> Result<Track> {
@@ -530,6 +626,104 @@ pub fn tint(bgra: &[u8]) -> Rgb {
 
 #[cfg(test)]
 mod tests {
+    fn trk(title: &str, playing: bool, pos: u64, updated: u64) -> Track {
+        Track {
+            title: title.into(),
+            playing,
+            duration_ms: 200_000,
+            position_ms: pos,
+            updated_ms: updated,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pause_ignores_stale_playing_then_accepts_paused() {
+        let mut s = Settle::default();
+        s.play(false, "a", 1000);
+        assert!(
+            !s.apply(trk("a", true, 5000, 1100), 1100).playing,
+            "niat dipertahankan"
+        );
+        assert!(!s.apply(trk("a", true, 5000, 1300), 1300).playing);
+        assert!(
+            !s.apply(trk("a", false, 5000, 1500), 1500).playing,
+            "cocok, jendela tutup"
+        );
+        // Setelah ditutup, flapping mengikuti laporan.
+        assert!(s.apply(trk("a", true, 5000, 1600), 1600).playing);
+    }
+
+    #[test]
+    fn play_window_expires_after_1500ms() {
+        let mut s = Settle::default();
+        s.play(true, "a", 1000);
+        assert!(s.apply(trk("a", false, 0, 1500), 1500).playing);
+        assert!(
+            !s.apply(trk("a", false, 0, 2500), 2500).playing,
+            "kadaluarsa: ikuti laporan"
+        );
+        assert!(!s.apply(trk("a", false, 0, 2600), 2600).playing);
+    }
+
+    #[test]
+    fn seek_ignores_alternating_old_positions_until_match() {
+        let mut s = Settle::default();
+        s.seek(48_600, "a", 10_000);
+        let r = s.apply(trk("a", true, 24_300, 10_200), 10_200);
+        assert_eq!(
+            r.position_at(10_200),
+            48_600 + 200,
+            "posisi niat + waktu berlalu"
+        );
+        let r = s.apply(trk("a", true, 161_200, 10_500), 10_500);
+        assert_eq!(r.position_at(10_500), 48_600 + 500);
+        let r = s.apply(trk("a", true, 49_000, 10_700), 10_700);
+        assert_eq!(r.position_ms, 49_000, "cocok: laporan dipakai");
+        let r = s.apply(trk("a", true, 161_200, 10_800), 10_800);
+        assert_eq!(r.position_ms, 161_200, "jendela sudah tutup");
+    }
+
+    #[test]
+    fn seek_while_paused_does_not_add_elapsed_time() {
+        let mut s = Settle::default();
+        s.seek(30_000, "a", 5000);
+        let r = s.apply(trk("a", false, 90_000, 5400), 5400);
+        assert_eq!(r.position_at(6000), 30_000);
+        let r = s.apply(trk("a", false, 31_000, 5600), 5600);
+        assert_eq!(r.position_ms, 31_000);
+    }
+
+    #[test]
+    fn seek_window_expires() {
+        let mut s = Settle::default();
+        s.seek(30_000, "a", 5000);
+        let r = s.apply(trk("a", true, 90_000, 6600), 6600);
+        assert_eq!(r.position_ms, 90_000);
+    }
+
+    #[test]
+    fn next_previous_clear_window_and_track_change_closes_it() {
+        let mut s = Settle::default();
+        s.play(false, "a", 0);
+        s.clear();
+        assert!(s.apply(trk("b", true, 0, 100), 100).playing);
+        s.seek(30_000, "a", 0);
+        let r = s.apply(trk("b", true, 1000, 100), 100);
+        assert_eq!(r.position_ms, 1000, "lagu lain: laporan dipakai");
+    }
+
+    #[test]
+    fn second_command_replaces_first_window() {
+        let mut s = Settle::default();
+        s.play(false, "a", 0);
+        s.play(true, "a", 400);
+        assert!(s.apply(trk("a", false, 0, 500), 500).playing);
+        // Jendela pertama sudah habis pada 1500, yang kedua masih berlaku sampai 1900.
+        assert!(s.apply(trk("a", false, 0, 1600), 1600).playing);
+        assert!(!s.apply(trk("a", false, 0, 2000), 2000).playing);
+    }
+
     use super::*;
 
     fn image(b: u8, g: u8, r: u8) -> Vec<u8> {

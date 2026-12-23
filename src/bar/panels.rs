@@ -10,6 +10,7 @@ use super::{app, battery, clock, volume};
 use crate::config::Rgb;
 use crate::config::{TempUnit, Weather as WeatherCfg};
 use crate::menu::panel::{Event, Outcome};
+use crate::menu::textedit;
 use crate::menu::widgets::{
     ArtPixels, CcConnRow, CcMedia, CcSmallTile, ListMark, PanelSpec, SpecAnim, WeatherHourCell,
     Widget,
@@ -19,6 +20,7 @@ use crate::pill::{self, MediaSummary};
 use crate::system::airplane;
 use crate::system::audio::{AppSession, OutputDevice, Volume};
 use crate::system::brightness::{self, MonitorBrightness};
+use crate::system::geocode::{self, Place};
 use crate::system::radios::{self, BtState, RadioPower, WifiState};
 use crate::system::tray::{self, TrayApp};
 use crate::system::trayui;
@@ -104,7 +106,11 @@ const ID_FOCUS_EVENING: u32 = 3;
 const ID_FOCUS_MORNING: u32 = 4;
 const ID_FOCUS_SETTINGS: u32 = 5;
 
-const ID_WEATHER_OPEN: u32 = 1;
+const ID_WEATHER_LOC: u32 = 2;
+const ID_LOC_BACK: u32 = 3;
+const ID_LOC_FIELD: u32 = 20;
+const ID_LOC_RESULT_BASE: u32 = 100;
+const ID_LOC_RECENT_BASE: u32 = 200;
 
 const ID_NC_PERMISSION: u32 = 1;
 const ID_NC_CLEAR_ALL: u32 = 2;
@@ -1784,7 +1790,7 @@ impl FocusPanel {
     }
 }
 
-/// Panel Cuaca (spesifikasi 3.12: lebar 330, suhu 34 pt, 5 kolom per jam, Open Weather).
+/// Tampilan cuaca (spesifikasi 3.12: lebar 330, suhu 34 pt, 5 kolom per jam; ganti lokasi lewat nama kota).
 pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
     let mut widgets = Vec::new();
     match data {
@@ -1805,6 +1811,7 @@ pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
                 ),
                 icon,
                 icon_color: cfg.colored_icons.then_some(color),
+                loc_id: ID_WEATHER_LOC,
             });
             if let Some(warn) = w.storm_warning() {
                 widgets.push(Widget::Subtitle { text: warn.into() });
@@ -1843,34 +1850,281 @@ pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
             widgets.push(Widget::Subtitle {
                 text: "Loading weather…".into(),
             });
+            // Tetap bisa pindah lokasi bila pemuatan gagal atau lambat.
+            widgets.push(Widget::Separator);
+            widgets.push(Widget::ActionRow {
+                id: ID_WEATHER_LOC,
+                label: "Change Location…".into(),
+                height: 33.0,
+            });
         }
     }
-    widgets.push(Widget::Separator);
-    widgets.push(Widget::ActionRow {
-        id: ID_WEATHER_OPEN,
-        label: "Open Weather".into(),
-        height: 33.0,
-    });
     PanelSpec {
         width: 330.0,
         radius: 12.0,
         margin: 14.0,
         top_pad: 10.0,
-        bottom_pad: 6.0,
+        bottom_pad: 12.0,
         widgets,
-        enter_id: Some(ID_WEATHER_OPEN),
-        anim: Default::default(),
+        enter_id: None,
+        anim: SpecAnim {
+            screen: Some(0),
+            ..Default::default()
+        },
     }
 }
 
-pub fn handle_weather(ev: Event) -> Outcome {
-    match ev {
-        Event::Click(ID_WEATHER_OPEN) => {
-            system::open("bingweather:", None);
-            Outcome::Close
+/// Keadaan pencarian di mode Lokasi.
+#[derive(Clone, Debug, PartialEq)]
+enum Search {
+    /// Belum mencari (menunggu Enter).
+    Idle,
+    Searching,
+    Found(Vec<Place>),
+    NoResults,
+    Failed,
+}
+
+/// Panel Cuaca dengan mode "Lokasi": nama kota diklik -> kolom "Search city" (cari hanya saat Enter),
+/// hasil, dan lokasi tersimpan. Memilih lokasi menulis `[weather]` ke config.toml.
+pub struct WeatherPanel {
+    cfg: WeatherCfg,
+    data: Option<WeatherData>,
+    location: bool,
+    search: Search,
+    recent: Vec<Place>,
+    seq: u64,
+    geo: Notify,
+    saved: Notify,
+}
+
+impl WeatherPanel {
+    pub fn new(cfg: WeatherCfg, data: Option<WeatherData>, geo: Notify, saved: Notify) -> Self {
+        let recent = geocode::parse_recent(&cfg.recent);
+        Self {
+            cfg,
+            data,
+            location: false,
+            search: Search::Idle,
+            recent,
+            seq: 0,
+            geo,
+            saved,
         }
-        _ => Outcome::Keep,
     }
+
+    /// Data/konfigurasi cuaca terbaru dari Bar; mode Lokasi yang sedang terbuka tidak terganggu.
+    pub fn set_data(&mut self, data: Option<WeatherData>, cfg: &WeatherCfg) {
+        self.data = data;
+        self.cfg = cfg.clone();
+        self.recent = geocode::parse_recent(&self.cfg.recent);
+    }
+
+    pub fn spec(&self) -> PanelSpec {
+        if !self.location {
+            return weather_spec(self.data.as_ref(), &self.cfg);
+        }
+        let mut widgets = vec![
+            Widget::BackHeader {
+                back_id: ID_LOC_BACK,
+                label: "Location".into(),
+                toggle: None,
+            },
+            Widget::TextField {
+                id: ID_LOC_FIELD,
+                placeholder: "Search city".into(),
+                masked: false,
+                eye_id: 0,
+            },
+        ];
+        let current = Place {
+            name: self.cfg.city.clone(),
+            admin: String::new(),
+            country: String::new(),
+            lat: self.cfg.lat,
+            lon: self.cfg.lon,
+        };
+        let row = |id: u32, p: &Place| Widget::ActionRow {
+            id,
+            label: if p.same_as(&current) {
+                format!("{} ✓", p.label())
+            } else {
+                p.label()
+            },
+            height: 28.0,
+        };
+        match &self.search {
+            Search::Idle => widgets.push(Widget::Subtitle {
+                text: "Type a city and press Enter.".into(),
+            }),
+            Search::Searching => widgets.push(Widget::Subtitle {
+                text: "Searching…".into(),
+            }),
+            Search::NoResults => widgets.push(Widget::Subtitle {
+                text: "No results".into(),
+            }),
+            Search::Failed => widgets.push(Widget::Paragraph {
+                text: "Can't reach the server".into(),
+                error: true,
+            }),
+            Search::Found(places) => {
+                widgets.push(Widget::SectionHeader {
+                    label: "Results".into(),
+                });
+                for (i, p) in places.iter().enumerate() {
+                    widgets.push(row(ID_LOC_RESULT_BASE + i as u32, p));
+                }
+            }
+        }
+        if !matches!(self.search, Search::Found(_)) && !self.recent.is_empty() {
+            widgets.push(Widget::SectionHeader {
+                label: "Saved Locations".into(),
+            });
+            for (i, p) in self.recent.iter().enumerate() {
+                widgets.push(row(ID_LOC_RECENT_BASE + i as u32, p));
+            }
+        }
+        PanelSpec {
+            width: 330.0,
+            radius: 12.0,
+            margin: 14.0,
+            top_pad: 10.0,
+            bottom_pad: 8.0,
+            widgets,
+            enter_id: None,
+            anim: SpecAnim {
+                screen: Some(1),
+                esc_cancel: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn leave_location(&mut self) {
+        self.location = false;
+        self.search = Search::Idle;
+        textedit::clear(ID_LOC_FIELD);
+    }
+
+    /// Hasil pencarian `seq` siap (dari WM_GEOCODE). True bila tampilan berubah.
+    pub fn on_geo_done(&mut self, seq: u64) -> bool {
+        if seq != self.seq || self.search != Search::Searching {
+            return false;
+        }
+        match geocode::take_result(seq) {
+            Some(geocode::Outcome::Found(p)) => self.search = Search::Found(p),
+            Some(geocode::Outcome::NoResults) => self.search = Search::NoResults,
+            Some(geocode::Outcome::Failed) => self.search = Search::Failed,
+            None => return false,
+        }
+        true
+    }
+
+    fn pick(&mut self, place: Place) {
+        self.recent = geocode::push_recent(&self.recent, &place);
+        self.cfg.city = place.name.clone();
+        self.cfg.lat = (place.lat * 1e4).round() / 1e4;
+        self.cfg.lon = (place.lon * 1e4).round() / 1e4;
+        self.cfg.recent = self.recent.iter().map(Place::to_recent).collect();
+        self.data = None;
+        self.leave_location();
+        self.persist();
+    }
+
+    /// Simpan lokasi ke config.toml (atomik); setelah berhasil Bar menyegarkan bagian cuaca.
+    fn persist(&self) {
+        if save_weather(&self.cfg.city, self.cfg.lat, self.cfg.lon, &self.recent) {
+            self.saved.post(0);
+        }
+    }
+
+    pub fn handle(&mut self, ev: Event) -> Outcome {
+        if !self.location {
+            return match ev {
+                Event::Click(ID_WEATHER_LOC) => {
+                    self.location = true;
+                    self.search = Search::Idle;
+                    textedit::clear(ID_LOC_FIELD);
+                    Outcome::Update(self.spec())
+                }
+                _ => Outcome::Keep,
+            };
+        }
+        match ev {
+            Event::Cancel | Event::Click(ID_LOC_BACK) => {
+                self.leave_location();
+                Outcome::Update(self.spec())
+            }
+            Event::Submit(ID_LOC_FIELD) => {
+                let q = textedit::text(ID_LOC_FIELD);
+                let q = q.trim();
+                if q.chars().count() < 2 {
+                    return Outcome::Keep;
+                }
+                self.seq += 1;
+                self.search = Search::Searching;
+                geocode::search_async(q.to_string(), self.seq, self.geo);
+                Outcome::Update(self.spec())
+            }
+            Event::Click(id) if (ID_LOC_RESULT_BASE..ID_LOC_RECENT_BASE).contains(&id) => {
+                let place = match &self.search {
+                    Search::Found(p) => p.get((id - ID_LOC_RESULT_BASE) as usize).cloned(),
+                    _ => None,
+                };
+                match place {
+                    Some(p) => {
+                        self.pick(p);
+                        Outcome::Update(self.spec())
+                    }
+                    None => Outcome::Keep,
+                }
+            }
+            Event::Click(id) if id >= ID_LOC_RECENT_BASE => {
+                match self.recent.get((id - ID_LOC_RECENT_BASE) as usize).cloned() {
+                    Some(p) => {
+                        self.pick(p);
+                        Outcome::Update(self.spec())
+                    }
+                    None => Outcome::Keep,
+                }
+            }
+            _ => Outcome::Keep,
+        }
+    }
+}
+
+/// Tulis `[weather]` ke config.toml lewat jalur atomik yang sama dengan Pusat Kontrol. Tidak menyentuh
+/// disk saat pengujian.
+fn save_weather(city: &str, lat: f64, lon: f64, recent: &[Place]) -> bool {
+    #[cfg(not(test))]
+    {
+        let path = crate::config::Config::path();
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        for (key, val) in weather_toml_values(city, lat, lon, recent) {
+            text = crate::settings::update_toml_key(&text, "weather", key, &val);
+        }
+        crate::persist::save_config(&text).is_ok()
+    }
+    #[cfg(test)]
+    {
+        let _ = (city, lat, lon, recent);
+        false
+    }
+}
+
+/// Nilai kunci `[weather]` yang ditulis saat lokasi berganti (lat/lon 4 desimal).
+fn weather_toml_values(
+    city: &str,
+    lat: f64,
+    lon: f64,
+    recent: &[Place],
+) -> Vec<(&'static str, String)> {
+    vec![
+        ("city", geocode::city_toml(city)),
+        ("lat", format!("{lat:.4}")),
+        ("lon", format!("{lon:.4}")),
+        ("recent", geocode::recent_toml(recent)),
+    ]
 }
 
 /// Panel Notification Center (spesifikasi 3.15: kartu 344 + margin 10 = 364, tumpukan per app, widget Calendar & Clock).
@@ -2616,6 +2870,167 @@ mod tests {
         }
         // Id peluncur tidak bertabrakan dengan id sunting/pilih.
         const { assert!(ID_CC_ACT_BASE > ID_PICK_BASE + 64) };
+    }
+
+    // ---- Panel Cuaca: mode Lokasi (tanpa jaringan dan tanpa tulis disk di tes) ----
+
+    fn wx_panel() -> WeatherPanel {
+        let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
+        let cfg = WeatherCfg {
+            recent: vec!["Bandung|-6.9175|107.6191".into(), "bad entry".into()],
+            ..Default::default()
+        };
+        WeatherPanel::new(cfg, None, n, n)
+    }
+
+    fn place(name: &str, admin: &str, lat: f64, lon: f64) -> Place {
+        Place {
+            name: name.into(),
+            admin: admin.into(),
+            country: "Country".into(),
+            lat,
+            lon,
+        }
+    }
+
+    #[test]
+    fn weather_view_offers_a_clickable_location_header() {
+        let data = WeatherData {
+            city: "Jakarta".into(),
+            temp_c: 30.0,
+            high_c: 32.0,
+            low_c: 25.0,
+            code: 2,
+            hourly: Vec::new(),
+        };
+        let spec = weather_spec(Some(&data), &WeatherCfg::default());
+        assert!(spec.widgets.iter().any(|w| matches!(
+            w,
+            Widget::WeatherHeader {
+                loc_id: ID_WEATHER_LOC,
+                ..
+            }
+        )));
+        assert_eq!(spec.anim.screen, Some(0));
+        // Saat memuat, lokasi tetap bisa diganti.
+        let loading = weather_spec(None, &WeatherCfg::default());
+        assert!(loading.widgets.iter().any(|w| matches!(
+            w,
+            Widget::ActionRow {
+                id: ID_WEATHER_LOC,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn location_mode_flow_without_network() {
+        let mut p = wx_panel();
+        assert!(matches!(
+            p.handle(Event::Click(ID_WEATHER_LOC)),
+            Outcome::Update(_)
+        ));
+        let spec = p.spec();
+        assert!(matches!(spec.widgets[0], Widget::BackHeader { .. }));
+        assert!(matches!(
+            &spec.widgets[1],
+            Widget::TextField { placeholder, masked: false, .. } if placeholder == "Search city"
+        ));
+        assert_eq!((spec.anim.screen, spec.anim.esc_cancel), (Some(1), true));
+        // Idle: petunjuk + lokasi tersimpan (entri rusak diabaikan).
+        let texts = |sp: &PanelSpec| -> Vec<String> {
+            sp.widgets
+                .iter()
+                .filter_map(|w| match w {
+                    Widget::Subtitle { text } | Widget::Paragraph { text, .. } => {
+                        Some(text.clone())
+                    }
+                    Widget::SectionHeader { label } => Some(label.clone()),
+                    Widget::ActionRow { label, .. } => Some(label.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(
+            texts(&spec),
+            ["Type a city and press Enter.", "Saved Locations", "Bandung"]
+        );
+        // Query terlalu pendek: tidak mencari.
+        assert!(matches!(
+            p.handle(Event::Submit(ID_LOC_FIELD)),
+            Outcome::Keep
+        ));
+        assert_eq!(p.search, Search::Idle);
+        // Keadaan hasil.
+        for (state, want) in [
+            (Search::Searching, "Searching…"),
+            (Search::NoResults, "No results"),
+            (Search::Failed, "Can't reach the server"),
+        ] {
+            p.search = state;
+            assert_eq!(texts(&p.spec())[0], want);
+        }
+        p.search = Search::Found(vec![
+            place("Surabaya", "East Java", -7.2492, 112.7508),
+            place("Surabaya", "", -7.0, 112.0),
+        ]);
+        let t = texts(&p.spec());
+        assert_eq!(
+            t,
+            ["Results", "Surabaya, East Java", "Surabaya, Country"],
+            "hasil tanpa 'Saved Locations'"
+        );
+        // Memilih hasil: kembali ke tampilan cuaca, kota baru, data dikosongkan, recent bertambah.
+        assert!(matches!(
+            p.handle(Event::Click(ID_LOC_RESULT_BASE)),
+            Outcome::Update(_)
+        ));
+        assert!(!p.location);
+        assert_eq!(p.cfg.city, "Surabaya");
+        assert_eq!((p.cfg.lat, p.cfg.lon), (-7.2492, 112.7508));
+        assert_eq!(p.cfg.recent[0], "Surabaya|-7.2492|112.7508");
+        assert_eq!(p.cfg.recent[1], "Bandung|-6.9175|107.6191");
+        assert!(p.data.is_none());
+        assert!(p.spec().widgets.iter().any(|w| matches!(
+            w,
+            Widget::Title { label, .. } if label == "Surabaya"
+        )));
+        // Pindah cepat lewat lokasi tersimpan; Esc/Back kembali ke cuaca.
+        p.handle(Event::Click(ID_WEATHER_LOC));
+        assert!(matches!(
+            p.handle(Event::Click(ID_LOC_RECENT_BASE + 1)),
+            Outcome::Update(_)
+        ));
+        assert_eq!(p.cfg.city, "Bandung");
+        assert_eq!(p.cfg.recent[0], "Bandung|-6.9175|107.6191");
+        p.handle(Event::Click(ID_WEATHER_LOC));
+        assert!(matches!(p.handle(Event::Cancel), Outcome::Update(_)));
+        assert!(!p.location);
+        // Klik hasil basi/di luar jangkauan tidak melakukan apa pun.
+        p.handle(Event::Click(ID_WEATHER_LOC));
+        assert!(matches!(
+            p.handle(Event::Click(ID_LOC_RESULT_BASE + 3)),
+            Outcome::Keep
+        ));
+        assert!(p.location);
+    }
+
+    #[test]
+    fn saved_weather_values_parse_back_through_config() {
+        let places = vec![place("Jakarta", "", -6.2088, 106.8456)];
+        let mut text = String::new();
+        for (k, v) in weather_toml_values("Jakarta", -6.2088, 106.8456, &places) {
+            text = crate::settings::update_toml_key(&text, "weather", k, &v);
+        }
+        let c = crate::config::Config::parse(&text).expect("valid config");
+        assert_eq!(
+            (c.weather.city.as_str(), c.weather.lat, c.weather.lon),
+            ("Jakarta", -6.2088, 106.8456)
+        );
+        assert_eq!(geocode::parse_recent(&c.weather.recent).len(), 1);
+        // config.toml bawaan tetap valid dan recent kosong.
+        let d = crate::config::Config::parse(include_str!("../../config.toml")).unwrap();
+        assert!(d.weather.recent.is_empty());
     }
 }
 

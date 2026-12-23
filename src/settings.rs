@@ -39,12 +39,13 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::autostart;
 use crate::config::{
-    Backdrop, ClockPlace, Config, FocusVisibility, LookStyle, PillStyle, Rgb, TempUnit,
+    Backdrop, ClockPlace, Config, FocusVisibility, InputLabel, LookStyle, PillStyle, Rgb, TempUnit,
     Theme as CfgTheme, TrayMode,
 };
 use crate::frame;
 use crate::pill::spring::Spring;
 use crate::render::{color, font_family, Canvas, Gpu};
+use crate::settings_opts::{self as opts, ClockFmt, DateFmt, Opt};
 use crate::system;
 use crate::theme;
 
@@ -108,13 +109,15 @@ enum Page {
     Bar,
     Island,
     Appearance,
+    Layout,
     General,
 }
 
-const PAGES: [(Page, &str, &str); 4] = [
+const PAGES: [(Page, &str, &str); 5] = [
     (Page::Bar, "\u{E713}", "Menu Bar"),
     (Page::Island, "\u{E7F4}", "Dynamic Island"),
     (Page::Appearance, "\u{E790}", "Appearance"),
+    (Page::Layout, "\u{E8A1}", "Layout & Clock"),
     (Page::General, "\u{E753}", "Weather & General"),
 ];
 
@@ -130,6 +133,13 @@ enum Control {
         next_toml: &'static str,
         section: &'static str,
         key: &'static str,
+    },
+    /// Pilihan bernilai dinamis (tabel opsi, format jam, bar mengambang): klik menulis `writes`
+    /// (satu atau beberapa kunci sekaligus) lalu memuat ulang. `id` menjadi kunci animasi denyut.
+    Choice {
+        label: String,
+        id: &'static str,
+        writes: Vec<(&'static str, &'static str, String)>,
     },
     Autostart {
         on: bool,
@@ -649,6 +659,15 @@ impl State {
                 self.write_and_reload(section, key, next_toml);
                 self.start_anim();
             }
+            Control::Choice { id, writes, .. } => {
+                self.pulses.insert(id.to_string(), 1.0);
+                let refs: Vec<(&str, &str, &str)> = writes
+                    .iter()
+                    .map(|(s, k, v)| (*s, *k, v.as_str()))
+                    .collect();
+                self.write_many_and_reload(&refs);
+                self.start_anim();
+            }
             Control::Autostart { on } => {
                 self.toggles
                     .entry("autostart".into())
@@ -677,9 +696,16 @@ impl State {
     }
 
     fn write_and_reload(&mut self, section: &str, key: &str, value: &str) {
+        self.write_many_and_reload(&[(section, key, value)]);
+    }
+
+    /// Tulis beberapa kunci dalam satu simpan atomik, lalu muat ulang sekali.
+    fn write_many_and_reload(&mut self, items: &[(&str, &str, &str)]) {
         let path = Config::path();
         let existing = fs::read_to_string(&path).unwrap_or_default();
-        let updated = update_toml_key(&existing, section, key, value);
+        let updated = items.iter().fold(existing, |text, (section, key, value)| {
+            update_toml_key(&text, section, key, value)
+        });
         if crate::persist::save_config(&updated).is_ok() {
             if let Ok(fresh) = Config::load() {
                 let sys_theme = theme::read(fresh.appearance.theme);
@@ -1030,6 +1056,62 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 header: "MENU BAR ITEMS",
                 rows: vec![
                     toggle_row(
+                        "Logo",
+                        "Show the logo at the left of the menu bar",
+                        c.items.brand,
+                        "items",
+                        "brand",
+                    ),
+                    toggle_row(
+                        "App Name",
+                        "Show the name of the active app",
+                        c.items.app_name,
+                        "items",
+                        "app_name",
+                    ),
+                    toggle_row(
+                        "Clock",
+                        "Show the date and time",
+                        c.items.clock,
+                        "items",
+                        "clock",
+                    ),
+                    toggle_row(
+                        "Control Center",
+                        "Show the quick controls icon",
+                        c.items.control_center,
+                        "items",
+                        "control_center",
+                    ),
+                    toggle_row(
+                        "Search",
+                        "Show the search icon",
+                        c.items.search,
+                        "items",
+                        "search",
+                    ),
+                    toggle_row(
+                        "Input Source",
+                        "Show the keyboard language badge",
+                        c.items.input,
+                        "items",
+                        "input",
+                    ),
+                    opt_row(
+                        "Input Badge",
+                        "Country code or language code",
+                        "items",
+                        "input_label",
+                        opts::INPUT_LABEL,
+                        opts::index_of_str(
+                            opts::INPUT_LABEL,
+                            match c.items.input_label {
+                                InputLabel::Country => "\"country\"",
+                                InputLabel::Language => "\"language\"",
+                            },
+                        ),
+                    ),
+                    toggle_row(
                         "Wi-Fi",
                         "Show the Wi-Fi icon and menu",
                         c.items.wifi,
@@ -1108,13 +1190,6 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         c.items.weather,
                         "items",
                         "weather",
-                    ),
-                    toggle_row(
-                        "Lyrics in Menu Bar",
-                        "Show the current lyric while music plays",
-                        c.items.lyrics,
-                        "items",
-                        "lyrics",
                     ),
                     SettingRow {
                         title: "Tray Icons",
@@ -1327,6 +1402,32 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
+                header: "LYRICS",
+                rows: vec![
+                    toggle_row(
+                        "Lyrics in Menu Bar",
+                        "Show the current lyric while music plays",
+                        c.items.lyrics,
+                        "items",
+                        "lyrics",
+                    ),
+                    toggle_row(
+                        "Lyrics in Music Player",
+                        "Show lyrics inside the island's music player",
+                        c.pill.lyrics,
+                        "pill",
+                        "lyrics",
+                    ),
+                    toggle_row(
+                        "Find Lyrics Online",
+                        "Sends the song title and artist to LRCLIB, only while this is on",
+                        c.lyrics.online,
+                        "lyrics",
+                        "online",
+                    ),
+                ],
+            },
+            SettingGroup {
                 header: "ISLAND TABS",
                 rows: vec![
                     toggle_row(
@@ -1356,13 +1457,6 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         c.pill.system,
                         "pill",
                         "system",
-                    ),
-                    toggle_row(
-                        "Lyrics in Player",
-                        "Show lyrics inside the music player",
-                        c.pill.lyrics,
-                        "pill",
-                        "lyrics",
                     ),
                 ],
             },
@@ -1431,6 +1525,14 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         },
                     },
                 },
+                opt_row(
+                    "Glass Transparency",
+                    "How see-through the bar and menus are",
+                    "appearance",
+                    "transparency",
+                    opts::TRANSPARENCY,
+                    opts::index_of_num(opts::TRANSPARENCY, f64::from(c.appearance.transparency)),
+                ),
                 toggle_row(
                     "Reduce Transparency",
                     "Use solid colors instead of glass",
@@ -1454,9 +1556,99 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ),
             ],
         }],
+        Page::Layout => {
+            let fmt = ClockFmt::parse(&c.clock.format);
+            let notch_clock = c.pill.enabled && c.pill.clock == ClockPlace::Notch;
+            let clock_row = |title: &'static str,
+                             subtitle: &'static str,
+                             id: &'static str,
+                             label: &str,
+                             next: ClockFmt| SettingRow {
+                title,
+                subtitle,
+                control: Control::Choice {
+                    label: label.to_string(),
+                    id,
+                    writes: vec![("clock", "format", next.toml())],
+                },
+            };
+            let base = fmt.unwrap_or_default();
+            let hour = |h12: bool| if h12 { "12-hour" } else { "24-hour" };
+            let secs = |on: bool| if on { "On" } else { "Off" };
+            let next_date = |d: DateFmt| match (d, notch_clock) {
+                (DateFmt::Short, _) => DateFmt::Long,
+                // Dengan jam di notch, bar selalu menampilkan tanggal; "Off" hanya untuk jam di bar.
+                (DateFmt::Long, true) => DateFmt::Short,
+                (DateFmt::Long, false) => DateFmt::Off,
+                (DateFmt::Off, _) => DateFmt::Short,
+            };
+            vec![
+                SettingGroup {
+                    header: "MENU BAR",
+                    rows: vec![opt_row(
+                        "Menu Bar Height",
+                        "Compact is 24, Tall is 30",
+                        "bar",
+                        "height",
+                        opts::BAR_HEIGHT,
+                        opts::index_of_num(opts::BAR_HEIGHT, f64::from(c.bar.height)),
+                    )],
+                },
+                SettingGroup {
+                    header: "CLOCK",
+                    rows: vec![
+                        clock_row(
+                            "Time Format",
+                            "24-hour or 12-hour clock",
+                            "clock.time",
+                            fmt.map_or("Custom", |f| hour(f.hour12)),
+                            ClockFmt {
+                                hour12: !base.hour12,
+                                ..base
+                            },
+                        ),
+                        clock_row(
+                            "Seconds",
+                            "Show seconds in the time",
+                            "clock.seconds",
+                            fmt.map_or("Custom", |f| secs(f.seconds)),
+                            ClockFmt {
+                                seconds: !base.seconds,
+                                ..base
+                            },
+                        ),
+                        clock_row(
+                            "Date",
+                            "Show the day and date next to the time",
+                            "clock.date",
+                            fmt.map_or("Custom", |f| f.date.label()),
+                            ClockFmt {
+                                date: if fmt.is_some() {
+                                    next_date(base.date)
+                                } else {
+                                    DateFmt::Short
+                                },
+                                ..base
+                            },
+                        ),
+                    ],
+                },
+                SettingGroup {
+                    header: "TEXT",
+                    rows: vec![opt_row(
+                        "Text Size",
+                        "Size of the menu bar text",
+                        "text",
+                        "size",
+                        opts::TEXT_SIZE,
+                        opts::index_of_num(opts::TEXT_SIZE, f64::from(c.text.size)),
+                    )],
+                },
+            ]
+        }
         Page::General => vec![
             SettingGroup {
-                header: "WEATHER & LYRICS",
+                header: "WEATHER",
                 rows: vec![
                     SettingRow {
                         title: "Temperature Unit",
@@ -1483,13 +1675,6 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         "weather",
                         "colored_icons",
                     ),
-                    toggle_row(
-                        "Online Lyrics",
-                        "Look up lyrics online when none are saved",
-                        c.lyrics.online,
-                        "lyrics",
-                        "online",
-                    ),
                 ],
             },
             SettingGroup {
@@ -1507,12 +1692,34 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         "startup",
                         "hello",
                     ),
+                    opt_row(
+                        "Greeting Length",
+                        "How long the startup hello stays",
+                        "startup",
+                        "hello_duration_ms",
+                        opts::GREETING_MS,
+                        opts::index_of_num(
+                            opts::GREETING_MS,
+                            f64::from(c.startup.hello_duration_ms),
+                        ),
+                    ),
                     toggle_row(
                         "Confirm Power Actions",
                         "Ask first before restart, shut down or sign out",
                         c.power.confirm,
                         "power",
                         "confirm",
+                    ),
+                    opt_row(
+                        "Confirmation Countdown",
+                        "Run the action automatically when time runs out",
+                        "power",
+                        "confirm_timeout_s",
+                        opts::POWER_TIMEOUT,
+                        opts::index_of_num(
+                            opts::POWER_TIMEOUT,
+                            f64::from(c.power.confirm_timeout_s),
+                        ),
                     ),
                     SettingRow {
                         title: "Advanced",
@@ -1522,6 +1729,56 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
         ],
+    }
+}
+
+/// (teks tombol, kunci denyut) untuk kontrol bertipe siklus.
+fn cycle_view(ctrl: &Control) -> (String, String) {
+    match ctrl {
+        Control::Cycle {
+            label,
+            section,
+            key,
+            ..
+        } => (label.to_string(), format!("{section}.{key}")),
+        Control::Choice { label, id, .. } => (label.clone(), (*id).to_string()),
+        _ => (String::new(), String::new()),
+    }
+}
+
+/// Baris siklus dari tabel opsi: tombol memperlihatkan opsi sekarang ("Custom" bila nilai di config
+/// tidak ada di tabel) dan klik menulis opsi berikutnya (dari awal tabel bila Custom).
+fn opt_row(
+    title: &'static str,
+    subtitle: &'static str,
+    section: &'static str,
+    key: &'static str,
+    table: &[Opt],
+    current: Option<usize>,
+) -> SettingRow {
+    let next = current.map_or(0, |i| (i + 1) % table.len());
+    SettingRow {
+        title,
+        subtitle,
+        control: Control::Choice {
+            label: current.map_or("Custom", |i| table[i].label).to_string(),
+            id: key_id(section, key),
+            writes: vec![(section, key, table[next].toml.to_string())],
+        },
+    }
+}
+
+/// Kunci denyut statis per (bagian, kunci) yang dipakai baris siklus.
+fn key_id(section: &'static str, key: &'static str) -> &'static str {
+    match (section, key) {
+        ("bar", "logo") => "bar.logo",
+        ("bar", "height") => "bar.height",
+        ("items", "input_label") => "items.input_label",
+        ("text", "size") => "text.size",
+        ("appearance", "transparency") => "appearance.transparency",
+        ("power", "confirm_timeout_s") => "power.confirm_timeout_s",
+        ("startup", "hello_duration_ms") => "startup.hello_duration_ms",
+        _ => "choice",
     }
 }
 
@@ -1965,7 +2222,9 @@ fn draw_content(
                 }
                 let ctrl_w = match &row.control {
                     Control::Toggle { .. } | Control::Autostart { .. } => TOGGLE_W,
-                    Control::Cycle { .. } | Control::LookPicker { .. } => CYCLE_W,
+                    Control::Cycle { .. } | Control::Choice { .. } | Control::LookPicker { .. } => {
+                        CYCLE_W
+                    }
                     Control::OpenConfig => OPEN_W,
                 };
                 let ctrl_r = rect(
@@ -2017,16 +2276,9 @@ fn draw_content(
                         });
                         draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
                     }
-                    Control::Cycle {
-                        label,
-                        section,
-                        key,
-                        ..
-                    } => {
-                        let pulse = pulses
-                            .get(&format!("{section}.{key}"))
-                            .copied()
-                            .unwrap_or(0.0);
+                    Control::Cycle { .. } | Control::Choice { .. } => {
+                        let (label, pulse_key) = cycle_view(&row.control);
+                        let pulse = pulses.get(&pulse_key).copied().unwrap_or(0.0);
                         let shrink = pulse * 1.5;
                         let pr = rect(
                             ctrl_r.left + shrink,
@@ -2046,7 +2298,7 @@ fn draw_content(
                             brush.SetColor(&color(accent, 0.45 * pulse * page_ease));
                             dc.FillRoundedRectangle(&rounded(pr, CTRL_R), &brush);
                         }
-                        draw_text(dc, &brush, label, &fonts.pill, pr, text_a);
+                        draw_text(dc, &brush, &label, &fonts.pill, pr, text_a);
                     }
                     Control::LookPicker { .. } => {}
                     Control::OpenConfig => {
@@ -3225,6 +3477,7 @@ mod tests {
             let h = match page {
                 Page::Bar => 1500.0,
                 Page::Island => 1250.0,
+                Page::Layout => 900.0,
                 _ => 640.0,
             };
             for dark in [false, true] {
@@ -3386,7 +3639,6 @@ mod tests {
             "registry",
             ".toml",
             ".lrc",
-            "lrclib",
             "dwm",
             "osd",
             "hud",
@@ -3411,8 +3663,10 @@ mod tests {
                     for r in &g.rows {
                         all.push(r.title);
                         all.push(r.subtitle);
-                        if let Control::Cycle { label, .. } = &r.control {
-                            all.push(label);
+                        match &r.control {
+                            Control::Cycle { label, .. } => all.push(label),
+                            Control::Choice { label, .. } => all.push(label.as_str()),
+                            _ => {}
                         }
                     }
                     for t in all {
@@ -3456,5 +3710,155 @@ mod tests {
         let u2 = update_toml_key(&u1, "appearance", "look", "\"tahoe\"");
         let parsed2: Config = toml::from_str(&u2).expect("updated look still valid TOML");
         assert_eq!(parsed2.appearance.look, LookStyle::Tahoe);
+    }
+
+    /// Setiap tulisan baris Choice (untuk config bawaan dan config "Custom") harus diterima Config::parse.
+    #[test]
+    fn every_choice_write_parses_and_custom_values_are_not_overwritten() {
+        let make_custom = || {
+            let mut custom = Config::default();
+            custom.clock.format = "%d/%m/%Y %H:%M".into();
+            custom.text.size = 14.0;
+            custom.appearance.transparency = 0.6;
+            custom.bar.height = 27;
+            custom.bar.margin_top = 3;
+            custom.power.confirm_timeout_s = 45;
+            custom
+        };
+        let custom = make_custom();
+        for cfg in [Config::default(), make_custom()] {
+            for page in [Page::Bar, Page::Appearance, Page::Layout, Page::General] {
+                for g in groups_for(&cfg, page, false) {
+                    for r in g.rows {
+                        if let Control::Choice { writes, .. } = r.control {
+                            assert!(!writes.is_empty());
+                            let mut text = String::new();
+                            for (sec, key, val) in &writes {
+                                text = update_toml_key(&text, sec, key, val);
+                            }
+                            Config::parse(&text)
+                                .unwrap_or_else(|e| panic!("{}: {text}: {e}", r.title));
+                        }
+                    }
+                }
+            }
+        }
+        // Nilai kustom tampil "Custom" dan belum ditimpa (baris hanya menawarkan preset pertama).
+        let labels: Vec<(String, String)> = groups_for(&custom, Page::Layout, false)
+            .into_iter()
+            .chain(groups_for(&custom, Page::Appearance, false))
+            .chain(groups_for(&custom, Page::General, false))
+            .flat_map(|g| g.rows)
+            .filter_map(|r| match r.control {
+                Control::Choice { label, .. } => Some((r.title.to_string(), label)),
+                _ => None,
+            })
+            .collect();
+        for title in [
+            "Time Format",
+            "Seconds",
+            "Date",
+            "Text Size",
+            "Glass Transparency",
+            "Menu Bar Height",
+            "Confirmation Countdown",
+        ] {
+            let l = labels.iter().find(|(t, _)| t == title).expect(title);
+            assert_eq!(l.1, "Custom", "{title}");
+        }
+        // Bawaan: label opsi bernama.
+        let d: Vec<(String, String)> = groups_for(&Config::default(), Page::Layout, false)
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .filter_map(|r| match r.control {
+                Control::Choice { label, .. } => Some((r.title.to_string(), label)),
+                _ => None,
+            })
+            .collect();
+        assert!(d.contains(&("Time Format".into(), "24-hour".into())));
+        assert!(d.contains(&("Date".into(), "Short".into())));
+        assert!(d.contains(&("Menu Bar Height".into(), "Compact".into())));
+    }
+
+    #[test]
+    fn every_page_stays_within_the_height_budget() {
+        let cfg = Config::default();
+        for (page, _, name) in PAGES {
+            let h = content_height(&groups_for(&cfg, page, false));
+            assert!(h <= 1500.0, "{name}: {h}");
+        }
+    }
+
+    #[test]
+    fn page_keys_are_not_duplicated_between_rows() {
+        let cfg = Config::default();
+        let mut seen = std::collections::HashSet::new();
+        for (page, _, _) in PAGES {
+            for g in groups_for(&cfg, page, false) {
+                for r in g.rows {
+                    let id = match &r.control {
+                        Control::Toggle { section, key, .. }
+                        | Control::Cycle { section, key, .. } => {
+                            format!("{section}.{key}")
+                        }
+                        Control::Choice { writes, .. } => writes
+                            .iter()
+                            .map(|(s, k, _)| format!("{s}.{k}"))
+                            .collect::<Vec<_>>()
+                            .join("+"),
+                        _ => continue,
+                    };
+                    // Tiga baris jam sah berbagi satu kunci (format).
+                    if id == "clock.format" {
+                        continue;
+                    }
+                    assert!(seen.insert(id.clone()), "duplikat {id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lyrics_settings_live_in_one_island_group() {
+        let cfg = Config::default();
+        let keys = |page| -> Vec<String> {
+            groups_for(&cfg, page, false)
+                .into_iter()
+                .flat_map(|g| g.rows)
+                .filter_map(|r| match r.control {
+                    Control::Toggle { section, key, .. } => Some(format!("{section}.{key}")),
+                    _ => None,
+                })
+                .collect()
+        };
+        let island = groups_for(&cfg, Page::Island, false);
+        let g = island
+            .iter()
+            .find(|g| g.header == "LYRICS")
+            .expect("LYRICS group");
+        let titles: Vec<&str> = g.rows.iter().map(|r| r.title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Lyrics in Menu Bar",
+                "Lyrics in Music Player",
+                "Find Lyrics Online"
+            ]
+        );
+        for page in [Page::Bar, Page::Appearance, Page::Layout, Page::General] {
+            for k in keys(page) {
+                assert!(
+                    !k.ends_with("lyrics") && k != "lyrics.online",
+                    "{page:?} {k}"
+                );
+            }
+        }
+        let island_keys = keys(Page::Island);
+        for k in ["items.lyrics", "pill.lyrics", "lyrics.online"] {
+            assert_eq!(island_keys.iter().filter(|x| *x == k).count(), 1, "{k}");
+        }
+        assert!(groups_for(&cfg, Page::General, false)
+            .iter()
+            .any(|g| g.header == "WEATHER"));
     }
 }

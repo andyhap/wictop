@@ -514,6 +514,8 @@ pub enum Widget {
         range: String,
         icon: &'static str,
         icon_color: Option<Rgb>,
+        /// != 0: nama kota (dengan ikon pin) bisa diklik untuk mengganti lokasi.
+        loc_id: u32,
     },
     /// 5 kolom prakiraan per jam panel Cuaca (spesifikasi 3.12, tinggi 86).
     WeatherHourly { hours: Vec<WeatherHourCell> },
@@ -828,6 +830,11 @@ pub fn hit(
                 return Some((i, Hit::Toggle(*id)));
             }
             None
+        }
+        Widget::WeatherHeader { loc_id, .. } => {
+            let right = spec.width - spec.margin - 36.0;
+            (*loc_id != 0 && ly <= 26.0 && x >= spec.margin && x <= right)
+                .then_some((i, Hit::Click(*loc_id)))
         }
         Widget::BackHeader {
             back_id, toggle, ..
@@ -2797,11 +2804,29 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     range,
                     icon,
                     icon_color,
+                    loc_id,
                 } => {
                     let left = x0 + spec.margin;
                     let tw = w - 2.0 * spec.margin;
+                    let hovered = *loc_id != 0 && c.hover_id == Some(*loc_id);
+                    if hovered {
+                        pen.set(look.hover);
+                        dc.FillRoundedRectangle(
+                            &rounded(rect(left - 6.0, y, tw - 28.0, 26.0), 7.0),
+                            &pen.brush,
+                        );
+                    }
+                    let pin = if *loc_id != 0 { 20.0 } else { 0.0 };
+                    if *loc_id != 0 {
+                        pen.set(look.secondary);
+                        pen.text("\u{E707}", &fonts.icon_md, rect(left, y + 2.0, 18.0, 22.0));
+                    }
                     pen.set(look.text);
-                    pen.text(city, &fonts.title, rect(left, y + 2.0, tw - 32.0, 22.0));
+                    pen.text(
+                        city,
+                        &fonts.title,
+                        rect(left + pin, y + 2.0, tw - 32.0 - pin, 22.0),
+                    );
                     pen.set(icon_color.map(|rgb| (rgb, 1.0)).unwrap_or(look.text));
                     pen.text(icon, &fonts.icon_xl, rect(left + tw - 28.0, y, 28.0, 26.0));
 

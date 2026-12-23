@@ -503,6 +503,38 @@ mod tests {
     }
 
     #[test]
+    fn fullscreen_false_is_idempotent() {
+        let mut m = Machine::default();
+        m.handle(Event::Fullscreen(false));
+        m.handle(Event::Fullscreen(false));
+        assert_eq!(m.mode(), Mode::Idle);
+        m.handle(Event::Fullscreen(true));
+        m.handle(Event::Fullscreen(false));
+        m.handle(Event::Fullscreen(false));
+        assert_eq!(m.mode(), Mode::Idle);
+    }
+
+    /// Lompat lagu + HUD saat tersembunyi, lalu fullscreen berakhir: mode akhir benar dan tidak
+    /// ada keadaan tersangkut (HUD tetap berakhir lewat timernya).
+    #[test]
+    fn events_while_fullscreen_resolve_after_exit() {
+        let mut m = Machine::default();
+        m.handle(Event::Media(true));
+        m.handle(Event::Fullscreen(true));
+        assert_eq!(m.mode(), Mode::Hidden);
+        m.handle(Event::Media(true)); // ganti lagu
+        m.handle(Event::Volume);
+        m.handle(Event::Media(true));
+        assert_eq!(m.mode(), Mode::Hidden);
+        m.handle(Event::Fullscreen(false));
+        assert_eq!(m.mode(), Mode::Volume, "HUD aktif muncul setelah keluar");
+        m.handle(Event::Elapsed(Timer::HudEnd));
+        assert_eq!(m.mode(), Mode::Media);
+        m.handle(Event::Media(false));
+        assert_eq!(m.mode(), Mode::Idle);
+    }
+
+    #[test]
     fn click_opens_sticky_and_closes_after_leaving() {
         let mut m = Machine::default();
         run(&mut m, &[Event::Enter]);

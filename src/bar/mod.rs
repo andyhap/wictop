@@ -50,7 +50,7 @@ use crate::system::session::{PowerBackend, PowerKind, SystemPower};
 use crate::system::{self, audio::Volume, error_box, keys, session, Notify};
 use crate::theme::{self, BarLook, Theme};
 use crate::{backdrop, pill, wallpaper};
-use crate::{frame, hello};
+use crate::{frame, fullscreen, hello};
 use windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
@@ -78,9 +78,15 @@ const WM_WEATHER: u32 = WM_APP + 12;
 const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
 /// Susunan Pusat Kontrol baru saja disimpan: segarkan hanya `control_center` di config memori.
 const WM_CC_SAVED: u32 = WM_APP + 14;
+/// Hasil pencarian kota (geocoding) siap; wparam = nomor pencarian.
+const WM_GEOCODE: u32 = WM_APP + 15;
+/// Lokasi cuaca baru saja disimpan: segarkan hanya bagian `weather` di config memori dan ambil ulang.
+const WM_WEATHER_SAVED: u32 = WM_APP + 16;
 const TIMER_CLOCK: usize = 1;
 /// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
 const TIMER_STARTUP: usize = 10;
+/// Rekonsiliasi fullscreen, hanya berjalan selama flag fullscreen menyala.
+const TIMER_FULLSCREEN: usize = 11;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
 const TIMER_STATS: usize = 4;
@@ -188,6 +194,9 @@ struct Bar {
     secondaries: RefCell<Vec<secondary::SecondaryBar>>,
     /// Bar utama sedang dalam mode sembunyi (auto_hide atau hide_on_maximized).
     hidden_mode: Cell<bool>,
+    /// Bar menganggap ada aplikasi fullscreen (notch disembunyikan, bar diturunkan).
+    fullscreen: Cell<bool>,
+    fullscreen_votes: RefCell<fullscreen::Votes>,
     /// Bar utama sedang ditampilkan sementara karena kursor di tepi atas.
     revealed: Cell<bool>,
     /// Sapaan awal berjalan: isi bar disembunyikan (opasitas 0) sampai pill melapor selesai.
@@ -207,6 +216,7 @@ struct Bar {
     /// Keadaan panel Suara selama terbuka (untuk pembaruan langsung dari WM_VOLUME/WM_AUDIO_DEVICE).
     sound_panel: RefCell<Option<Rc<RefCell<panels::SoundState>>>>,
     wifi_panel: RefCell<Option<Rc<RefCell<panels::WifiPanel>>>>,
+    weather_panel: RefCell<Option<Rc<RefCell<panels::WeatherPanel>>>>,
     bt_panel: RefCell<Option<Rc<RefCell<panels::BtPanel>>>>,
     cc_panel: RefCell<Option<Rc<RefCell<panels::ControlCenterPanel>>>>,
     focus_panel: RefCell<Option<Rc<RefCell<panels::FocusPanel>>>>,
@@ -301,6 +311,8 @@ pub fn run(config: Config) -> Result<bool> {
             edge,
             secondaries: RefCell::new(Vec::new()),
             hidden_mode: Cell::new(false),
+            fullscreen: Cell::new(false),
+            fullscreen_votes: RefCell::new(fullscreen::Votes::default()),
             revealed: Cell::new(false),
             startup: Cell::new(false),
             reveal_start: Cell::new(None),
@@ -314,6 +326,7 @@ pub fn run(config: Config) -> Result<bool> {
             wheel: RefCell::new(volume::Wheel::default()),
             sound_panel: RefCell::new(None),
             wifi_panel: RefCell::new(None),
+            weather_panel: RefCell::new(None),
             bt_panel: RefCell::new(None),
             cc_panel: RefCell::new(None),
             focus_panel: RefCell::new(None),
@@ -844,7 +857,16 @@ impl Bar {
         });
         self.change(|v| v.weather = bar_weather);
         if menu::panel::open_tag() == Some(TAG_WEATHER) {
-            menu::panel::update(panels::weather_spec(data.as_ref(), &cfg));
+            let panel = self.weather_panel.borrow().clone();
+            match panel {
+                Some(p) => {
+                    if let Ok(mut p) = p.try_borrow_mut() {
+                        p.set_data(data, &cfg);
+                        menu::panel::update(p.spec());
+                    }
+                }
+                None => menu::panel::update(panels::weather_spec(data.as_ref(), &cfg)),
+            }
         }
     }
 
@@ -1286,8 +1308,7 @@ impl Bar {
             }
             Some(Item::Weather) => {
                 menu::panel::close();
-                menu::close();
-                system::open("bingweather:", None);
+                self.open_menu(Item::Weather, false);
             }
             Some(Item::Volume) => {
                 menu::panel::close();
@@ -1341,8 +1362,7 @@ impl Bar {
             }
             Some(Item::Weather) => {
                 menu::panel::close();
-                menu::close();
-                system::open("bingweather:", None);
+                self.open_menu(Item::Weather, false);
             }
             Some(Item::Volume) => {
                 menu::panel::close();
@@ -1695,8 +1715,19 @@ impl Bar {
                 if data.is_none() {
                     self.fetch_weather();
                 }
-                let spec = panels::weather_spec(data.as_ref(), &cfg);
-                (spec, None, Box::new(panels::handle_weather))
+                let state = Rc::new(RefCell::new(panels::WeatherPanel::new(
+                    cfg,
+                    data,
+                    Notify::new(self.hwnd, WM_GEOCODE),
+                    Notify::new(self.hwnd, WM_WEATHER_SAVED),
+                )));
+                let spec = state.borrow().spec();
+                *self.weather_panel.borrow_mut() = Some(state.clone());
+                (
+                    spec,
+                    None,
+                    Box::new(move |ev| state.borrow_mut().handle(ev)),
+                )
             }
             Item::Clock => {
                 let state = Rc::new(RefCell::new(panels::NotificationCenterPanel::new()));
@@ -1742,6 +1773,7 @@ impl Bar {
         } else {
             *self.sound_panel.borrow_mut() = None;
             *self.wifi_panel.borrow_mut() = None;
+            *self.weather_panel.borrow_mut() = None;
             *self.bt_panel.borrow_mut() = None;
             *self.cc_panel.borrow_mut() = None;
             *self.focus_panel.borrow_mut() = None;
@@ -1774,6 +1806,7 @@ impl Bar {
         }
         *self.sound_panel.borrow_mut() = None;
         *self.wifi_panel.borrow_mut() = None;
+        *self.weather_panel.borrow_mut() = None;
         *self.bt_panel.borrow_mut() = None;
         *self.cc_panel.borrow_mut() = None;
         *self.focus_panel.borrow_mut() = None;
@@ -2072,6 +2105,64 @@ impl Bar {
         self.kill(TIMER_DELIVER);
     }
 
+    /// Satu jalur masuk/keluar fullscreen: dipakai ABN dan rekonsiliasi.
+    fn set_fullscreen(&self, on: bool) {
+        self.fullscreen.set(on);
+        self.fullscreen_votes.borrow_mut().reset();
+        // SAFETY: jendela milik kita; timer hanya hidup selama fullscreen.
+        unsafe {
+            if on {
+                SetTimer(
+                    Some(self.hwnd),
+                    TIMER_FULLSCREEN,
+                    fullscreen::RECONCILE_MS,
+                    None,
+                );
+            } else {
+                self.kill(TIMER_FULLSCREEN);
+            }
+            pill::fullscreen(self.pill.get(), on);
+            // Saat tersembunyi: pemicu di tepi atas tidak boleh menimpa aplikasi fullscreen.
+            if self.hidden_mode.get() {
+                if on {
+                    self.hide_now();
+                }
+                if let Some(edge) = &self.edge {
+                    if on {
+                        edge.hide();
+                    } else {
+                        edge.show(appbar::primary_monitor());
+                    }
+                }
+            }
+            let z = if on { HWND_BOTTOM } else { HWND_TOPMOST };
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(z),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
+    /// Cocokkan flag dengan keadaan nyata; hanya aktif saat flag menyala. Melepas flag lewat
+    /// jalur yang sama dengan ABN(false), setelah beberapa bacaan negatif berturut-turut.
+    /// Arah sebaliknya (flag mati, game fullscreen) sengaja tidak dipaksa: salah-deteksi akan
+    /// menutupi bar tanpa alasan, dan ABN sudah menanganinya.
+    fn reconcile_fullscreen(&self) {
+        if !self.fullscreen.get() {
+            return;
+        }
+        let own = [self.hwnd, self.pill.get()];
+        let real = fullscreen::is_fullscreen_now(&own);
+        if self.fullscreen_votes.borrow_mut().observe(real) {
+            self.set_fullscreen(false);
+        }
+    }
+
     fn kill(&self, id: usize) {
         // SAFETY: timer pada jendela sendiri.
         unsafe {
@@ -2167,6 +2258,7 @@ impl Bar {
     fn timer(&self, id: usize) {
         match id {
             TIMER_STARTUP => self.finish_startup(),
+            TIMER_FULLSCREEN => self.reconcile_fullscreen(),
             TIMER_MAXIMIZED => {
                 self.kill(TIMER_MAXIMIZED);
                 self.sync_visibility();
@@ -2433,36 +2525,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match wparam.0 as u32 {
                 ABN_POSCHANGED => bar.place("abn_poschanged"),
                 // Aplikasi fullscreen (game, video): bar mundur, lalu naik lagi.
-                ABN_FULLSCREENAPP => {
-                    pill::fullscreen(bar.pill.get(), lparam.0 != 0);
-                    // Saat tersembunyi: pemicu di tepi atas tidak boleh menimpa aplikasi fullscreen.
-                    if bar.hidden_mode.get() {
-                        if lparam.0 != 0 {
-                            bar.hide_now();
-                        }
-                        if let Some(edge) = &bar.edge {
-                            if lparam.0 != 0 {
-                                edge.hide();
-                            } else {
-                                edge.show(appbar::primary_monitor());
-                            }
-                        }
-                    }
-                    let z = if lparam.0 != 0 {
-                        HWND_BOTTOM
-                    } else {
-                        HWND_TOPMOST
-                    };
-                    let _ = SetWindowPos(
-                        hwnd,
-                        Some(z),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
+                ABN_FULLSCREENAPP => bar.set_fullscreen(lparam.0 != 0),
                 _ => {}
             }
             LRESULT(0)
@@ -2472,6 +2535,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_FOREGROUND => {
+            bar.reconcile_fullscreen();
             bar.refresh_app();
             LRESULT(0)
         }
@@ -2620,6 +2684,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         pill::WM_OPEN_SETTINGS => {
             let cfg = bar.config.borrow();
             crate::settings::open(bar.hwnd, WM_RELOAD_CONFIG, &bar.gpu, &cfg);
+            LRESULT(0)
+        }
+        WM_GEOCODE => {
+            let panel = bar.weather_panel.borrow().clone();
+            if let Some(p) = panel {
+                if let Ok(mut p) = p.try_borrow_mut() {
+                    if p.on_geo_done(wparam.0 as u64)
+                        && menu::panel::open_tag() == Some(TAG_WEATHER)
+                    {
+                        menu::panel::update(p.spec());
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_WEATHER_SAVED => {
+            // Hanya bagian weather: tanpa apply()/place()/reconfigure, panel terbuka tak terganggu.
+            if let Ok(fresh) = crate::config::Config::load() {
+                bar.config.borrow_mut().weather = fresh.weather;
+            }
+            system::weather::clear();
+            bar.fetch_weather();
+            bar.refresh_weather_view();
             LRESULT(0)
         }
         WM_CC_SAVED => {

@@ -934,3 +934,113 @@ fn render_cc2_now_playing_art() {
         }
     }
 }
+
+// ---- settings2: panel Cuaca dengan header lokasi dan mode Lokasi ----
+
+fn sample_weather() -> crate::system::weather::WeatherData {
+    use crate::system::weather::{HourForecast, WeatherData};
+    WeatherData {
+        city: "Jakarta".into(),
+        temp_c: 31.0,
+        high_c: 33.0,
+        low_c: 25.0,
+        code: 2,
+        hourly: (0..5)
+            .map(|i| HourForecast {
+                label: format!("{:02}:00", 15 + i),
+                code: 2,
+                rain_pct: (i * 10) as u8,
+                temp_c: 30.0 - i as f32,
+            })
+            .collect(),
+    }
+}
+
+fn wx_panel(recent: &[&str]) -> super::WeatherPanel {
+    let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
+    let cfg = crate::config::Weather {
+        recent: recent.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    super::WeatherPanel::new(cfg, Some(sample_weather()), n, n)
+}
+
+#[test]
+#[ignore]
+fn render_settings2_weather_location() {
+    use crate::menu::textedit;
+    use crate::system::geocode::Place;
+    let recent = [
+        "Jakarta|-6.2088|106.8456",
+        "Bandung|-6.9175|107.6191",
+        "Surabaya|-7.2492|112.7508",
+    ];
+    type Setup = fn(&mut super::WeatherPanel);
+    let cases: Vec<(&str, &str, Setup)> = vec![
+        ("view", "", |_| {}),
+        ("empty", "", |p| {
+            p.handle(Event::Click(super::ID_WEATHER_LOC));
+        }),
+        ("results", "Sura", |p| {
+            p.handle(Event::Click(super::ID_WEATHER_LOC));
+            p.search = super::Search::Found(vec![
+                Place {
+                    name: "Surabaya".into(),
+                    admin: "East Java".into(),
+                    country: "Indonesia".into(),
+                    lat: -7.2492,
+                    lon: 112.7508,
+                },
+                Place {
+                    name: "Surakarta".into(),
+                    admin: "Central Java".into(),
+                    country: "Indonesia".into(),
+                    lat: -7.5666,
+                    lon: 110.8167,
+                },
+                Place {
+                    name: "Sura-ku with a very long place name that will not fit".into(),
+                    admin: "Some Region".into(),
+                    country: "Indonesia".into(),
+                    lat: 1.0,
+                    lon: 2.0,
+                },
+            ]);
+        }),
+        ("noresults", "Zzzzzz", |p| {
+            p.handle(Event::Click(super::ID_WEATHER_LOC));
+            p.search = super::Search::NoResults;
+        }),
+        ("error", "Jakarta", |p| {
+            p.handle(Event::Click(super::ID_WEATHER_LOC));
+            p.search = super::Search::Failed;
+        }),
+    ];
+    for (name, typed, setup) in cases {
+        for dark in [true, false] {
+            let build = |_: LookStyle| {
+                let mut p = wx_panel(&recent);
+                setup(&mut p);
+                p.spec()
+            };
+            let h = LOOKS
+                .iter()
+                .map(|(l, _)| spec_height(&build(*l)))
+                .fold(0.0, f32::max);
+            let file = format!(
+                "settings2-weather-{name}-{}.png",
+                if dark { "dark" } else { "light" }
+            );
+            let focus = (name != "view").then_some(super::ID_LOC_FIELD);
+            grid(&file, dark, (330.0 + 2.0 * MARGIN, h), |dc, look| {
+                let spec = build(look);
+                textedit::clear_all();
+                textedit::with(super::ID_LOC_FIELD, |t| {
+                    t.insert(typed);
+                });
+                draw_spec_focus(dc, spec, look, dark, focus)
+            });
+        }
+    }
+    textedit::clear_all();
+}

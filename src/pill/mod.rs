@@ -140,6 +140,8 @@ struct Pill {
     settings: config::Pill,
     sizes: Sizes,
     media: Option<Media>,
+    /// Jendela penyelesaian setelah perintah putar/jeda/seek pengguna.
+    settle: media::Settle,
     volume: Option<Rc<Volume>>,
     notices: Option<Notices>,
 
@@ -297,6 +299,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             settings: config.pill,
             sizes,
             media: None,
+            settle: media::Settle::default(),
             volume,
             notices: None,
             machine: Machine::new(config.pill.open_on_hover),
@@ -587,9 +590,12 @@ pub fn media_snapshot() -> Option<MediaSummary> {
 /// Kirim perintah putar/jeda ke sesi media aktif.
 pub fn media_play_pause() {
     PILL.with(|slot| {
-        if let Ok(slot) = slot.try_borrow() {
-            if let Some(m) = slot.as_ref().and_then(|p| p.media.as_ref()) {
-                m.command(Command::PlayPause);
+        if let Ok(mut slot) = slot.try_borrow_mut() {
+            if let Some(p) = slot.as_mut() {
+                let want = p.begin_play_pause();
+                if let Some(m) = p.media.as_ref() {
+                    m.command(Command::SetPlaying(want));
+                }
             }
         }
     });
@@ -1022,7 +1028,8 @@ impl Pill {
             .media
             .as_ref()
             .filter(|_| self.settings.media)
-            .and_then(|m| m.track.lock().ok()?.clone());
+            .and_then(|m| m.track.lock().ok()?.clone())
+            .map(|t| self.settle.apply(t, now()));
         self.live = live.is_some();
         let playing = live.as_ref().is_some_and(|t| t.playing);
         if let Some(t) = live {
@@ -1515,9 +1522,15 @@ impl Pill {
                 return;
             }
             Some(Hit::Shuffle) => Command::ToggleShuffle,
-            Some(Hit::Previous) => Command::Previous,
-            Some(Hit::PlayPause) => Command::PlayPause,
-            Some(Hit::Next) => Command::Next,
+            Some(Hit::Previous) => {
+                self.settle.clear();
+                Command::Previous
+            }
+            Some(Hit::PlayPause) => Command::SetPlaying(self.begin_play_pause()),
+            Some(Hit::Next) => {
+                self.settle.clear();
+                Command::Next
+            }
             Some(Hit::Repeat) => Command::CycleRepeat,
             Some(Hit::Output) => {
                 self.send(Event::OutsideClick);
@@ -1553,6 +1566,20 @@ impl Pill {
         self.send(Event::Click { empty: false });
     }
 
+    /// Putar/jeda dari tampilan sekarang: tampilan langsung berubah (optimistis) dan jendela
+    /// penyelesaian dibuka. Mengembalikan keadaan yang diminta.
+    fn begin_play_pause(&mut self) -> bool {
+        let want = !self.track.as_ref().is_some_and(|t| t.playing);
+        if let Some(t) = self.track.as_mut() {
+            // Titik interpolasi dipindah ke sekarang agar posisi tidak melompat saat status berubah.
+            t.position_ms = t.position_at(now());
+            t.updated_ms = now();
+            t.playing = want;
+            self.settle.play(want, &t.title, now());
+        }
+        want
+    }
+
     fn release(&mut self) {
         if !self.machine.dragging {
             return;
@@ -1562,6 +1589,7 @@ impl Pill {
                 if let Some(t) = self.track.as_mut() {
                     t.position_ms = ms;
                     t.updated_ms = now();
+                    self.settle.seek(ms, &t.title, now());
                 }
                 if let Some(media) = &self.media {
                     media.command(Command::Seek(ms));
