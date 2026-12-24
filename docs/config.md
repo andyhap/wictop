@@ -87,7 +87,8 @@ tinggi memakai warna sistem ([modul/tema.md](modul/tema.md)).
 | `clipboard` | bool | true | | ya | tab Clipboard; false = clipboard tidak pernah dibaca |
 | `shelf` | bool | true | | ya | tab Shelf |
 | `system` | bool | true | | ya | tab System |
-| `lyrics` | bool | false | | ya | lirik di pemutar pill |
+| `calendar` | bool | true | | ya | tab Calendar (kalender bulan penuh, hanya tanggal); awal pekan mengikuti Windows |
+| `lyrics` | bool | false | | ya | lirik di pemutar pill; juga diubah tombol lirik di notch (menyalakan = ikut menyalakan `[lyrics] online`) |
 | `hide_windows_osd` | bool | true | | ya | sembunyikan OSD volume/kecerahan Windows |
 | `hide_windows_toasts` | bool | true | | ya | sembunyikan toast Windows |
 | `style` | teks | `"notch"` | `"notch"`, `"island"`, `"notification"` | ya | bentuk pill |
@@ -244,7 +245,7 @@ Aktif hanya bila `[items] weather = true`. Lokasi diganti dari panel Cuaca (klik
 
 | Kunci | Tipe | Bawaan | Nilai sah | Settings | Keterangan |
 |---|---|---|---|---|---|
-| `online` | bool | false | | ya | cari lirik di LRCLIB bila `.lrc` lokal tidak ada |
+| `online` | bool | false | | ya | cari lirik di LRCLIB (satu-satunya layanan) bila `.lrc` lokal tidak ada; dinyalakan juga oleh tombol lirik di notch, tidak dimatikan olehnya |
 
 ## Catatan
 

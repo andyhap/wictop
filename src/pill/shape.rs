@@ -162,6 +162,14 @@ fn arc(points: &mut Vec<(f32, f32)>, c: (f32, f32), r: f32, from: f32, to: f32) 
     }
 }
 
+/// Tinggi header tab di dalam kartu pulau (28 pt teratas area Open; lihat `draw.rs`).
+pub const ISLAND_HEADER: f32 = 28.0;
+
+/// Lebar badan panel terbuka untuk tampilan lirik split (kiri pemutar 300 pt, kanan kolom lirik) dan
+/// tinggi isinya (di bawah header). Notch menambah dua telinga di luar lebar ini.
+pub const SPLIT_W: f32 = 560.0;
+pub const SPLIT_H: f32 = 118.0;
+
 /// Angka dari config yang sudah dijepit ke rentang yang aman.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sizes {
@@ -170,6 +178,13 @@ pub struct Sizes {
     notch: config::Notch,
     /// Selama sapaan awal: (lebar, tinggi di bawah bar) notch yang pas dengan tulisan.
     pub hello: Option<(f32, f32)>,
+    /// Tab Calendar aktif: panel terbuka cukup tinggi untuk grid 6 pekan (tab lain memakai ukuran config).
+    pub tall_open: bool,
+    /// Tampilan lirik split aktif (tab Home + lirik termuat): panel terbuka melebar dan sedikit
+    /// lebih tinggi. Nilai config yang lebih besar tetap dipakai.
+    pub wide_open: bool,
+    /// Tab Calendar diizinkan config: jendela disiapkan untuk panel setinggi itu.
+    calendar: bool,
 }
 
 fn limit(v: f32, lo: f32, hi: f32) -> f32 {
@@ -199,6 +214,9 @@ impl Sizes {
         let (i, n) = (p.island, p.notch);
         Self {
             hello: None,
+            tall_open: false,
+            wide_open: false,
+            calendar: p.calendar,
             style: p.style,
             island: config::Island {
                 idle: rounded(i.idle),
@@ -259,6 +277,15 @@ impl Sizes {
                     },
                     None => n.notice,
                 },
+                Mode::Open if self.tall_open => Eared {
+                    below: n.open.below.max(super::calendar::BODY_H),
+                    ..n.open
+                },
+                Mode::Open if self.wide_open => Eared {
+                    width: n.open.width.max(SPLIT_W + 2.0 * n.open.ear),
+                    below: n.open.below.max(SPLIT_H),
+                    ..n.open
+                },
                 Mode::Open => n.open,
             };
             let height = if mode == Mode::Hidden {
@@ -310,6 +337,15 @@ impl Sizes {
                         }
                     }
                     None => i.notice,
+                },
+                Mode::Open if self.tall_open => Rounded {
+                    height: i.open.height.max(super::calendar::BODY_H + ISLAND_HEADER),
+                    ..i.open
+                },
+                Mode::Open if self.wide_open => Rounded {
+                    width: i.open.width.max(SPLIT_W),
+                    height: i.open.height.max(SPLIT_H + ISLAND_HEADER),
+                    ..i.open
                 },
                 Mode::Open => i.open,
             };
@@ -381,9 +417,22 @@ impl Sizes {
     /// Ukuran jendela (tetap selama animasi): keadaan terbesar plus ruang pantulan pegas.
     pub fn window(&self, bar: Bar) -> (f32, f32) {
         let (mut w, mut b) = (0.0f32, 0.0f32);
+        // Jendela selalu cukup lebar untuk tampilan lirik split (dipotong region, jadi ruang kosong
+        // tidak terlihat); itu menghindari ukuran ulang jendela saat tombol lirik ditekan.
+        let tallest = Sizes {
+            tall_open: self.calendar,
+            ..*self
+        };
+        let widest = Sizes {
+            wide_open: true,
+            ..*self
+        };
         for mode in Mode::ALL {
             for hover in [false, true] {
-                let s = self.target(mode, hover, bar);
+                let s = tallest.target(mode, hover, bar);
+                w = w.max(s.width);
+                b = b.max(s.top + s.height);
+                let s = widest.target(mode, hover, bar);
                 w = w.max(s.width);
                 b = b.max(s.top + s.height);
             }
@@ -534,6 +583,139 @@ mod tests {
         );
         let seed = i.target(Mode::Hidden, false, BAR);
         assert!((seed.width - 89.6).abs() < 0.01 && seed.top < 0.0);
+    }
+
+    #[test]
+    fn calendar_tab_makes_the_open_panel_taller() {
+        use super::super::calendar::BODY_H;
+        for style in [PillStyle::Notch, PillStyle::Island] {
+            let mut z = sizes(style);
+            let normal = z.target(Mode::Open, false, BAR);
+            z.tall_open = true;
+            let tall = z.target(Mode::Open, false, BAR);
+            assert!(tall.height > normal.height, "{style:?}");
+            assert_eq!(
+                (tall.width, tall.ear, tall.bottom),
+                (normal.width, normal.ear, normal.bottom)
+            );
+            // Tinggi isi (di bawah header) pas untuk grid.
+            let body = z.area(Mode::Open, BAR, 200.0).h;
+            let header = if style == PillStyle::Island {
+                ISLAND_HEADER
+            } else {
+                0.0
+            };
+            assert_eq!(body - header, BODY_H, "{style:?}");
+            // Keadaan lain tidak ikut berubah.
+            z.tall_open = false;
+            for mode in [Mode::Idle, Mode::Media, Mode::Notice] {
+                let a = z.target(mode, false, BAR);
+                z.tall_open = true;
+                assert_eq!(a, z.target(mode, false, BAR), "{mode:?}");
+                z.tall_open = false;
+            }
+        }
+    }
+
+    #[test]
+    fn lyric_split_widens_the_open_panel_for_every_style() {
+        for style in STYLES {
+            let mut z = sizes(style);
+            let normal = z.target(Mode::Open, false, BAR);
+            z.wide_open = true;
+            let wide = z.target(Mode::Open, false, BAR);
+            assert!(
+                wide.width >= 560.0 && wide.width > normal.width,
+                "{style:?}"
+            );
+            assert!(wide.height >= normal.height, "{style:?}");
+            assert_eq!(
+                (wide.ear, wide.bottom),
+                (normal.ear, normal.bottom),
+                "{style:?}"
+            );
+            // Badan (di antara telinga) selalu SPLIT_W; pemutar kiri 300 + kolom lirik di kanan.
+            let body = z.area(Mode::Open, BAR, CX);
+            assert_eq!(body.w, SPLIT_W, "{style:?}");
+            assert!(
+                body.h
+                    - if style == PillStyle::Notch {
+                        0.0
+                    } else {
+                        ISLAND_HEADER
+                    }
+                    >= SPLIT_H
+            );
+            // Tetap terpusat pada cx.
+            let r = wide.resolve(CX);
+            assert!(((r.left + r.right) / 2.0 - CX).abs() < 1e-3, "{style:?}");
+            // Keadaan lain tidak ikut berubah.
+            for mode in [Mode::Idle, Mode::Media, Mode::Notice, Mode::Volume] {
+                z.wide_open = false;
+                let a = z.target(mode, false, BAR);
+                z.wide_open = true;
+                assert_eq!(a, z.target(mode, false, BAR), "{mode:?}");
+            }
+            // Jendela selalu cukup lebar dan tinggi untuk panel split, tanpa menunggu config.
+            let (w, h) = z.window(BAR);
+            assert!(w >= wide.width && h >= wide.top + wide.height, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn larger_configured_open_size_wins_over_the_split_size() {
+        let big = config::Pill {
+            notch: config::Notch {
+                open: Eared {
+                    width: 700.0,
+                    below: 150.0,
+                    ear: 19.0,
+                    bottom: 24.0,
+                },
+                ..Default::default()
+            },
+            island: config::Island {
+                open: Rounded {
+                    width: 640.0,
+                    height: 200.0,
+                    radius: 24.0,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut n = Sizes::new(&config::Pill {
+            style: PillStyle::Notch,
+            ..big
+        });
+        n.wide_open = true;
+        let s = n.target(Mode::Open, false, BAR);
+        assert_eq!((s.width, s.height), (700.0, BAR.strip() + 150.0));
+        let mut i = Sizes::new(&config::Pill {
+            style: PillStyle::Island,
+            ..big
+        });
+        i.wide_open = true;
+        let s = i.target(Mode::Open, false, BAR);
+        assert_eq!((s.width, s.height), (640.0, 200.0));
+    }
+
+    #[test]
+    fn window_fits_the_tall_panel_only_when_calendar_is_enabled() {
+        let on = config::Pill::default();
+        let off = config::Pill {
+            calendar: false,
+            ..on
+        };
+        let (_, with) = Sizes::new(&on).window(BAR);
+        let (_, without) = Sizes::new(&off).window(BAR);
+        assert!(with > without);
+        let tall = Sizes {
+            tall_open: true,
+            ..Sizes::new(&on)
+        }
+        .target(Mode::Open, false, BAR);
+        assert!(with >= tall.top + tall.height);
     }
 
     /// Tiap gaya mempertahankan bentuknya di semua keadaan: notch selalu menempel dengan telinga,

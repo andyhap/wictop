@@ -81,7 +81,7 @@ const WM_BRIGHTNESS_READY: u32 = WM_APP + 11;
 /// Data cuaca Open-Meteo terbaru siap.
 const WM_WEATHER: u32 = WM_APP + 12;
 /// Muat ulang `config.toml` langsung (dikirim oleh jendela Settings).
-const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
+pub(crate) const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
 /// Susunan Pusat Kontrol baru saja disimpan: segarkan hanya `control_center` di config memori.
 const WM_CC_SAVED: u32 = WM_APP + 14;
 /// Hasil pencarian kota (geocoding) siap; wparam = nomor pencarian.
@@ -1136,6 +1136,8 @@ impl Bar {
                     crate::about::close();
                 }
                 pill::reconfigure(self.pill.get(), &self.config.borrow());
+                // Perubahan dari luar Settings (mis. tombol lirik) ikut tampil di jendela Settings.
+                crate::settings::sync_config();
             }
             Err(e) => error_box(&e),
         }
@@ -2275,8 +2277,7 @@ impl Bar {
 
     /// Cocokkan flag dengan keadaan nyata; hanya aktif saat flag menyala. Melepas flag lewat
     /// jalur yang sama dengan ABN(false), setelah beberapa bacaan negatif berturut-turut.
-    /// Arah sebaliknya (flag mati, game fullscreen) sengaja tidak dipaksa: salah-deteksi akan
-    /// menutupi bar tanpa alasan, dan ABN sudah menanganinya.
+    /// Arah masuk (flag mati) hanya lewat `enter_fullscreen_on_foreground` dan gerbang ABN(true).
     fn reconcile_fullscreen(&self) {
         if !self.fullscreen.get() {
             return;
@@ -2286,6 +2287,24 @@ impl Bar {
         if self.fullscreen_votes.borrow_mut().observe(real) {
             self.set_fullscreen(false);
         }
+    }
+
+    /// Jendela depan berganti saat flag mati: game yang baru mengambil fokus setelah gerbang
+    /// ABN(true) menyerah tetap harus menyembunyikan notch. Syarat sama dengan gerbang
+    /// (`decide`); diterapkan lewat jalur yang sama dengan `run_gate_step`.
+    fn enter_fullscreen_on_foreground(&self) {
+        let own = [self.hwnd, self.pill.get()];
+        let Some(p) = fullscreen::enter_on_foreground(
+            self.fullscreen.get(),
+            fullscreen::foreground_is_own(&own),
+            || fullscreen::probe(&own),
+        ) else {
+            return;
+        };
+        self.fullscreen_gate.borrow_mut().cancel();
+        self.kill(TIMER_FS_PENDING);
+        self.set_fullscreen(true);
+        self.fs_window.set(p.window);
     }
 
     /// Turunkan jendela depan yang puncaknya di balik bar (lihat `clamp::clamp_top`).
@@ -2757,6 +2776,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_FOREGROUND => {
             bar.reconcile_fullscreen();
+            bar.enter_fullscreen_on_foreground();
             if bar.config.borrow().bar.keep_windows_below {
                 // Setel ulang timer sekali pakai: rentetan event digabung.
                 SetTimer(Some(hwnd), TIMER_CLAMP, CLAMP_MS, None);

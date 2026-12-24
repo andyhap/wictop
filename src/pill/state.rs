@@ -11,6 +11,7 @@ pub enum Tab {
     Clipboard,
     Shelf,
     System,
+    Calendar,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -374,9 +375,9 @@ pub fn motion(from: Mode, to: Mode, reduced: bool) -> (f32, f32) {
         return (0.2, 1.0);
     }
     match (from.big(), to.big()) {
-        (_, true) => (0.50, 0.64),
-        (true, false) => (0.42, 0.86),
-        _ => (0.36, 0.72),
+        (_, true) => (0.48, 0.82),
+        (true, false) => (0.42, 0.90),
+        _ => (0.36, 0.82),
     }
 }
 
@@ -710,9 +711,9 @@ mod tests {
 
     #[test]
     fn motions() {
-        assert_eq!(motion(Mode::Idle, Mode::Open, false), (0.50, 0.64));
-        assert_eq!(motion(Mode::Notice, Mode::Media, false), (0.42, 0.86));
-        assert_eq!(motion(Mode::Idle, Mode::Volume, false), (0.36, 0.72));
+        assert_eq!(motion(Mode::Idle, Mode::Open, false), (0.48, 0.82));
+        assert_eq!(motion(Mode::Notice, Mode::Media, false), (0.42, 0.90));
+        assert_eq!(motion(Mode::Idle, Mode::Volume, false), (0.36, 0.82));
         assert_eq!(motion(Mode::Idle, Mode::Open, true).1, 1.0);
     }
 

@@ -478,6 +478,23 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
     state.borrow_mut().paint();
 }
 
+/// Muat ulang config dari disk ke jendela Settings yang terbuka (perubahan dari luar jendela, mis.
+/// tombol lirik di notch, atau Reload Config). Tanpa jendela terbuka: tidak melakukan apa pun.
+pub fn sync_config() {
+    if current_hwnd().is_none() {
+        return;
+    }
+    let Ok(fresh) = Config::load() else {
+        return;
+    };
+    with_state(|st| {
+        st.config = fresh;
+        st.refresh_groups();
+        st.start_anim();
+        st.paint();
+    });
+}
+
 /// Tutup jendela Settings bila sedang terbuka (dipanggil saat wictop keluar).
 pub fn close() {
     if let Some(h) = current_hwnd() {
@@ -1528,6 +1545,13 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                         c.pill.system,
                         "pill",
                         "system",
+                    ),
+                    toggle_row(
+                        "Calendar Tab",
+                        "A full month calendar with today highlighted",
+                        c.pill.calendar,
+                        "pill",
+                        "calendar",
                     ),
                 ],
             },

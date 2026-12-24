@@ -3,7 +3,8 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
-    GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_FORMAT_FLAGS,
+    GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS,
+    LOCALE_IFIRSTDAYOFWEEK, TIME_FORMAT_FLAGS,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -147,6 +148,65 @@ pub fn now() -> (Moment, SYSTEMTIME) {
 pub fn text(pattern: &str) -> String {
     let (m, t) = now();
     format(pattern, &m, &|n| locale_name(n, &t))
+}
+
+/// "Desember 2026": nama bulan dari bahasa Windows pengguna + tahun. Untuk tab Calendar.
+pub fn month_title(year: i32, month: u32) -> String {
+    let t = SYSTEMTIME {
+        wYear: year.clamp(1601, 9999) as u16,
+        wMonth: month.clamp(1, 12) as u16,
+        wDay: 1,
+        ..Default::default()
+    };
+    let mut name = locale_name(Name::MonthLong, &t);
+    if name.is_empty() {
+        const ENGLISH: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        name = ENGLISH[month.clamp(1, 12) as usize - 1].into();
+    }
+    format!("{name} {year}")
+}
+
+/// Nama hari singkat dari bahasa Windows pengguna; `weekday` 0 = Minggu .. 6 = Sabtu.
+pub fn weekday_name(weekday: u32) -> String {
+    let weekday = weekday.min(6);
+    // 1 Januari 2023 = Minggu; Windows menghitung hari dalam pekan dari tanggalnya.
+    let t = SYSTEMTIME {
+        wYear: 2023,
+        wMonth: 1,
+        wDay: 1 + weekday as u16,
+        wDayOfWeek: weekday as u16,
+        ..Default::default()
+    };
+    let name = locale_name(Name::Day, &t);
+    if name.is_empty() {
+        ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday as usize].into()
+    } else {
+        name
+    }
+}
+
+/// Awal pekan menurut Windows (`LOCALE_IFIRSTDAYOFWEEK`): 0 = Senin .. 6 = Minggu; None bila gagal.
+pub fn first_day_of_week() -> Option<u32> {
+    let mut out = [0u16; 8];
+    // SAFETY: buffer lokal; locale null = bawaan pengguna.
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut out)) };
+    if n <= 0 {
+        return None;
+    }
+    from_wide(&out).trim().parse().ok()
 }
 
 fn locale_name(name: Name, t: &SYSTEMTIME) -> String {

@@ -22,16 +22,19 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_numerics::{Matrix3x2, Vector2};
 
+use super::calendar::{self, Calendar, Labels};
 use super::clipboard::{self, History};
+use super::lyrics::{self, LyricLine};
 use super::media::{format_time, Repeat, Track, ART};
 use super::notices::Notice;
-use super::shape::{Area, Shape};
+use super::shape::{Area, Shape, ISLAND_HEADER};
 use super::shelf::Shelf;
 use super::state::{Mode, Tab};
 use super::sysmon::{self, SysMon};
@@ -63,14 +66,30 @@ const ICON_TIMER: &str = "\u{E916}";
 const ICON_CLIPBOARD: &str = "\u{E77F}";
 const ICON_SHELF: &str = "\u{E8B7}";
 const ICON_SYSTEM: &str = "\u{E9D9}";
+const ICON_CALENDAR: &str = "\u{E787}";
+const ICON_CHEVRON_LEFT: &str = "\u{E76B}";
+const ICON_CHEVRON_RIGHT: &str = "\u{E76C}";
 const ICON_GEAR: &str = "\u{E713}";
 const ICON_FILE: &str = "\u{E7C3}";
 const ICON_FOLDER: &str = "\u{E8B7}";
 const WHITE: Rgb = Rgb(255, 255, 255);
+/// Akhir pekan di tab Calendar: putih bersemu merah muda.
+const WEEKEND: Rgb = Rgb(0xFF, 0x8A, 0x80);
 const GREEN: Rgb = Rgb(0x30, 0xD1, 0x58);
 const ORANGE: Rgb = Rgb(0xFF, 0x95, 0x00);
 const BLUE: Rgb = Rgb(0x0A, 0x84, 0xFF);
 const RED: Rgb = Rgb(0xFF, 0x45, 0x3A);
+/// Tampilan lirik split: lebar panel pemutar di kiri (sama dengan badan panel normal), ukuran font
+/// baris aktif, tinggi satu barisnya, skala baris lain, jarak antarbaris, dan baris maksimum
+/// untuk baris aktif.
+const SPLIT_LEFT_W: f32 = 300.0;
+const LYRIC_FONT: f32 = 15.0;
+const LYRIC_LH: f32 = 20.0;
+const LYRIC_SIDE_SCALE: f32 = 0.82;
+const LYRIC_GAP: f32 = 7.0;
+const LYRIC_MAX_LINES: u32 = 2;
+/// Jarak pudar di tepi atas/bawah kolom lirik.
+const LYRIC_EDGE_FADE: f32 = 26.0;
 /// Tinggi blok isi panel terbuka; diletakkan di tengah area (106 pt).
 const OPEN_BLOCK: f32 = 100.0;
 
@@ -96,6 +115,15 @@ pub enum Hit {
     TimerAdd,
     ClipRow(usize),
     ShelfItem(usize),
+    CalPrev,
+    CalNext,
+    CalToday,
+    /// Grid tanggal: menyerap klik supaya tidak dianggap klik kosong (yang menutup panel).
+    CalGrid,
+    /// Kolom lirik split: menyerap klik supaya tidak dianggap klik kosong (yang menutup panel).
+    LyricCol,
+    /// Satu baris lirik (indeks): klik = lompat ke waktunya.
+    LyricLine(usize),
     /// Jam (notch tertutup atau beranda panel): buka Notification Center.
     Clock,
 }
@@ -114,6 +142,11 @@ pub struct Fonts {
     icon_xl: IDWriteTextFormat,
     large: IDWriteTextFormat,
     timer_big: IDWriteTextFormat,
+    /// Baris lirik split (semi-tebal, 15 pt): satu baris berelipsis, dan pembungkus untuk baris aktif.
+    lyric_one: IDWriteTextFormat,
+    lyric_wrap: IDWriteTextFormat,
+    /// Untuk mengukur pembungkusan baris lirik (`fit_lines`).
+    factory: IDWriteFactory,
     color: Rgb,
 }
 
@@ -166,10 +199,64 @@ impl Fonts {
                 icon_xl: format(&icons, normal, 24.0, center)?,
                 large: format(&family, semi, 30.0, leading)?,
                 timer_big: format(&family, semi, 20.0, leading)?,
+                lyric_one: format(&family, semi, LYRIC_FONT, leading)?,
+                lyric_wrap: {
+                    let f = format(&family, semi, LYRIC_FONT, leading)?;
+                    f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                    f
+                },
+                factory: factory.clone(),
                 // Isi pill selalu putih di atas hitam, apa pun warna teks bar.
                 color: WHITE,
             })
         }
+    }
+}
+
+impl Fonts {
+    /// Jumlah baris yang dipakai `text` bila dibungkus pada lebar `width` (minimal 1).
+    fn lines_of(&self, text: &str, width: f32) -> u32 {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: layout dibuat dari format yang hidup; struct keluaran lengkap.
+        unsafe {
+            let Ok(layout) = self
+                .factory
+                .CreateTextLayout(&wide, &self.lyric_wrap, width, 4000.0)
+            else {
+                return 1;
+            };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if layout.GetMetrics(&mut m).is_err() {
+                return 1;
+            }
+            m.lineCount.max(1)
+        }
+    }
+
+    /// `text` dibungkus pada `width`, paling banyak `max` baris; kelebihannya dipotong dengan
+    /// elipsis. Mengembalikan teks yang akan digambar dan jumlah barisnya.
+    fn fit_lines(&self, text: &str, width: f32, max: u32) -> (String, u32) {
+        let n = self.lines_of(text, width);
+        if n <= max {
+            return (text.to_string(), n);
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let build = |k: usize| {
+            format!(
+                "{}\u{2026}",
+                chars[..k].iter().collect::<String>().trim_end()
+            )
+        };
+        let (mut lo, mut hi) = (0, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if self.lines_of(&build(mid), width) <= max {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        (build(lo), max)
     }
 }
 
@@ -185,6 +272,15 @@ pub struct Layer {
     pub area: Area,
     pub alpha: f32,
     pub scale: f32,
+}
+
+/// Keadaan tampilan lirik split: bila `on`, tab Home menggambar pemutar di kiri dan kolom lirik di kanan.
+#[derive(Clone, Copy)]
+pub struct Split<'a> {
+    pub on: bool,
+    pub lines: &'a [LyricLine],
+    /// Posisi gulir (indeks baris di tengah kolom; pecahan = sedang bergulir).
+    pub scroll: f32,
 }
 
 pub struct Scene<'a> {
@@ -228,8 +324,12 @@ pub struct Scene<'a> {
     pub clipboard: &'a History,
     pub shelf: &'a Shelf,
     pub sysmon: &'a SysMon,
+    pub calendar: &'a Calendar,
+    pub cal_labels: &'a Labels,
     pub lyrics_on: bool,
-    pub lyric: Option<&'a str>,
+    pub lyric: lyrics::Row<'a>,
+    /// Tampilan lirik split (kolom lirik di kanan pemutar).
+    pub split: Split<'a>,
     /// Jam bar yang dipindah ke notch: (lengkap untuk Idle, pendek untuk Media).
     pub bar_clock: Option<&'a String>,
     /// Sapaan awal: (huruf, jejak 0..1, isi 0..1); menggantikan isi banner saat ada.
@@ -242,6 +342,24 @@ pub struct Cache {
     art: Option<(usize, ID2D1BitmapBrush)>,
     /// Logo aplikasi banner notifikasi terakhir (kunci = alamat piksel).
     logo: Option<(usize, ID2D1BitmapBrush)>,
+    /// Hasil pembungkusan baris lirik: (teks, lebar piksel, teks terpotong, jumlah baris).
+    fit: Vec<(String, u32, String, u32)>,
+}
+
+impl Cache {
+    /// `Fonts::fit_lines` dengan cache kecil (pengukuran DirectWrite hanya sekali per baris dan lebar).
+    fn fit(&mut self, fonts: &Fonts, text: &str, width: f32) -> (String, u32) {
+        let w = width.round() as u32;
+        if let Some(e) = self.fit.iter().find(|e| e.1 == w && e.0 == text) {
+            return (e.2.clone(), e.3);
+        }
+        let (fitted, n) = fonts.fit_lines(text, width, LYRIC_MAX_LINES);
+        if self.fit.len() >= 24 {
+            self.fit.remove(0);
+        }
+        self.fit.push((text.to_string(), w, fitted.clone(), n));
+        (fitted, n)
+    }
 }
 
 /// Garis patah (atau poligon tertutup) dari titik-titik `shape::outline`.
@@ -947,13 +1065,13 @@ fn content(
                         x: a.x,
                         y: a.y,
                         w: a.w,
-                        h: 28.0,
+                        h: ISLAND_HEADER,
                     },
                     Area {
                         x: a.x,
-                        y: a.y + 28.0,
+                        y: a.y + ISLAND_HEADER,
                         w: a.w,
-                        h: (a.h - 28.0).max(0.0),
+                        h: (a.h - ISLAND_HEADER).max(0.0),
                     },
                 ),
             };
@@ -964,6 +1082,7 @@ fn content(
                 Tab::Clipboard => draw_clipboard_tab(p, s, body, &mut hits),
                 Tab::Shelf => draw_shelf_tab(p, s, body, &mut hits),
                 Tab::System => draw_system_tab(p, s, body),
+                Tab::Calendar => draw_calendar_tab(p, s, body, &mut hits),
             }
         }
     }
@@ -983,6 +1102,7 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Clipboard => ICON_CLIPBOARD,
         Tab::Shelf => ICON_SHELF,
         Tab::System => ICON_SYSTEM,
+        Tab::Calendar => ICON_CALENDAR,
     }
 }
 
@@ -1038,6 +1158,17 @@ fn draw_home(
     hits: &mut Vec<(Hit, D2D_RECT_F)>,
 ) {
     let fonts = p.fonts;
+    // Lirik split: pemutar memakai 300 pt kiri (tata letak sama dengan panel normal), kolom lirik di kanan.
+    let full = a;
+    let split = s.split.on && s.track.is_some() && a.w >= SPLIT_LEFT_W + 120.0;
+    let a = if split {
+        Area {
+            w: SPLIT_LEFT_W,
+            ..a
+        }
+    } else {
+        a
+    };
     let (x, w) = (a.x, a.w);
     let y = a.y + ((a.h - OPEN_BLOCK) / 2.0).max(0.0);
     match s.track {
@@ -1050,14 +1181,18 @@ fn draw_home(
                 rect(x + 64.0, y + 6.0, text_w, 18.0),
                 1.0,
             );
-            if s.lyrics_on {
-                let line = s.lyric.unwrap_or(&track.artist);
+            if s.lyrics_on && !split {
+                let (line, tint, alpha) = match s.lyric {
+                    lyrics::Row::Line(l) => (l, s.tint, 0.95),
+                    lyrics::Row::Artist => (track.artist.as_str(), WHITE, 0.65),
+                    lyrics::Row::Notice(n) => (n, WHITE, 0.65),
+                };
                 p.text_color(
                     line,
                     &fonts.body,
                     rect(x + 64.0, y + 24.0, text_w, 16.0),
-                    if s.lyric.is_some() { s.tint } else { WHITE },
-                    if s.lyric.is_some() { 0.95 } else { 0.65 },
+                    tint,
+                    alpha,
                 );
             } else {
                 p.text(
@@ -1204,6 +1339,9 @@ fn draw_home(
                 draw_btn(hits, Hit::Next, ICON_NEXT, 50.0, false, true, false);
                 draw_btn(hits, Hit::Output, ICON_VOLUME, 100.0, false, true, false);
             }
+            if split {
+                draw_lyric_column(p, cache, s, full, hits);
+            }
         }
         None => {
             let (time, date) = s.clock;
@@ -1243,6 +1381,145 @@ fn draw_home(
             hits.push((Hit::Slider, bar));
         }
     }
+}
+
+/// Kolom lirik di kanan pemutar: baris aktif putih, tebal, dan besar (maks. 2 baris); baris lain lebih
+/// kecil dan redup menurut jarak; tepi atas/bawah memudar. Posisi gulir pecahan (`s.split.scroll`)
+/// menggeser daftar dengan mulus: penekanan, skala, tinggi, dan posisi semuanya kontinu.
+fn draw_lyric_column(
+    p: &Painter,
+    cache: &mut Cache,
+    s: &Scene,
+    full: Area,
+    hits: &mut Vec<(Hit, D2D_RECT_F)>,
+) {
+    let fonts = p.fonts;
+    let pane_x = full.x + SPLIT_LEFT_W;
+    // Garis pemisah tipis antara pemutar dan lirik.
+    p.fill(
+        rect(pane_x, full.y + 14.0, 1.0, (full.h - 28.0).max(0.0)),
+        0.5,
+        WHITE,
+        0.12,
+    );
+    let col = Area {
+        x: pane_x + 16.0,
+        y: full.y + 6.0,
+        w: (full.w - SPLIT_LEFT_W - 30.0).max(40.0),
+        h: (full.h - 12.0).max(40.0),
+    };
+    let (lines, scroll) = (s.split.lines, s.split.scroll);
+    let range = lyrics::visible_range(lines.len(), scroll);
+    if range.is_empty() {
+        hits.push((
+            Hit::LyricCol,
+            rect(pane_x, full.y, full.w - SPLIT_LEFT_W, full.h),
+        ));
+        return;
+    }
+
+    // Tiap baris: penekanan e (1 = di tengah), skala, jumlah baris bila aktif, tinggi, dan posisi.
+    struct Row {
+        idx: usize,
+        e: f32,
+        scale: f32,
+        text: String,
+        lines: u32,
+        h: f32,
+    }
+    let mut rows: Vec<Row> = Vec::with_capacity(range.len());
+    for idx in range.clone() {
+        let e = lyrics::emphasis(idx as f32 - scroll);
+        let raw = lyrics::display(&lines[idx].text);
+        let (text, n) = if e > 0.0 {
+            cache.fit(fonts, raw, col.w)
+        } else {
+            (raw.to_string(), 1)
+        };
+        let scale = LYRIC_SIDE_SCALE + (1.0 - LYRIC_SIDE_SCALE) * e;
+        let h = scale * LYRIC_LH * (1.0 + (n - 1) as f32 * e);
+        rows.push(Row {
+            idx,
+            e,
+            scale,
+            text,
+            lines: n,
+            h,
+        });
+    }
+    // Pusat tiap baris di sumbu tumpukan, lalu geser supaya titik gulir tepat di tengah kolom.
+    let mut centres = Vec::with_capacity(rows.len());
+    let mut top = 0.0;
+    for r in &rows {
+        centres.push(top + r.h / 2.0);
+        top += r.h + LYRIC_GAP;
+    }
+    let pos = scroll - range.start as f32;
+    let focus = if pos < 0.0 {
+        centres[0] + pos * (rows[0].h + LYRIC_GAP)
+    } else {
+        let k = (pos.floor() as usize).min(rows.len() - 1);
+        match centres.get(k + 1) {
+            Some(next) => centres[k] + (pos - k as f32) * (next - centres[k]),
+            None => centres[k],
+        }
+    };
+    let mid = col.y + col.h / 2.0;
+    let (col_top, col_bottom) = (col.y, col.y + col.h);
+
+    // SAFETY: di antara BeginDraw dan EndDraw; transform dan klip dipulihkan sebelum keluar.
+    unsafe {
+        let mut base = Matrix3x2::default();
+        p.dc.GetTransform(&mut base);
+        p.dc.PushAxisAlignedClip(
+            &rect(pane_x + 2.0, full.y, full.w - SPLIT_LEFT_W - 2.0, full.h),
+            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        );
+        for (r, c) in rows.iter().zip(&centres) {
+            let y = mid + (c - focus);
+            let dist = r.idx as f32 - scroll;
+            let alpha = lyrics::line_alpha(dist)
+                * lyrics::edge_fade(y, col_top, col_bottom, LYRIC_EDGE_FADE);
+            if alpha <= 0.01 {
+                continue;
+            }
+            // Baris yang cukup dekat ke tengah memakai pembungkus dua baris; lainnya satu baris berelipsis.
+            let wrapped = r.e >= 0.5 && r.lines > 1;
+            let rows_drawn = if wrapped { r.lines } else { 1 };
+            let boxh = LYRIC_LH * rows_drawn as f32;
+            // Satu baris: kotak dilebarkan 1/skala supaya, setelah diskala, memakai seluruh lebar kolom.
+            let boxw = if wrapped { col.w } else { col.w / r.scale };
+            let text_r = rect(col.x, y - boxh / 2.0, boxw, boxh);
+            let format = if wrapped {
+                &fonts.lyric_wrap
+            } else {
+                &fonts.lyric_one
+            };
+            p.dc.SetTransform(
+                &(Matrix3x2::scale_around(r.scale, r.scale, Vector2 { X: col.x, Y: y }) * base),
+            );
+            p.text_color(&r.text, format, text_r, WHITE, alpha);
+            p.dc.SetTransform(&base);
+            let hit_h = r.h.max(LYRIC_LH * LYRIC_SIDE_SCALE);
+            let (hy0, hy1) = (
+                (y - hit_h / 2.0).max(col_top),
+                (y + hit_h / 2.0).min(col_bottom),
+            );
+            if hy1 - hy0 > 4.0 && alpha > 0.1 {
+                hits.push((
+                    Hit::LyricLine(r.idx),
+                    rect(col.x - 6.0, hy0, col.w + 6.0, hy1 - hy0),
+                ));
+            }
+        }
+        p.dc.PopAxisAlignedClip();
+        p.dc.SetTransform(&base);
+    }
+    // Sisa kolom menyerap klik (setelah baris, karena pencarian mengambil yang pertama cocok).
+    hits.push((
+        Hit::LyricCol,
+        rect(pane_x, full.y, full.w - SPLIT_LEFT_W, full.h),
+    ));
 }
 
 fn draw_timer_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT_F)>) {
@@ -1466,6 +1743,99 @@ fn draw_shelf_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT
     }
 }
 
+/// Tab Calendar: judul bulan + tombol, nama hari, grid 6x7. Tinggi isi = `calendar::BODY_H`.
+fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT_F)>) {
+    const ROW: f32 = 20.0;
+    let fonts = p.fonts;
+    let cal = s.calendar;
+    let x = a.x + 12.0;
+    let w = (a.w - 24.0).max(70.0);
+    let col_w = w / 7.0;
+    // Bila area lebih tinggi dari yang dibutuhkan (config), isi dipusatkan.
+    let top = a.y + 6.0 + ((a.h - calendar::BODY_H) / 2.0).max(0.0);
+
+    // Baris judul: bulan + tahun di kiri, "Today" (hanya bila melihat bulan lain) dan < > di kanan.
+    let next_r = rect(x + w - 24.0, top, 24.0, ROW);
+    let prev_r = rect(next_r.left - 26.0, top, 24.0, ROW);
+    let mut title_w = w - 54.0;
+    if !cal.is_current() {
+        let today_r = rect(prev_r.left - 52.0, top + 1.0, 46.0, ROW - 2.0);
+        let hot = s.hover_hit == Some(Hit::CalToday);
+        p.fill(today_r, 9.0, BLUE, if hot { 0.55 } else { 0.38 });
+        p.text("Today", &fonts.small_center, today_r, 0.95);
+        hits.push((Hit::CalToday, today_r));
+        title_w = today_r.left - x - 6.0;
+    }
+    p.text(
+        &s.cal_labels.title,
+        &fonts.title,
+        rect(x + 2.0, top, title_w.max(0.0), ROW),
+        0.95,
+    );
+    for (hit, r, glyph, delta) in [
+        (Hit::CalPrev, prev_r, ICON_CHEVRON_LEFT, -1),
+        (Hit::CalNext, next_r, ICON_CHEVRON_RIGHT, 1),
+    ] {
+        if cal.can_step(delta) {
+            if s.hover_hit == Some(hit) {
+                p.fill(r, 8.0, WHITE, 0.12);
+            }
+            p.text(glyph, &fonts.icon, r, 0.85);
+            hits.push((hit, r));
+        } else {
+            p.text(glyph, &fonts.icon, r, 0.22);
+        }
+    }
+
+    // Nama hari: kolom pertama = awal pekan Windows.
+    let head_y = top + ROW + 4.0;
+    for (i, name) in s.cal_labels.weekdays.iter().enumerate() {
+        let weekday = (cal.week_start + i as u32) % 7;
+        let (c, alpha) = if calendar::is_weekend(weekday) {
+            (WEEKEND, 0.62)
+        } else {
+            (WHITE, 0.45)
+        };
+        p.text_color(
+            name,
+            &fonts.small_center,
+            rect(x + i as f32 * col_w, head_y, col_w, 14.0),
+            c,
+            alpha,
+        );
+    }
+
+    // Grid. Tanggal bulan lain redup, akhir pekan sedikit hangat, hari ini = pil aksen.
+    let grid_y = head_y + 14.0;
+    for (i, cell) in cal.grid().iter().enumerate() {
+        let r = rect(
+            x + (i % 7) as f32 * col_w,
+            grid_y + (i / 7) as f32 * ROW,
+            col_w,
+            ROW,
+        );
+        let label = cell.date.day.to_string();
+        if cal.is_today(cell) {
+            let d = ROW - 2.0;
+            let c = rect(r.left + (col_w - d) / 2.0, r.top + 1.0, d, d);
+            p.fill(c, d / 2.0, BLUE, 1.0);
+            p.text(&label, &fonts.title_center, r, 1.0);
+            continue;
+        }
+        let (c, alpha) = match (calendar::is_weekend(cell.weekday), cell.other) {
+            (false, false) => (WHITE, 0.92),
+            (false, true) => (WHITE, 0.26),
+            (true, false) => (WEEKEND, 0.88),
+            (true, true) => (WEEKEND, 0.28),
+        };
+        p.text_color(&label, &fonts.body_center, r, c, alpha);
+    }
+    hits.push((
+        Hit::CalGrid,
+        rect(x, grid_y, w, ROW * (calendar::CELLS / 7) as f32),
+    ));
+}
+
 fn draw_system_tab(p: &Painter, s: &Scene, a: Area) {
     let fonts = p.fonts;
     let pad = 12.0;
@@ -1580,6 +1950,15 @@ mod eq_tests {
             Shelf::default(),
             SysMon::default(),
         );
+        let calendar = Calendar::new(
+            calendar::Date {
+                year: 2026,
+                month: 12,
+                day: 24,
+            },
+            1,
+        );
+        let labels = Labels::default();
         let area = Area {
             x: 10.0,
             y: 0.0,
@@ -1635,8 +2014,15 @@ mod eq_tests {
             clipboard: &history,
             shelf: &shelf,
             sysmon: &sysmon,
+            calendar: &calendar,
+            cal_labels: &labels,
             lyrics_on: false,
-            lyric: None,
+            lyric: lyrics::Row::Artist,
+            split: Split {
+                on: false,
+                lines: &[],
+                scroll: 0.0,
+            },
             bar_clock: None,
             hello: None,
         };
@@ -1686,6 +2072,399 @@ mod eq_tests {
         let p = std::fs::read(tmp.join("wictop-eq-partial.png")).unwrap();
         let f = std::fs::read(tmp.join("wictop-eq-full.png")).unwrap();
         assert!(p == f, "equalizer parsial berbeda dari gambar penuh");
+    }
+
+    /// Tab Calendar di notch dan pulau (bulan ini, bulan lain dengan tombol Today, awal pekan Minggu,
+    /// Februari kabisat). PNG di %TEMP%: wictop-cal-*.png, diperiksa dengan mata.
+    #[test]
+    #[ignore]
+    fn render_calendar_tab() {
+        use crate::config::{Pill, PillStyle};
+        use crate::pill::calendar::{Date, Month};
+        use crate::pill::shape::{Bar, Sizes};
+        use crate::pill::state::Tab;
+
+        let fonts = Fonts::new(&Text::default()).unwrap();
+        let notice = Notice::default();
+        let clock = (String::new(), String::new());
+        let (timer, history, shelf, sysmon) = (
+            Timer::default(),
+            History::default(),
+            Shelf::default(),
+            SysMon::default(),
+        );
+        let bar = Bar {
+            top: 0.0,
+            height: 24.0,
+        };
+        let tabs = [
+            Tab::Home,
+            Tab::Timer,
+            Tab::Clipboard,
+            Tab::Shelf,
+            Tab::System,
+            Tab::Calendar,
+        ];
+        let today = Date {
+            year: 2026,
+            month: 12,
+            day: 24,
+        };
+        let cases = [
+            ("notch-now", PillStyle::Notch, 1, None, None),
+            (
+                "notch-other",
+                PillStyle::Notch,
+                0,
+                Some(Month {
+                    year: 2026,
+                    month: 9,
+                }),
+                Some(Hit::CalToday),
+            ),
+            ("island-now", PillStyle::Island, 6, None, Some(Hit::CalNext)),
+            (
+                "island-leap",
+                PillStyle::Island,
+                1,
+                Some(Month {
+                    year: 2024,
+                    month: 2,
+                }),
+                None,
+            ),
+        ];
+        for (name, style, week_start, view, hover) in cases {
+            let mut sizes = Sizes::new(&Pill {
+                style,
+                ..Default::default()
+            });
+            sizes.tall_open = true;
+            let mut calendar = Calendar::new(today, week_start);
+            if let Some(v) = view {
+                calendar.view = v;
+            }
+            let labels = Labels::load(calendar.view, calendar.week_start);
+            let (w, h) = (400.0_f32, 250.0_f32);
+            let cx = w / 2.0;
+            let area = sizes.area_with_privacy(Mode::Open, false, bar, cx);
+            let shape = sizes.target(Mode::Open, false, bar);
+            let notch_header = (style == PillStyle::Notch).then(|| {
+                let (l, r) = shape.resolve(cx).body();
+                Area {
+                    x: l,
+                    y: 0.0,
+                    w: r - l,
+                    h: bar.strip(),
+                }
+            });
+            let scene = Scene {
+                shape,
+                cx,
+                fill: Rgb(0, 0, 0),
+                opacity: 1.0,
+                rim: 0.13,
+                layers: [
+                    Layer {
+                        mode: Mode::Open,
+                        area,
+                        alpha: 0.0,
+                        scale: 1.0,
+                    },
+                    Layer {
+                        mode: Mode::Open,
+                        area,
+                        alpha: 1.0,
+                        scale: 1.0,
+                    },
+                ],
+                track: None,
+                notice: &notice,
+                volume: (0.0, false),
+                battery: None,
+                brightness: 0.0,
+                caps_on: false,
+                privacy: Privacy::None,
+                position_ms: 0,
+                seek_hot: false,
+                bars: [0.0; 4],
+                tint: Rgb(255, 255, 255),
+                clock: &clock,
+                tab: Tab::Calendar,
+                tabs: &tabs,
+                notch_header,
+                hover_hit: hover,
+                now_ms: 0,
+                timer: &timer,
+                clipboard: &history,
+                shelf: &shelf,
+                sysmon: &sysmon,
+                calendar: &calendar,
+                cal_labels: &labels,
+                lyrics_on: false,
+                lyric: lyrics::Row::Artist,
+                split: Split {
+                    on: false,
+                    lines: &[],
+                    scroll: 0.0,
+                },
+                bar_clock: None,
+                hello: None,
+            };
+            let mut cache = Cache::default();
+            let file = format!("wictop-cal-{name}.png");
+            crate::testutil::render_png(&file, w as u32, h as u32, |dc| {
+                // Latar abu-abu supaya tepi pill hitam terlihat.
+                // SAFETY: di antara BeginDraw dan EndDraw.
+                unsafe {
+                    dc.Clear(Some(
+                        &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                            r: 0.55,
+                            g: 0.58,
+                            b: 0.62,
+                            a: 1.0,
+                        },
+                    ));
+                }
+                crate::render::prepare(dc, 1.0, Default::default());
+                let hits = paint(dc, &fonts, &scene, &mut cache).unwrap();
+                // Tab dan tombol tidak bertabrakan: tidak ada dua area klik yang saling menimpa
+                // (kecuali grid yang menaungi sel-selnya, yang tidak punya area klik sendiri).
+                for (i, (ha, ra)) in hits.iter().enumerate() {
+                    for (hb, rb) in &hits[i + 1..] {
+                        let overlap = ra.left < rb.right
+                            && rb.left < ra.right
+                            && ra.top < rb.bottom
+                            && rb.top < ra.bottom;
+                        assert!(!overlap, "{name}: {ha:?} menimpa {hb:?}");
+                    }
+                }
+            });
+        }
+    }
+
+    /// Tampilan lirik split di notch dan pulau (tengah daftar, di antara dua baris saat bergulir, intro,
+    /// baris aktif panjang dan jeda instrumental). PNG di %TEMP%: wictop-lyr-*.png, diperiksa dengan mata.
+    #[test]
+    #[ignore]
+    fn render_lyric_split() {
+        use crate::config::{Pill, PillStyle};
+        use crate::pill::media::{Repeat, Track};
+        use crate::pill::shape::{Bar, Sizes};
+
+        let fonts = Fonts::new(&Text::default()).unwrap();
+        let notice = Notice::default();
+        let clock = (String::new(), String::new());
+        let (timer, history, shelf, sysmon) = (
+            Timer::default(),
+            History::default(),
+            Shelf::default(),
+            SysMon::default(),
+        );
+        let bar = Bar {
+            top: 0.0,
+            height: 24.0,
+        };
+        let tabs = [
+            Tab::Home,
+            Tab::Timer,
+            Tab::Clipboard,
+            Tab::Shelf,
+            Tab::System,
+            Tab::Calendar,
+        ];
+        let today = calendar::Date {
+            year: 2026,
+            month: 12,
+            day: 24,
+        };
+        let calendar = Calendar::new(today, 1);
+        let labels = Labels::load(calendar.view, calendar.week_start);
+        let texts = [
+            "Walking down the empty road tonight",
+            "Streetlights paint the rain in gold",
+            "",
+            "I can hear your voice in every window pane, every quiet street, every slow goodbye that never learned my name",
+            "Hold the line, hold the line",
+            "Pretend we never said a word",
+            "Dan malam pun berlalu perlahan",
+            "Kita menari di bawah hujan",
+            "Oh oh oh, whoa",
+            "Until the morning finds us here",
+        ];
+        let lines: Vec<LyricLine> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| LyricLine {
+                time_ms: 1000 * (i as u64 + 1),
+                text: t.to_string(),
+            })
+            .collect();
+        let track = Track {
+            title: "Midnight Streets".into(),
+            artist: "The Sample Band".into(),
+            playing: true,
+            art: None,
+            duration_ms: 215_000,
+            position_ms: 70_000,
+            updated_ms: 0,
+            can_seek: true,
+            can_shuffle: true,
+            shuffle: false,
+            can_repeat: true,
+            repeat: Repeat::None,
+        };
+        let cases = [
+            ("notch-mid", PillStyle::Notch, 1.0),
+            ("notch-long", PillStyle::Notch, 3.0),
+            ("notch-scrolling", PillStyle::Notch, 4.4),
+            ("island-gap", PillStyle::Island, 2.0),
+            ("island-intro", PillStyle::Island, -1.0),
+            ("island-end", PillStyle::Island, 9.0),
+            ("island-scrolling", PillStyle::Island, 5.5),
+        ];
+        for (name, style, scroll) in cases {
+            let mut sizes = Sizes::new(&Pill {
+                style,
+                ..Default::default()
+            });
+            sizes.wide_open = true;
+            let (w, h) = (700.0_f32, 170.0_f32);
+            let cx = w / 2.0;
+            let area = sizes.area_with_privacy(Mode::Open, false, bar, cx);
+            let shape = sizes.target(Mode::Open, false, bar);
+            let notch_header = (style == PillStyle::Notch).then(|| {
+                let (l, r) = shape.resolve(cx).body();
+                Area {
+                    x: l,
+                    y: 0.0,
+                    w: r - l,
+                    h: bar.strip(),
+                }
+            });
+            let scene = Scene {
+                shape,
+                cx,
+                fill: Rgb(0, 0, 0),
+                opacity: 1.0,
+                rim: 0.13,
+                layers: [
+                    Layer {
+                        mode: Mode::Open,
+                        area,
+                        alpha: 0.0,
+                        scale: 1.0,
+                    },
+                    Layer {
+                        mode: Mode::Open,
+                        area,
+                        alpha: 1.0,
+                        scale: 1.0,
+                    },
+                ],
+                track: Some(&track),
+                notice: &notice,
+                volume: (0.0, false),
+                battery: None,
+                brightness: 0.0,
+                caps_on: false,
+                privacy: Privacy::None,
+                position_ms: 70_000,
+                seek_hot: false,
+                bars: [0.5, 0.8, 0.4, 0.7],
+                tint: Rgb(255, 120, 60),
+                clock: &clock,
+                tab: Tab::Home,
+                tabs: &tabs,
+                notch_header,
+                hover_hit: None,
+                now_ms: 0,
+                timer: &timer,
+                clipboard: &history,
+                shelf: &shelf,
+                sysmon: &sysmon,
+                calendar: &calendar,
+                cal_labels: &labels,
+                lyrics_on: true,
+                lyric: lyrics::Row::Artist,
+                split: Split {
+                    on: true,
+                    lines: &lines,
+                    scroll,
+                },
+                bar_clock: None,
+                hello: None,
+            };
+            let mut cache = Cache::default();
+            let file = format!("wictop-lyr-{name}.png");
+            crate::testutil::render_png(&file, w as u32, h as u32, |dc| {
+                // SAFETY: di antara BeginDraw dan EndDraw.
+                unsafe {
+                    dc.Clear(Some(
+                        &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+                            r: 0.55,
+                            g: 0.58,
+                            b: 0.62,
+                            a: 1.0,
+                        },
+                    ));
+                }
+                crate::render::prepare(dc, 1.0, Default::default());
+                let hits = paint(dc, &fonts, &scene, &mut cache).unwrap();
+                let left_edge = area.x + SPLIT_LEFT_W;
+                for (hit, r) in &hits {
+                    match hit {
+                        // Kolom lirik dan barisnya hanya di kanan garis pemisah.
+                        Hit::LyricCol | Hit::LyricLine(_) => {
+                            assert!(
+                                r.left >= left_edge - 8.0,
+                                "{name}: {hit:?} masuk ke pemutar"
+                            );
+                            assert!(
+                                r.right <= area.x + area.w + 0.5,
+                                "{name}: {hit:?} keluar panel"
+                            );
+                            assert!(
+                                r.top >= area.y - 0.5 && r.bottom <= area.y + area.h + 0.5,
+                                "{name}: {hit:?} keluar tinggi panel"
+                            );
+                        }
+                        // Selain itu semuanya (tab, tombol, seek) tetap di kiri, kecuali Gear di kanan.
+                        Hit::Gear => {}
+                        Hit::Tab(_) => {}
+                        _ => assert!(r.right <= left_edge, "{name}: {hit:?} melewati pemisah"),
+                    }
+                }
+                // Tombol transport tidak saling menimpa.
+                let buttons: Vec<_> = hits
+                    .iter()
+                    .filter(|(h, _)| {
+                        matches!(
+                            h,
+                            Hit::Lyrics
+                                | Hit::Shuffle
+                                | Hit::Previous
+                                | Hit::PlayPause
+                                | Hit::Next
+                                | Hit::Repeat
+                                | Hit::Output
+                        )
+                    })
+                    .collect();
+                assert_eq!(buttons.len(), 7, "{name}");
+                for (i, (ha, ra)) in buttons.iter().enumerate() {
+                    for (hb, rb) in &buttons[i + 1..] {
+                        let overlap = ra.left < rb.right
+                            && rb.left < ra.right
+                            && ra.top < rb.bottom
+                            && rb.top < ra.bottom;
+                        assert!(!overlap, "{name}: {ha:?} menimpa {hb:?}");
+                    }
+                }
+                // Kolom lirik menyerap klik di semua tempat kosong.
+                assert!(hits.iter().any(|(h, _)| *h == Hit::LyricCol), "{name}");
+            });
+        }
     }
 
     /// Biaya perekaman perintah (CPU, WARP) gambar penuh vs jalur cepat equalizer.

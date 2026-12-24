@@ -225,6 +225,8 @@ pub struct Pill {
     pub shelf: bool,
     /// Tab System (CPU, memori, jaringan — hanya diukur saat tab terlihat).
     pub system: bool,
+    /// Tab Calendar (kalender bulan penuh; hanya tanggal, tanpa acara dan tanpa jaringan).
+    pub calendar: bool,
     /// Lirik tersinkron di pemutar pill (bawaan mati; bisa dinyalakan dari tombol pemutar).
     pub lyrics: bool,
     /// Sembunyikan OSD volume/kecerahan bawaan Windows selama wictop berjalan.
@@ -265,6 +267,7 @@ impl Default for Pill {
             clipboard: true,
             shelf: true,
             system: true,
+            calendar: true,
             lyrics: false,
             hide_windows_osd: true,
             hide_windows_toasts: true,

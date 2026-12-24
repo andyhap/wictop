@@ -122,7 +122,14 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
 - **Rekonsiliasi** (setiap `WM_FOREGROUND` + `TIMER_FULLSCREEN` 2 dtk, hanya saat flag aktif): bacaan nyata
   (jendela yang dilacak, atau `decide` bila tak ada) lewat hysteresis `Votes`: flag dilepas setelah 2
   bacaan negatif berturut-turut. Ini memulihkan ABN(false) yang hilang (mis. setelah overlay screenshot).
-- Arah sebaliknya (flag mati padahal fullscreen sungguhan) **tidak dipaksa**: hanya lewat ABN(true).
+- **Jalur foreground (flag mati)**: game yang menampilkan jendelanya lebih dulu dan baru mengambil fokus
+  belasan detik kemudian (terbukti pada Silver Palace, Unreal) sudah melewati gerbang (cek ulang hanya sampai
+  1,75 dtk), padahal ABN-nya satu-satunya pintu masuk. Karena itu, setiap `WM_FOREGROUND` saat flag mati dan
+  jendela depan bukan milik wictop menjalankan `fullscreen::probe` sekali (`enter_on_foreground`, tanpa timer
+  polling); bila `decide` benar, `set_fullscreen(true)` + `fs_window` dipasang lewat jalur yang sama dengan
+  gerbang, dan gerbang yang menunggu dibatalkan. Syarat tidak dilonggarkan: jendela maximize biasa (Accepts),
+  jendela di monitor kedua, dan overlay tetap tidak memicu. Pelepasan tetap lewat ABN(false) +
+  `still_fullscreen` + hysteresis `Votes`.
 - Batas dan risiko: [status.md](status.md). **(belum teruji langsung)**
 
 ## 5. Penahan jendela (`src/bar/clamp.rs`)

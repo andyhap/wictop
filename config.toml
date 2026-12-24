@@ -42,6 +42,7 @@ timer = true          # tab Timer di panel pill
 clipboard = true      # tab Clipboard (di RAM saja; false = tidak pernah membaca clipboard)
 shelf = true          # tab Shelf (rak referensi file)
 system = true         # tab System (CPU/RAM/jaringan, hanya diukur saat tab terbuka)
+calendar = true       # tab Calendar (kalender bulan penuh; hanya tanggal, tanpa acara)
 lyrics = false        # lirik tersinkron di pemutar pill (bawaan mati)
 hide_windows_osd = true     # sembunyikan OSD volume & kecerahan bawaan Windows selama wictop jalan
 hide_windows_toasts = true  # sembunyikan popup toast bawaan Windows (semua notifikasi tetap masuk wictop)

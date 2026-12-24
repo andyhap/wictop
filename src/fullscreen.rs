@@ -349,6 +349,28 @@ pub fn probe(own: &[HWND]) -> Probe {
     }
 }
 
+/// Jendela depan (sekarang) milik wictop sendiri?
+pub fn foreground_is_own(own: &[HWND]) -> bool {
+    // SAFETY: hanya membaca jendela latar depan.
+    own.contains(&unsafe { GetForegroundWindow() })
+}
+
+/// Jalur foreground untuk flag yang MATI: game yang menampilkan jendelanya lebih dulu dan baru
+/// mengambil fokus belasan detik kemudian sudah melewati gerbang ABN(true). Saat jendela depan
+/// berganti, `probe` dipanggil (hanya bila flag mati dan jendela depan bukan milik wictop) dan
+/// hasilnya dikembalikan bila keputusan `decide` benar; syaratnya sama dengan gerbang, tidak
+/// dilonggarkan. Flag yang sudah menyala diurus rekonsiliasi dan ABN(false).
+pub fn enter_on_foreground(
+    flag_on: bool,
+    fg_is_own: bool,
+    probe: impl FnOnce() -> Probe,
+) -> Option<Probe> {
+    if flag_on || fg_is_own {
+        return None;
+    }
+    Some(probe()).filter(|p| p.fullscreen)
+}
+
 /// Bacaan untuk rekonsiliasi: jendela yang dilacak bila ada, selain itu keputusan lama.
 pub fn is_fullscreen_now(tracked: Option<HWND>, own: &[HWND]) -> bool {
     match tracked {
@@ -532,6 +554,46 @@ mod tests {
         ];
         for (q, fg, want) in cases {
             assert_eq!(decide(q, fg), want, "{q:?} {fg:?}");
+        }
+    }
+
+    fn probe_of(q: Option<Quns>, fg: Foreground) -> Probe {
+        Probe {
+            fullscreen: decide(q, fg),
+            window: fg.covers_monitor.then(HWND::default),
+        }
+    }
+
+    /// Flag mati + jendela depan berganti: terapkan hanya bila `decide` benar; probe tidak
+    /// dipanggil bila tidak perlu.
+    #[test]
+    fn foreground_entry_table() {
+        // (flag menyala, depan milik sendiri, quns, fg, diharapkan terapkan, jendela ikut)
+        let cases = [
+            (false, false, Some(Quns::Busy), FG, true, true),
+            (false, false, Some(Quns::D3d), FG, true, true),
+            (false, false, Some(Quns::Busy), NOFG, false, false),
+            (false, false, Some(Quns::Accepts), FG, false, false),
+            (false, false, Some(Quns::Other), FG, false, false),
+            (false, false, Some(Quns::Presentation), NOFG, true, false),
+            (false, false, None, FG, true, true),
+            (false, false, None, NOFG, false, false),
+            (true, false, Some(Quns::Busy), FG, false, false),
+            (false, true, Some(Quns::Busy), FG, false, false),
+            (false, true, Some(Quns::Presentation), NOFG, false, false),
+        ];
+        for (on, own, q, fg, want, has_win) in cases {
+            let mut probed = false;
+            let got = enter_on_foreground(on, own, || {
+                probed = true;
+                probe_of(q, fg)
+            });
+            let ctx = format!("on={on} own={own} {q:?} {fg:?}");
+            assert_eq!(got.is_some(), want, "{ctx}");
+            if let Some(p) = got {
+                assert_eq!(p.window.is_some(), has_win, "{ctx}");
+            }
+            assert_eq!(probed, !on && !own, "probe hanya bila perlu: {ctx}");
         }
     }
 

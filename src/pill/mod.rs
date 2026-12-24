@@ -2,6 +2,7 @@
 //! antarkeadaan dalam satu gaya (notch / pulau / notification), dan input. Logika keadaan ada di `state`, geometri di `shape`; di sini hanya Win32.
 //! Timer hanya hidup selama ada yang bergerak atau terlihat berubah; diam berarti nol kerja.
 
+mod calendar;
 mod clipboard;
 mod draw;
 mod lyrics;
@@ -43,6 +44,7 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use self::calendar::{Calendar, Labels};
 use self::clipboard::{History, FLASH_MS};
 use self::draw::{Cache, Fonts, Hit, Layer, Scene};
 use self::media::{Command, Media, Track};
@@ -104,6 +106,8 @@ const TIMER_COUNTDOWN: usize = 7;
 const TIMER_SYSMON: usize = 8;
 /// Akhir flash "Copied" pada baris Clipboard (1,2 dtk).
 const TIMER_FLASH: usize = 9;
+/// Pergantian hari di tab Calendar: sekali, tepat lewat tengah malam (hanya saat tab terlihat).
+const TIMER_CALENDAR: usize = 40;
 /// Timer milik `state::Machine` mulai dari id ini.
 const TIMER_MACHINE: usize = 10;
 
@@ -115,6 +119,9 @@ enum Drag {
 }
 
 const EQUALIZER_MS: u32 = 33;
+/// Pegas gulir lirik: periode (detik) dan rasio redaman (1 = kritis, tiba tanpa melewati target).
+const LYRIC_SCROLL_PERIOD: f32 = 0.34;
+const LYRIC_SCROLL_DAMPING: f32 = 1.0;
 
 /// Bentuk region jendela dalam piksel (poligon + strip tepi atas); sama = tak perlu SetWindowRgn.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -198,13 +205,21 @@ struct Pill {
     shelf: Shelf,
     sysmon: SysMon,
     sysmon_running: bool,
+    calendar: Calendar,
+    cal_labels: Labels,
+    calendar_running: bool,
     focus_active: bool,
     lyrics_on: bool,
     lyrics_online: bool,
     bar_lyrics: bool,
     lyric_key: String,
     lyric_lines: Vec<lyrics::LyricLine>,
+    lyric_load: lyrics::Load,
     last_bar_lyric: String,
+    /// Posisi gulir kolom lirik split (satuan indeks baris di tengah kolom), satu pegas.
+    lyric_scroll: spring::Spring,
+    /// Tampilan split sedang menggambar (untuk melompat ke posisi benar saat baru aktif).
+    lyric_split_drawn: bool,
 
     hits: Vec<(Hit, D2D_RECT_F)>,
     hover_hit: Option<Hit>,
@@ -335,13 +350,19 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             shelf: Shelf::default(),
             sysmon: SysMon::default(),
             sysmon_running: false,
+            calendar: Calendar::new(calendar::today(), calendar::system_week_start()),
+            cal_labels: Labels::default(),
+            calendar_running: false,
             focus_active: false,
             lyrics_on: config.pill.lyrics,
             lyrics_online: config.lyrics.online,
             bar_lyrics: config.items.lyrics,
             lyric_key: String::new(),
             lyric_lines: Vec::new(),
+            lyric_load: lyrics::Load::Pending,
             last_bar_lyric: String::new(),
+            lyric_scroll: spring::Spring::default(),
+            lyric_split_drawn: false,
             hits: Vec::new(),
             hover_hit: None,
             drag: None,
@@ -539,14 +560,12 @@ pub fn current_lyric() -> String {
     })
 }
 
-/// Nyalakan/matikan tampilan lirik (dari klik baris lirik di bar).
+/// Nyalakan/matikan lirik (dari klik baris lirik di bar); sama dengan tombol lirik di pemutar notch.
 pub fn toggle_lyrics() {
     PILL.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
             if let Some(p) = slot.as_mut() {
-                p.lyrics_on = !p.lyrics_on;
-                p.sync_lyrics(now());
-                p.paint();
+                p.switch_lyrics();
             }
         }
     });
@@ -633,11 +652,11 @@ pub fn reconfigure(pill: HWND, config: &Config) {
             }
             p.settings = config.pill;
             p.privacy_enabled = config.items.privacy;
+            // Config adalah sumber kebenaran: tombol lirik, Settings, dan config selalu searah.
             p.lyrics_online = config.lyrics.online;
             p.bar_lyrics = config.items.lyrics;
-            if !config.pill.lyrics && !config.items.lyrics {
-                p.lyrics_on = false;
-            }
+            p.lyrics_on = config.pill.lyrics;
+            p.sync_lyrics(now());
             if !config.pill.clipboard {
                 p.clipboard.clear();
             }
@@ -645,6 +664,8 @@ pub fn reconfigure(pill: HWND, config: &Config) {
                 p.tab = Tab::Home;
             }
             p.sizes = Sizes::new(&config.pill);
+            p.sizes.tall_open = p.tab == Tab::Calendar;
+            p.sizes.wide_open = p.split_on();
             p.machine.open_on_hover = config.pill.open_on_hover;
             if let Ok(fonts) = Fonts::new(&config.text) {
                 p.fonts = fonts;
@@ -819,6 +840,7 @@ impl Pill {
             Tab::Clipboard => self.settings.clipboard,
             Tab::Shelf => self.settings.shelf,
             Tab::System => self.settings.system,
+            Tab::Calendar => self.settings.calendar,
         }
     }
 
@@ -829,6 +851,7 @@ impl Pill {
             Tab::Clipboard,
             Tab::Shelf,
             Tab::System,
+            Tab::Calendar,
         ]
         .into_iter()
         .filter(|&t| self.tab_enabled(t))
@@ -856,6 +879,8 @@ impl Pill {
             }
         }
         let priv_on = self.effective_privacy() != Privacy::None;
+        self.sizes.tall_open = self.tab == Tab::Calendar;
+        self.sizes.wide_open = self.split_on();
         let target = self
             .sizes
             .target_with_privacy(next, self.machine.hover, priv_on, self.bar);
@@ -887,6 +912,7 @@ impl Pill {
         let clock = self.mode == Mode::Open && self.tab == Tab::Home && self.track().is_none();
         let countdown = self.countdown.is_running();
         let sysmon = self.mode == Mode::Open && self.tab == Tab::System && !paused;
+        let calendar = self.mode == Mode::Open && self.tab == Tab::Calendar;
         // SAFETY: timer pada jendela sendiri; SetTimer dengan id yang sama hanya mengganti jadwal.
         unsafe {
             if equalize {
@@ -924,6 +950,17 @@ impl Pill {
                     SetTimer(hwnd, TIMER_COUNTDOWN, 250, None);
                 } else {
                     let _ = KillTimer(hwnd, TIMER_COUNTDOWN);
+                }
+            }
+            if calendar != self.calendar_running {
+                self.calendar_running = calendar;
+                if calendar {
+                    // Tiap kali tab muncul: bulan sekarang, hari ini, dan awal pekan yang terbaru.
+                    self.calendar = Calendar::new(calendar::today(), calendar::system_week_start());
+                    self.load_calendar_labels();
+                    SetTimer(hwnd, TIMER_CALENDAR, calendar::ms_until_midnight(), None);
+                } else {
+                    let _ = KillTimer(hwnd, TIMER_CALENDAR);
                 }
             }
             if sysmon != self.sysmon_running {
@@ -1000,11 +1037,64 @@ impl Pill {
         let t = now();
         let dt = frame::step(&mut self.last_frame);
         let moving = self.morph.step(dt, self.motion);
-        if !moving && self.fade.done(t) && self.hello.is_none() {
+        // Gulir lirik split: pegas kritis (tanpa pantulan); frame berhenti begitu diam.
+        let scrolling = self.lyric_split_drawn
+            && self
+                .lyric_scroll
+                .step(dt, LYRIC_SCROLL_PERIOD, LYRIC_SCROLL_DAMPING);
+        if !moving && !scrolling && self.fade.done(t) && self.hello.is_none() {
             self.animating = false;
             frame::stop(self.hwnd);
         }
         self.paint();
+    }
+
+    /// Tampilan lirik split dipakai: tab Home, lirik dinyalakan, ada lagu, dan lirik termuat.
+    fn split_on(&self) -> bool {
+        lyrics::split_active(
+            self.tab == Tab::Home,
+            self.lyrics_on,
+            self.track().is_some(),
+            !self.lyric_lines.is_empty(),
+        )
+    }
+
+    /// Lebar panel mengikuti `split_on`; hitung ulang bentuk hanya bila keputusan berubah.
+    fn sync_split(&mut self) {
+        if self.split_on() != self.sizes.wide_open {
+            self.refresh();
+        }
+    }
+
+    /// Posisi gulir menurut posisi putar: jepit saat split baru aktif, lalu animasikan tiap ganti
+    /// baris aktif. Dipanggil dari `paint_with`; frame hanya berjalan selama pegas bergerak.
+    fn sync_scroll(&mut self, position_ms: u64) {
+        if !self.split_on() {
+            self.lyric_split_drawn = false;
+            return;
+        }
+        let target = lyrics::scroll_target(lyrics::active_index(&self.lyric_lines, position_ms));
+        if !self.lyric_split_drawn || crate::motion::reduced() {
+            // Baru muncul (atau efek gerak dimatikan): langsung di posisi benar, tanpa gulir.
+            self.lyric_scroll = spring::Spring::at(target);
+            self.lyric_split_drawn = true;
+        } else if target != self.lyric_scroll.target {
+            self.lyric_scroll.x = lyrics::clamp_scroll_start(self.lyric_scroll.x, target);
+            self.lyric_scroll.target = target;
+            self.animate();
+        }
+    }
+
+    /// Lompat ke waktu `ms` lewat SMTC (seperti melepas seret seek bar).
+    fn seek_to(&mut self, ms: u64) {
+        if let Some(t) = self.track.as_mut() {
+            t.position_ms = ms;
+            t.updated_ms = now();
+            self.settle.seek(ms, &t.title, now());
+        }
+        if let Some(media) = &self.media {
+            media.command(Command::Seek(ms));
+        }
     }
 
     /// Lagu yang ditampilkan: sesi yang ada sekarang, atau yang terakhir selama masa tahan.
@@ -1055,6 +1145,22 @@ impl Pill {
         self.send(Event::Media(shown));
     }
 
+    /// Tombol lirik: menyalakan = `[pill] lyrics` dan `[lyrics] online` menyala; mematikan = hanya
+    /// `[pill] lyrics`. Disimpan ke config, lalu bar memuat ulang (Settings ikut tersinkron).
+    fn switch_lyrics(&mut self) {
+        let on = !self.lyrics_on;
+        self.lyrics_on = on;
+        if on {
+            self.lyrics_online = true;
+        }
+        if lyrics::persist_switch(on) {
+            post(self.owner, crate::bar::WM_RELOAD_CONFIG, 0);
+        }
+        self.sync_lyrics(now());
+        self.sync_split();
+        self.paint();
+    }
+
     fn sync_lyrics(&mut self, t: u64) {
         let want = self.lyrics_on || self.bar_lyrics;
         if !want {
@@ -1078,18 +1184,24 @@ impl Pill {
         let key = lyrics::track_key(&tr.artist, &tr.title);
         if key != self.lyric_key {
             self.lyric_key = key.clone();
-            if let Some(lines) = lyrics::cached(&key) {
-                self.lyric_lines = lines;
-            } else {
-                self.lyric_lines.clear();
-                lyrics::fetch_async(
-                    tr.artist.clone(),
-                    tr.title.clone(),
-                    self.lyrics_online,
-                    self.hwnd,
-                    WM_LYRICS_READY,
-                );
-            }
+            (self.lyric_lines, self.lyric_load) = match lyrics::entry(&key) {
+                Some((lines, online)) => (lines, lyrics::Load::Done { online }),
+                None => (Vec::new(), lyrics::Load::Pending),
+            };
+        }
+        if lyrics::needs_load(
+            self.lyric_load,
+            !self.lyric_lines.is_empty(),
+            self.lyrics_online,
+        ) {
+            self.lyric_load = lyrics::Load::Searching;
+            lyrics::fetch_async(
+                tr.artist.clone(),
+                tr.title.clone(),
+                self.lyrics_online,
+                self.hwnd,
+                WM_LYRICS_READY,
+            );
         }
         let next_bar = if self.bar_lyrics && tr.playing {
             let pos = tr.position_at(t);
@@ -1119,6 +1231,41 @@ impl Pill {
             let steady = self.mode == Mode::Media && self.fade.done(t) && self.hello.is_none();
             self.paint_with(steady);
         }
+    }
+
+    fn load_calendar_labels(&mut self) {
+        self.cal_labels = Labels::load(self.calendar.view, self.calendar.week_start);
+    }
+
+    /// Pindah bulan (negatif = mundur) dan muat ulang judulnya.
+    fn calendar_step(&mut self, delta: i32) {
+        if self.calendar.step(delta) {
+            self.load_calendar_labels();
+        }
+    }
+
+    /// Lewat tengah malam: hari ini berganti. Tampilan ikut pindah bulan hanya bila sedang melihat
+    /// bulan hari lama; timer dipasang lagi untuk tengah malam berikutnya.
+    fn tick_calendar(&mut self) {
+        if !(self.mode == Mode::Open && self.tab == Tab::Calendar) {
+            // SAFETY: timer pada jendela sendiri.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_CALENDAR);
+            }
+            return;
+        }
+        self.calendar.roll(calendar::today());
+        self.load_calendar_labels();
+        // SAFETY: timer pada jendela sendiri.
+        unsafe {
+            SetTimer(
+                Some(self.hwnd),
+                TIMER_CALENDAR,
+                calendar::ms_until_midnight(),
+                None,
+            );
+        }
+        self.paint();
     }
 
     fn tick_clock(&mut self) {
@@ -1154,6 +1301,12 @@ impl Pill {
     /// (belum ada gambar penuh / ukuran berubah) jatuh ke gambar penuh.
     fn paint_with(&mut self, eq_only: bool) {
         let t = now();
+        let position_ms = match self.drag {
+            Some(Drag::Seek(ms)) => ms,
+            _ => self.track().map_or(0, |tr| tr.position_at(t)),
+        };
+        self.sync_scroll(position_ms);
+        let split = self.lyric_split_drawn;
         let scale = self.scale();
         let shape = self.morph.now();
         self.clip(shape, scale);
@@ -1179,10 +1332,6 @@ impl Pill {
             .track
             .as_ref()
             .filter(|_| self.live || self.media_shown);
-        let position_ms = match self.drag {
-            Some(Drag::Seek(ms)) => ms,
-            _ => track.map_or(0, |tr| tr.position_at(t)),
-        };
         let seek_hot = self.seek_hover || matches!(self.drag, Some(Drag::Seek(_)));
         let tabs = self.enabled_tabs();
         let notch_header = (self.settings.style == PillStyle::Notch).then(|| {
@@ -1198,13 +1347,14 @@ impl Pill {
                 h: bar.strip(),
             }
         });
-        let current_lyric = if self.lyrics_on || self.bar_lyrics {
+        let lyric_row = lyrics::row(
             track
                 .filter(|_| !self.lyric_lines.is_empty())
-                .and_then(|_| lyrics::line_at(&self.lyric_lines, position_ms))
-        } else {
-            None
-        };
+                .and_then(|_| lyrics::line_at(&self.lyric_lines, position_ms)),
+            !self.lyric_lines.is_empty(),
+            self.lyric_load,
+            self.lyrics_online,
+        );
         let scene = Scene {
             shape,
             cx,
@@ -1237,8 +1387,15 @@ impl Pill {
             clipboard: &self.clipboard,
             shelf: &self.shelf,
             sysmon: &self.sysmon,
+            calendar: &self.calendar,
+            cal_labels: &self.cal_labels,
             lyrics_on: self.lyrics_on,
-            lyric: current_lyric,
+            lyric: lyric_row,
+            split: draw::Split {
+                on: split,
+                lines: &self.lyric_lines,
+                scroll: self.lyric_scroll.x,
+            },
             bar_clock: self.bar_clock.as_ref(),
             hello: self.hello.as_ref().and_then(|h| {
                 match h.timeline.phase((frame::now_ms() - h.start_ms) as f32) {
@@ -1454,7 +1611,8 @@ impl Pill {
                     self.tab = tab;
                     self.hover_hit = None;
                     self.seek_hover = false;
-                    self.schedule();
+                    // Ukuran panel bisa berbeda per tab (Calendar lebih tinggi).
+                    self.refresh();
                     self.paint();
                 }
                 return self.send(Event::Click { empty: false });
@@ -1471,6 +1629,34 @@ impl Pill {
                     _ => {}
                 }
                 self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::CalPrev) => {
+                self.calendar_step(-1);
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::CalNext) => {
+                self.calendar_step(1);
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::CalToday) => {
+                self.calendar.go_today();
+                self.load_calendar_labels();
+                self.paint();
+                return self.send(Event::Click { empty: false });
+            }
+            Some(Hit::CalGrid) | Some(Hit::LyricCol) => {
+                return self.send(Event::Click { empty: false })
+            }
+            Some(Hit::LyricLine(idx)) => {
+                // Klik baris lirik = lompat ke waktunya (hanya bila sumber mendukung seek).
+                let ms = self.lyric_lines.get(idx).map(|l| l.time_ms);
+                if let (Some(ms), true) = (ms, self.track().is_some_and(|t| t.can_seek)) {
+                    self.seek_to(ms);
+                    self.paint();
+                }
                 return self.send(Event::Click { empty: false });
             }
             Some(Hit::TimerPreset(mins)) => {
@@ -1524,9 +1710,7 @@ impl Pill {
                 return;
             }
             Some(Hit::Lyrics) => {
-                self.lyrics_on = !self.lyrics_on;
-                self.sync_lyrics(now());
-                self.paint();
+                self.switch_lyrics();
                 return;
             }
             Some(Hit::Shuffle) => Command::ToggleShuffle,
@@ -1593,16 +1777,7 @@ impl Pill {
             return;
         }
         match self.drag.take() {
-            Some(Drag::Seek(ms)) => {
-                if let Some(t) = self.track.as_mut() {
-                    t.position_ms = ms;
-                    t.updated_ms = now();
-                    self.settle.seek(ms, &t.title, now());
-                }
-                if let Some(media) = &self.media {
-                    media.command(Command::Seek(ms));
-                }
-            }
+            Some(Drag::Seek(ms)) => self.seek_to(ms),
             Some(Drag::Shelf(idx, _, _)) => {
                 // Klik tanpa menyeret: buka file (tidak memindah/mengubah file).
                 if let Some(path) = self.shelf.items.get(idx).map(|it| it.path.clone()) {
@@ -1659,6 +1834,7 @@ impl Pill {
                 self.tick_clock();
                 self.paint();
             }
+            TIMER_CALENDAR => self.tick_calendar(),
             TIMER_MEDIA => self.media_changed(),
             TIMER_CAPS => {
                 // SAFETY: timer pada jendela sendiri; GetKeyState tanpa prasyarat.
@@ -1731,6 +1907,7 @@ impl Pill {
             WM_MEDIA => {
                 self.media_changed();
                 self.sync_lyrics(now());
+                self.sync_split();
                 self.paint();
             }
             WM_VOLUME => {
@@ -1795,13 +1972,21 @@ impl Pill {
                         if self.mode != Mode::Open {
                             self.send(Event::Click { empty: true });
                         }
-                        self.schedule();
+                        self.refresh();
                         self.paint();
                     }
                 }
             }
             WM_MOUSEWHEEL => {
-                if self.mode == Mode::Open && self.tab == Tab::Clipboard {
+                if self.mode == Mode::Open && self.tab == Tab::Calendar {
+                    // Roda ke atas = bulan sebelumnya.
+                    let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as isize;
+                    let notches = (delta / 120) as i32;
+                    if notches != 0 {
+                        self.calendar_step(-notches);
+                        self.paint();
+                    }
+                } else if self.mode == Mode::Open && self.tab == Tab::Clipboard {
                     let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as isize;
                     let notches = delta / 120;
                     if notches != 0 {
@@ -1828,10 +2013,13 @@ impl Pill {
             }
             WM_HELLO => self.start_hello(wparam.0 as u32, lparam.0 != 0),
             WM_LYRICS_READY => {
-                if let Some(lines) = lyrics::cached(&self.lyric_key) {
+                // Hasil lagu lain (sudah berganti) diabaikan; entri lagu ini mengakhiri "mencari".
+                if let Some((lines, online)) = lyrics::entry(&self.lyric_key) {
                     self.lyric_lines = lines;
+                    self.lyric_load = lyrics::Load::Done { online };
                 }
                 self.sync_lyrics(now());
+                self.sync_split();
                 self.paint();
             }
             WM_FULLSCREEN => self.send(Event::Fullscreen(wparam.0 != 0)),

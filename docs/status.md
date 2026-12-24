@@ -6,7 +6,7 @@ Keadaan saat ini.
 
 - Menu bar: logo, nama aplikasi, judul menu aplikasi (Win32 asli, tabel per aplikasi, Window),
   item status, AppBar `ABE_TOP`, auto-hide, hide-on-maximized, banyak monitor, urutan item (Ctrl+drag).
-- Pill: notch/island/notification, pegas, Home (musik), Timer, Clipboard, Shelf, System, HUD, notifikasi, lirik.
+- Pill: notch/island/notification, pegas, Home (musik), Timer, Clipboard, Shelf, System, Calendar (hanya tanggal; [modul/pill.md](modul/pill.md#tab-calendar)), HUD, notifikasi, lirik.
 - Tiga gaya kaca (Sequoia, Tahoe, Golden Gate), tema terang/gelap, menu dan panel gaya masing-masing.
 - Panel: Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol (dengan mode Edit Controls, Airplane Mode), Focus,
   Cuaca (dengan pencarian kota dan lokasi tersimpan), Pusat Notifikasi, Tray.
@@ -14,7 +14,7 @@ Keadaan saat ini.
 - AI Usage (`[ai]`): panel dan angka bar dari log lokal Claude Code dan Codex; mati bawaan ([modul/ai-usage.md](modul/ai-usage.md)).
 - Panel Wi-Fi menutup sendiri 700 ms setelah tersambung; pemilih kontrol bisa dinavigasi dengan panah/Enter/Spasi/Esc.
 - Stabilisasi: deteksi fullscreen tervalidasi dan dilacak, penahan jendela di bawah bar, `Settle` untuk media.
-- About: baris "Made by" dan cek versi GitHub saat tombol diklik (token di Credential Manager; [modul/about-update.md](modul/about-update.md), [rilis.md](rilis.md)); belum teruji langsung terhadap GitHub.
+- About: baris "Made by" dan cek versi GitHub saat tombol diklik (token di Credential Manager; [modul/about-update.md](modul/about-update.md), [rilis.md](rilis.md)); sudah dicoba pemilik dengan token nyata terhadap GitHub.
 - Installer `wictop-setup.exe` (`installer/`, [installer.md](installer.md)): pasang/perbarui/copot per pengguna, mode senyap; dibangun dan lulus tes murni, belum dijalankan di Windows (belum teruji langsung); tidak ditandatangani (SmartScreen).
 - Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
 - Pusat Notifikasi: Clear/tutup diingat di RAM dan disaring dari bacaan berikutnya; bila `ClearNotifications` gagal, tiap notifikasi dihapus satu per satu.
@@ -25,12 +25,17 @@ Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap ber
 ## Batas yang diketahui
 
 - Wi-Fi: jaringan tersembunyi WPA3-only tidak didukung.
+- Lirik split (tab Home): pergantian baris hanya terdeteksi lewat repaint equalizer (33 ms saat lagu diputar dan panel terbuka), jadi bila efek gerak Windows dimatikan atau layar terkunci, kolom tidak maju sampai ada repaint lain; lebar notch 598 pt / pulau 560 pt tidak dijepit ke lebar layar (layar sangat sempit dengan skala tinggi tidak ditangani); transisi lebar saat split menyala di tengah panel terbuka berupa "buka dari tengah" (isi langsung tertata lebar, terungkap selagi bentuk melebar); tampilan nyata, kehalusan gulir, dan klik-lompat belum teruji langsung di desktop pemilik (pratinjau offscreen saja).
+- Tab Calendar: hanya tanggal (tanpa acara Google/Outlook); hari berganti lewat satu timer tengah malam, jadi mengubah jam sistem saat tab terbuka baru terbaca di tengah malam berikutnya atau saat tab dibuka lagi; nama bulan/hari, awal pekan Windows, dan tampilan nyata belum teruji langsung di desktop pemilik (pratinjau offscreen saja).
 - Bluetooth LE: "putus" hanya melepas handle; ikon baterai Bluetooth bergantung pada data yang diberikan Windows.
 - Limusic dalam mode remote melapor status tidak stabil dan tidak selalu meneruskan perintah ke HP; wictop
   hanya menstabilkan tampilan (`Settle`), tidak bisa memperbaikinya.
 - Game borderless yang sedikit lebih kecil dari monitor utama, atau yang dilaporkan shell sebagai
-  Accepts/App, ditolak gerbang ABN(true) dan tidak menyembunyikan notch; `ABN(true)` yang datang saat fokus di
-  monitor lain ditolak/pending. Cek ulang hanya sampai 1,75 dtk setelah ABN.
+  Accepts/App, ditolak (gerbang ABN(true) dan jalur foreground memakai syarat `decide` yang sama) dan tidak
+  menyembunyikan notch. Gerbang ABN(true) hanya mengecek ulang sampai 1,75 dtk; game yang baru mengambil fokus
+  lebih lama (mis. Silver Palace) ditangkap jalur foreground saat ia menjadi jendela depan (belum teruji
+  langsung di game itu). Game yang tak pernah menjadi jendela depan dan tak mengirim ABN tidak terdeteksi;
+  `ABN(true)` saat fokus di monitor lain ditolak sampai jendelanya menjadi jendela depan.
 - Bar monitor kedua belum punya penanganan fullscreen sendiri (mengikuti flag yang sama; game fullscreen di
   monitor kedua tidak menyembunyikan apa pun di monitor utama, yang memang benar untuk notch).
 - Fullscreen: jendela fullscreen yang berganti HWND tanpa ABN(true) baru melepas flag; overlay besar tanpa
