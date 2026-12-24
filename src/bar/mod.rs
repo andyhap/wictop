@@ -1798,7 +1798,7 @@ impl Bar {
                 let spec = state.borrow_mut().spec();
                 (
                     spec,
-                    Some(2000),
+                    Some(panels::NC_TICK_MS),
                     Box::new(move |ev| state.borrow_mut().handle(ev)),
                 )
             }

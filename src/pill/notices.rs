@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -190,6 +190,19 @@ static SNAPSHOT: Mutex<NoticeSnapshot> = Mutex::new(NoticeSnapshot {
     items: Vec::new(),
 });
 
+/// Naik setiap `SNAPSHOT` berubah: Notification Center yang terbuka membandingkannya dengan versi
+/// terakhir yang ia lihat, sehingga daftar atau logo baru tampil segera tanpa menunggu refresh berkala.
+static SNAPSHOT_VERSION: AtomicU64 = AtomicU64::new(0);
+
+fn touch() {
+    SNAPSHOT_VERSION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Versi `SNAPSHOT` saat ini (lihat `touch`).
+pub fn snapshot_version() -> u64 {
+    SNAPSHOT_VERSION.load(Ordering::Relaxed)
+}
+
 /// Ambil salinan daftar notifikasi terbaru untuk Notification Center (tanpa memblokir UI).
 pub fn snapshot() -> NoticeSnapshot {
     SNAPSHOT.lock().map(|g| g.clone()).unwrap_or_default()
@@ -207,6 +220,7 @@ pub fn dismiss(id: u32) {
             .collect();
         with_dismissed(|d| keys.into_iter().for_each(|k| d.add(k)));
         g.items.retain(|n| n.id != id);
+        touch();
     }
     let _ = std::thread::Builder::new()
         .name("wictop-notif-dismiss".into())
@@ -240,6 +254,7 @@ pub fn clear_all() {
         ids = g.items.iter().map(|n| n.id).collect();
         with_dismissed(|d| g.items.iter().for_each(|n| d.add(n.key)));
         g.items.clear();
+        touch();
     }
     let _ = std::thread::Builder::new()
         .name("wictop-notif-clear".into())
@@ -318,12 +333,14 @@ impl Notices {
                 Ok(l) => {
                     if let Ok(mut g) = SNAPSHOT.lock() {
                         g.access = NoticeAccess::Allowed;
+                        touch();
                     }
                     l
                 }
                 Err(_) => {
                     if let Ok(mut g) = SNAPSHOT.lock() {
                         g.access = NoticeAccess::Denied;
+                        touch();
                     }
                     return;
                 }
@@ -377,6 +394,7 @@ impl Notices {
                     if let Ok(mut g) = SNAPSHOT.lock() {
                         g.access = NoticeAccess::Allowed;
                         g.items = items;
+                        touch();
                     }
                     let ids: HashSet<u32> = all.iter().filter_map(|n| n.Id().ok()).collect();
                     let newest = all

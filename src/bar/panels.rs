@@ -2216,6 +2216,22 @@ pub struct NotificationCenterPanel {
     close_ids: Vec<u32>,
     /// Tahoe/Golden Gate: modul kaca tanpa wadah (tanpa judul, "Clear" pill, gear Settings).
     liquid: bool,
+    /// Versi snapshot notifikasi yang terakhir dilihat panel dan kapan terakhir disegarkan penuh:
+    /// timer panel berdetak cepat, tetapi isi hanya dibangun ulang bila snapshot berubah (mis. logo
+    /// baru selesai dimuat) atau tiap `FULL_REFRESH_MS` (jam dan kalender di widget).
+    seen_version: u64,
+    last_full: std::time::Instant,
+}
+
+/// Selang tetap segar penuh untuk widget jam; timer panel sendiri lebih rapat (`NC_TICK_MS`).
+const NC_FULL_REFRESH_MS: u128 = 2000;
+/// Detak timer Notification Center; murah karena hanya membandingkan versi snapshot.
+pub const NC_TICK_MS: u32 = 300;
+
+/// Perlu membangun ulang isi Notification Center: snapshot berubah (daftar atau logo baru) atau sudah
+/// `NC_FULL_REFRESH_MS` sejak refresh penuh terakhir.
+fn nc_refresh_due(seen: u64, current: u64, elapsed_ms: u128) -> bool {
+    seen != current || elapsed_ms >= NC_FULL_REFRESH_MS
 }
 
 impl NotificationCenterPanel {
@@ -2225,8 +2241,12 @@ impl NotificationCenterPanel {
 
     pub fn new() -> Self {
         notices::want_logos();
+        // Versi dibaca SEBELUM snapshot: yang terbit di antaranya membuat panel menyegarkan diri lagi.
+        let seen_version = notices::snapshot_version();
         let mut s = Self {
             snap: notices::snapshot(),
+            seen_version,
+            last_full: std::time::Instant::now(),
             expanded_app: None,
             group_apps: Vec::new(),
             close_ids: Vec::new(),
@@ -2237,6 +2257,8 @@ impl NotificationCenterPanel {
     }
 
     pub fn refresh(&mut self) {
+        self.seen_version = notices::snapshot_version();
+        self.last_full = std::time::Instant::now();
         self.snap = notices::snapshot();
         self.rebuild_index();
     }
@@ -2397,6 +2419,13 @@ impl NotificationCenterPanel {
     pub fn handle(&mut self, ev: Event) -> Outcome {
         match ev {
             Event::Refresh => {
+                if !nc_refresh_due(
+                    self.seen_version,
+                    notices::snapshot_version(),
+                    self.last_full.elapsed().as_millis(),
+                ) {
+                    return Outcome::Keep;
+                }
                 self.refresh();
                 Outcome::Update(self.spec())
             }
@@ -2610,6 +2639,16 @@ mod relative_time_tests {
 mod tests {
     use super::*;
     use crate::menu::widgets;
+
+    /// Logo yang selesai dimuat tepat setelah panel dibuka (versi snapshot naik) harus tampil di
+    /// detak berikutnya, tidak menunggu refresh berkala; tanpa perubahan, isi tidak dibangun ulang.
+    #[test]
+    fn notification_center_refreshes_on_new_snapshot_or_after_two_seconds() {
+        assert!(nc_refresh_due(3, 4, 0), "snapshot baru (logo/daftar)");
+        assert!(!nc_refresh_due(4, 4, 0));
+        assert!(!nc_refresh_due(4, 4, NC_FULL_REFRESH_MS - 1));
+        assert!(nc_refresh_due(4, 4, NC_FULL_REFRESH_MS), "jam widget");
+    }
 
     #[test]
     fn battery_panel_layout_and_text() {
