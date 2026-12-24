@@ -1482,7 +1482,7 @@ impl Session {
 }
 
 /// Teks clipboard (CF_UNICODETEXT) atau None.
-fn read_clipboard_text() -> Option<String> {
+pub(crate) fn read_clipboard_text() -> Option<String> {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};

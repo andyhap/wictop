@@ -127,6 +127,46 @@ pub fn luminance(c: Rgb) -> f32 {
     (0.2126 * c.0 as f32 + 0.7152 * c.1 as f32 + 0.0722 * c.2 as f32) / 255.0
 }
 
+/// Luminans relatif WCAG 2.x (komponen sRGB dilinearkan), 0..1.
+pub fn wcag_luminance(c: Rgb) -> f32 {
+    let lin = |v: u8| {
+        let s = f32::from(v) / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
+}
+
+/// Rasio kontras WCAG antara dua warna (1..21).
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f32 {
+    let (la, lb) = (wcag_luminance(a), wcag_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Kontras putih minimum di atas aksen agar putih tetap dipakai (ambang elemen UI WCAG 3:1 dinaikkan
+/// sedikit); di bawahnya teks/ikon hitam. Condong ke putih karena itu tampilan Windows pada
+/// aksen biru biasa (kontras putih pada (0,120,215) = 4.5).
+const MIN_WHITE_CONTRAST: f32 = 3.5;
+
+/// Warna teks/ikon di atas latar `bg`: putih, kecuali bila kontras putih < `MIN_WHITE_CONTRAST`.
+pub fn text_on(bg: Rgb) -> Rgb {
+    if contrast_ratio(WHITE, bg) >= MIN_WHITE_CONTRAST {
+        WHITE
+    } else {
+        BLACK
+    }
+}
+
+/// Campur `top` (opasitas `alpha`) di atas `base`; dipakai memperkirakan latar sorotan menu.
+fn blend(top: Rgb, base: Rgb, alpha: f32) -> Rgb {
+    let a = alpha.clamp(0.0, 1.0);
+    let mix = |t: u8, b: u8| (f32::from(t) * a + f32::from(b) * (1.0 - a)).round() as u8;
+    Rgb(mix(top.0, base.0), mix(top.1, base.1), mix(top.2, base.2))
+}
+
 /// Slider "Glass transparency": di bawah 0.5 alpha dikali 0.25 + 1.5 t, di atasnya bergerak ke 1
 /// sebesar (t - 0.5) x 1.4 dari sisanya. "Reduce transparency" = minimal 0.97.
 pub fn glass_alpha(alpha: f32, transparency: f32, reduce: bool) -> f32 {
@@ -173,6 +213,8 @@ pub struct BarLook {
 
 const WHITE: Rgb = Rgb(255, 255, 255);
 const BLACK: Rgb = Rgb(0, 0, 0);
+/// Biru aksen bawaan panel (0.04, 0.52, 1.0).
+pub const BLUE_ACCENT: Rgb = Rgb(10, 133, 255);
 
 /// Resep material kaca untuk permukaan popup (menu dropdown, panel, Control Center).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -440,7 +482,12 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         separator,
         border: separator,
         highlight,
-        highlight_text: WHITE,
+        // Biru/kustom: putih seperti semula. Aksen Windows: putih/hitam menurut latar efektif
+        // (aksen dicampur ke warna kaca menu).
+        highlight_text: match menu.highlight {
+            Highlight::Accent => text_on(blend(highlight.0, tint.0, highlight.1)),
+            _ => WHITE,
+        },
         shadow,
     }
 }
@@ -514,7 +561,7 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         glass_alpha(tint.1, look.transparency, look.reduce_transparency),
     );
     let accent = match menu.highlight {
-        Highlight::Blue => Rgb(10, 133, 255), // (0.04, 0.52, 1.0)
+        Highlight::Blue => BLUE_ACCENT,
         Highlight::Accent => theme.accent,
         Highlight::Fixed(c) => c,
     };
@@ -529,7 +576,10 @@ pub fn panel_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: 
         separator: (ink, if dark { 0.12 } else { 0.10 }),
         hover: (ink, if dark { 0.10 } else { 0.07 }),
         accent,
-        accent_text: WHITE,
+        accent_text: match menu.highlight {
+            Highlight::Accent => text_on(accent),
+            _ => WHITE,
+        },
         border_outer: (BLACK, if dark { 0.45 } else { 0.12 }),
         border_inner: (
             WHITE,
@@ -742,6 +792,77 @@ mod tests {
         assert_eq!(light.hover, (BLACK, 0.07));
         assert_eq!(light.border_outer, (BLACK, 0.12));
         assert_eq!(light.border_inner, (WHITE, 0.50));
+    }
+
+    #[test]
+    fn text_on_accent_follows_contrast() {
+        // (aksen, teks yang diharapkan): gelap -> putih, terang -> hitam, tengah condong ke putih.
+        let table = [
+            (Rgb(0, 0, 0), WHITE),
+            (Rgb(10, 133, 255), WHITE),  // biru bawaan
+            (Rgb(0, 120, 215), WHITE),   // aksen Windows klasik (putih 4.5:1)
+            (Rgb(128, 128, 128), WHITE), // abu tengah (putih 3.95:1)
+            (Rgb(0, 153, 188), BLACK),   // teal terang (putih < 3.5:1)
+            (Rgb(150, 150, 150), BLACK), // abu lebih terang
+            (Rgb(255, 185, 0), BLACK),   // emas
+            (Rgb(255, 255, 255), BLACK),
+        ];
+        for (bg, want) in table {
+            assert_eq!(text_on(bg), want, "{bg:?}");
+        }
+        assert!(close(contrast_ratio(WHITE, BLACK), 21.0));
+        assert!(close(contrast_ratio(BLACK, BLACK), 1.0));
+        assert_eq!(blend(Rgb(200, 100, 0), Rgb(0, 0, 0), 0.5), Rgb(100, 50, 0));
+        assert_eq!(blend(Rgb(9, 9, 9), Rgb(0, 0, 0), 1.0), Rgb(9, 9, 9));
+    }
+
+    #[test]
+    fn accent_text_depends_only_on_the_accent_mode() {
+        let light_accent = Theme {
+            accent: Rgb(255, 185, 0),
+            ..Theme::default()
+        };
+        let pick = |h: Highlight| config::Menu {
+            highlight: h,
+            ..config::Menu::default()
+        };
+        // Windows Accent terang: teks hitam di panel dan di sorotan menu (terang: aksen utuh).
+        let panel = panel_look(
+            &light_accent,
+            &appearance(),
+            &pick(Highlight::Accent),
+            false,
+        );
+        assert_eq!((panel.accent, panel.accent_text), (Rgb(255, 185, 0), BLACK));
+        let light_menu = Theme {
+            dark: false,
+            ..light_accent
+        };
+        let menu = menu_look(&light_menu, &appearance(), &pick(Highlight::Accent), false);
+        assert_eq!(menu.highlight_text, BLACK);
+        // Aksen gelap: tetap putih.
+        let dark_accent = Theme {
+            accent: Rgb(0, 90, 158),
+            ..Theme::default()
+        };
+        let p2 = panel_look(&dark_accent, &appearance(), &pick(Highlight::Accent), false);
+        assert_eq!(p2.accent_text, WHITE);
+        // Biru bawaan dan warna kustom: selalu putih, walau warnanya terang.
+        for h in [Highlight::Blue, Highlight::Fixed(Rgb(255, 255, 0))] {
+            let p = panel_look(&light_accent, &appearance(), &pick(h), false);
+            let m = menu_look(&light_menu, &appearance(), &pick(h), false);
+            assert_eq!((p.accent_text, m.highlight_text), (WHITE, WHITE));
+        }
+        assert_eq!(
+            panel_look(
+                &Theme::default(),
+                &appearance(),
+                &pick(Highlight::Blue),
+                false
+            )
+            .accent,
+            BLUE_ACCENT
+        );
     }
 
     #[test]

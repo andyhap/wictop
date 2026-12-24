@@ -220,7 +220,7 @@ tanggal: `%a %d %b`). Dengan `clock = "bar"` seluruh format dipakai apa adanya.
 
 | Kunci | Tipe | Bawaan | Nilai sah | Settings | Keterangan |
 |---|---|---|---|---|---|
-| `highlight` | teks | `"blue"` | `"blue"`, `"accent"`, `"#RRGGBB"` | tidak | warna sorotan baris |
+| `highlight` | teks | `"blue"` | `"blue"`, `"accent"`, `"#RRGGBB"` | ya | warna aksen: sorotan menu dan panel (toggle, slider, ikon aktif). Settings > Appearance > Accent Color: Blue / Windows Accent / Custom (kolom kode heksa; hanya kode sah disimpan). `"accent"` memilih teks/ikon di atas aksen putih atau hitam otomatis |
 | `blur` | bool | true | | ya | false = lapisan warna saja |
 | `shadow` | bool | true | | ya | |
 | `radius` | angka | 6.0 | | tidak | radius kartu |

@@ -27,8 +27,8 @@ ke `%TEMP%` Windows (dari WSL: `/mnt/c/Users/<pengguna>/AppData/Local/Temp/`). J
 ./build.sh test --release render_settings_pages -- --ignored
 ```
 
-Contoh: `render_settings_pages`, `render_look_previews`, `render_scroll_cached` (Settings);
-`render_theme_menus`, `render_theme_notifications`, `render_theme_control_center`, `render_wifi_states`,
+Contoh: `render_settings_pages`, `render_accent_rows`, `render_look_previews`, `render_scroll_cached` (Settings);
+`render_theme_menus`, `render_theme_notifications`, `render_theme_control_center`, `render_accent_choices`, `render_wifi_states`,
 `render_bt_states`, `render_cc1_*`, `render_anim2_filmstrips` (`bar/panels/preview.rs`); `render_hello_frames`
 (`hello.rs`); tes pill di `pill/draw.rs`. Variabel: `WICTOP_PREVIEW_TAG` (awalan nama berkas) dan
 `WICTOP_PREVIEW_W` (lebar) di `settings.rs`. Catatan: variabel lingkungan dari WSL **tidak diteruskan** ke

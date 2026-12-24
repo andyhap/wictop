@@ -12,6 +12,22 @@ menggeser keburaman; `reduce_transparency` membuat lapisan minimal 97%. Bila tra
 penghemat energi aktif → warna polos; kontras tinggi → warna sistem. `color`/`opacity` tetap menggantikan
 warna otomatis.
 
+## Aksen dan teks di atasnya
+
+`[menu] highlight` menentukan aksen panel (`PanelLook.accent`: toggle, slider, ikon aktif) dan sorotan menu:
+`"blue"` = `theme::BLUE_ACCENT` (10,133,255; menu: biru per mode), `"accent"` = warna aksen Windows
+(`Theme.accent`, registri DWM `AccentColor`), `"#RRGGBB"` = warna sendiri. Dapat diubah di Settings
+(Appearance > Accent Color; [settings.md](settings.md#warna-aksen-halaman-appearance-grup-accent)).
+
+Warna teks/ikon di atas aksen (`PanelLook.accent_text`, `MenuLook.highlight_text`): **putih** untuk Blue dan
+Custom (tidak berubah), dan untuk **Windows Accent** dipilih otomatis oleh `theme::text_on`: putih bila kontras
+WCAG putih terhadap aksen >= 3.5:1 (`MIN_WHITE_CONTRAST`, ~luminans relatif <= 0.25), selain itu hitam. Condong
+ke putih karena itu tampilan sekarang (aksen Windows klasik (0,120,215) = putih 4.5:1); abu (128,128,128) putih,
+(150,150,150) hitam, emas (255,185,0) hitam. Sorotan menu dengan aksen Windows menilai warna efektif: aksen
+dicampur ke warna kaca menu dengan opasitas sorotan (mode gelap 0.72). Kenop toggle panel yang aktif memakai
+`accent_text` (putih bila Blue/Custom). Batas: kaca Tahoe/Golden Gate menggambar simbol aktif berwarna aksen di
+atas lingkaran putih, jadi aksen sangat terang (emas) kontrasnya rendah di sana; tidak diubah.
+
 ## Tiga gaya (`[appearance] look`)
 
 | Gaya | `GlassMaterial` | Bahan popup (`menu/liquid.rs::Recipe`) | Bar |
@@ -38,7 +54,8 @@ dicek berkala, sehingga slideshow wallpaper bisa terlewat sampai pengumuman beri
 
 ## Tes
 
-`theme.rs` (resep warna per keadaan), `liquid.rs`, pratinjau `bar/panels/preview.rs` (`render_theme_*`;
+`theme.rs` (resep warna per keadaan, tabel teks di atas aksen gelap/terang/tengah, `accent_text` per mode),
+`liquid.rs`, pratinjau `bar/panels/preview.rs` (`render_theme_*`, `render_accent_choices`;
 perhatikan bahwa render WIC tidak punya blur/saturasi backdrop DWM, jadi pratinjau hanya menyerupai).
 
 ## Teks sekunder panel (kontras)

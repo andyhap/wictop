@@ -2,6 +2,8 @@
 //! (compose/parse murni), dan deteksi "Custom" bila nilai config tidak cocok dengan preset.
 //! Tanpa Win32 sehingga seluruhnya bisa diuji.
 
+use crate::config::{Highlight, Rgb};
+
 /// Satu opsi Cycle: label di tombol dan nilai TOML yang ditulis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Opt {
@@ -139,6 +141,189 @@ impl ClockFmt {
     }
 }
 
+/// Hasil menilai teks kode warna yang sedang diketik.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HexStatus {
+    /// Kode lengkap dan sah.
+    Valid(Rgb),
+    /// Baru sebagian: hanya digit heksa, kurang dari 6 (belum galat saat masih diketik).
+    Partial,
+    /// Karakter bukan heksa, atau terlalu panjang.
+    Invalid,
+}
+
+/// Menilai `#RRGGBB` secara toleran: spasi di tepi dibuang, '#' boleh tidak ada, huruf besar/kecil sama.
+pub fn hex_status(text: &str) -> HexStatus {
+    let t = text.trim();
+    let digits = t.strip_prefix('#').unwrap_or(t);
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) || digits.len() > 6 {
+        return HexStatus::Invalid;
+    }
+    if digits.len() < 6 {
+        return HexStatus::Partial;
+    }
+    match u32::from_str_radix(digits, 16) {
+        Ok(n) => HexStatus::Valid(Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)),
+        Err(_) => HexStatus::Invalid,
+    }
+}
+
+/// Warna dari teks kode heksa; `None` bila belum lengkap atau tak sah.
+pub fn parse_hex(text: &str) -> Option<Rgb> {
+    match hex_status(text) {
+        HexStatus::Valid(c) => Some(c),
+        _ => None,
+    }
+}
+
+/// "#RRGGBB" huruf besar.
+pub fn hex_string(c: Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
+}
+
+/// Panjang maksimum ketikan/tempelan kolom kode warna (cukup untuk "#RRGGBB" plus sedikit salah ketik).
+pub const HEX_MAX_CHARS: usize = 12;
+
+/// Keadaan ketikan kolom kode warna (hanya ada saat kolom sedang diedit). Murni: tanpa Win32.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HexEdit {
+    pub buf: String,
+    /// Isi terpilih semua: karakter pertama/Backspace menggantinya.
+    pub selected: bool,
+    /// Enter pada kode yang belum lengkap: tampilkan galat sampai diketik lagi.
+    pub bad: bool,
+}
+
+impl HexEdit {
+    /// Mulai dari kode sekarang, terpilih semua.
+    pub fn new(current: &str) -> Self {
+        Self {
+            buf: current.to_string(),
+            selected: true,
+            bad: false,
+        }
+    }
+
+    pub fn status(&self) -> HexStatus {
+        hex_status(&self.buf)
+    }
+
+    /// Indikator galat: kode tak sah, atau Enter pada kode yang belum lengkap.
+    pub fn error(&self) -> bool {
+        self.bad || self.status() == HexStatus::Invalid
+    }
+
+    /// Karakter diketik. Kontrol dan spasi diabaikan (Enter/Spasi yang memulai edit juga mengirim
+    /// karakter); true bila isi berubah.
+    pub fn type_char(&mut self, ch: char) -> bool {
+        if ch.is_control() || ch == ' ' {
+            return false;
+        }
+        if self.selected {
+            self.buf.clear();
+            self.selected = false;
+        }
+        if self.buf.chars().count() >= HEX_MAX_CHARS {
+            return false;
+        }
+        self.buf.push(ch);
+        self.bad = false;
+        true
+    }
+
+    /// Backspace: isi terpilih terhapus semua, selain itu satu karakter.
+    pub fn backspace(&mut self) {
+        if self.selected {
+            self.buf.clear();
+        } else {
+            self.buf.pop();
+        }
+        self.selected = false;
+        self.bad = false;
+    }
+
+    /// Delete: kosongkan isi.
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.selected = false;
+        self.bad = false;
+    }
+
+    /// Tempel: baris pertama saja, spasi tepi dibuang, dipotong ke `HEX_MAX_CHARS`; mengganti isi.
+    pub fn paste(&mut self, text: &str) {
+        let line = text.lines().next().unwrap_or("").trim();
+        self.buf = line.chars().take(HEX_MAX_CHARS).collect();
+        self.selected = false;
+        self.bad = false;
+    }
+
+    /// Enter: true = kode sah, edit selesai; kode belum lengkap menyalakan indikator galat.
+    pub fn enter(&mut self) -> bool {
+        match self.status() {
+            HexStatus::Valid(_) => true,
+            HexStatus::Partial => {
+                self.bad = true;
+                false
+            }
+            HexStatus::Invalid => false,
+        }
+    }
+}
+
+/// Pilihan baris "Accent Color" di Settings; dipetakan ke `[menu] highlight`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccentChoice {
+    Blue,
+    Windows,
+    Custom,
+}
+
+impl AccentChoice {
+    /// Pilihan yang sesuai nilai config (`Fixed(_)` = Custom).
+    pub fn of(h: Highlight) -> Self {
+        match h {
+            Highlight::Blue => Self::Blue,
+            Highlight::Accent => Self::Windows,
+            Highlight::Fixed(_) => Self::Custom,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Blue => "Blue",
+            Self::Windows => "Windows Accent",
+            Self::Custom => "Custom",
+        }
+    }
+
+    /// Urutan klik: Blue -> Windows Accent -> Custom -> Blue.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Blue => Self::Windows,
+            Self::Windows => Self::Custom,
+            Self::Custom => Self::Blue,
+        }
+    }
+}
+
+/// Warna efektif sekarang; jadi nilai awal saat pindah ke Custom (tampilan tidak berubah dulu).
+pub fn custom_seed(h: Highlight, windows: Rgb) -> Rgb {
+    match h {
+        Highlight::Blue => crate::theme::BLUE_ACCENT,
+        Highlight::Accent => windows,
+        Highlight::Fixed(c) => c,
+    }
+}
+
+/// Nilai TOML (dengan kutip) untuk pilihan `to`; `seed` hanya dipakai oleh Custom.
+pub fn accent_toml(to: AccentChoice, seed: Rgb) -> String {
+    match to {
+        AccentChoice::Blue => "\"blue\"".to_string(),
+        AccentChoice::Windows => "\"accent\"".to_string(),
+        AccentChoice::Custom => format!("\"{}\"", hex_string(seed)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +439,146 @@ mod tests {
         );
         assert_eq!(index_of_num(BAR_HEIGHT, f64::from(c.bar.height)), Some(0));
         assert_eq!(index_of_num(TEXT_SIZE, 14.0), None);
+    }
+
+    #[test]
+    fn hex_input_is_parsed_leniently() {
+        let red = Some(Rgb(255, 0, 0));
+        for ok in [
+            "#FF0000",
+            "ff0000",
+            " #ff0000 ",
+            "#Ff0000",
+            "FF0000\n",
+            "\t#fF0000",
+        ] {
+            assert_eq!(parse_hex(ok), red, "{ok:?}");
+        }
+        assert_eq!(parse_hex("#0A85FF"), Some(Rgb(10, 133, 255)));
+        assert_eq!(parse_hex("#000000"), Some(Rgb(0, 0, 0)));
+        // Belum lengkap bukan galat; tak sah atau kepanjangan galat.
+        for partial in ["", "#", "#F", "#FF000", "ff00"] {
+            assert_eq!(hex_status(partial), HexStatus::Partial, "{partial:?}");
+            assert_eq!(parse_hex(partial), None);
+        }
+        for bad in [
+            "#GG0000", "#FF00000", "red", "#FF 000", "##FF0000", "#12345G", "#ff00ff1",
+        ] {
+            assert_eq!(hex_status(bad), HexStatus::Invalid, "{bad:?}");
+            assert_eq!(parse_hex(bad), None);
+        }
+        // Tidak panik pada Unicode.
+        assert_eq!(hex_status("#ÿÿÿÿÿÿ"), HexStatus::Invalid);
+        assert_eq!(hex_string(Rgb(10, 133, 255)), "#0A85FF");
+        assert_eq!(hex_string(Rgb(0, 0, 0)), "#000000");
+    }
+
+    #[test]
+    fn accent_choice_maps_config_both_ways() {
+        let cases = [
+            ("blue", AccentChoice::Blue),
+            ("accent", AccentChoice::Windows),
+            ("#FF7A00", AccentChoice::Custom),
+            ("#ff7a00", AccentChoice::Custom),
+        ];
+        for (v, want) in cases {
+            let c = Config::parse(&format!("[menu]\nhighlight = \"{v}\"\n")).unwrap();
+            assert_eq!(AccentChoice::of(c.menu.highlight), want, "{v}");
+        }
+        assert_eq!(
+            AccentChoice::of(Config::default().menu.highlight),
+            AccentChoice::Blue
+        );
+        // Siklus tertutup dan tiap nilai yang ditulis diterima config.
+        let seed = Rgb(255, 122, 0);
+        let mut c = AccentChoice::Blue;
+        for _ in 0..3 {
+            let to = c.next();
+            let src = format!("[menu]\nhighlight = {}\n", accent_toml(to, seed));
+            let parsed = Config::parse(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            assert_eq!(AccentChoice::of(parsed.menu.highlight), to);
+            c = to;
+        }
+        assert_eq!(c, AccentChoice::Blue);
+        assert_eq!(accent_toml(AccentChoice::Blue, seed), "\"blue\"");
+        assert_eq!(accent_toml(AccentChoice::Windows, seed), "\"accent\"");
+        assert_eq!(accent_toml(AccentChoice::Custom, seed), "\"#FF7A00\"");
+        assert_eq!(
+            [
+                AccentChoice::Blue,
+                AccentChoice::Windows,
+                AccentChoice::Custom
+            ]
+            .map(|a| a.label()),
+            ["Blue", "Windows Accent", "Custom"]
+        );
+    }
+
+    #[test]
+    fn custom_starts_from_the_current_colour() {
+        let win = Rgb(0, 120, 215);
+        assert_eq!(custom_seed(Highlight::Blue, win), crate::theme::BLUE_ACCENT);
+        assert_eq!(custom_seed(Highlight::Accent, win), win);
+        assert_eq!(
+            custom_seed(Highlight::Fixed(Rgb(1, 2, 3)), win),
+            Rgb(1, 2, 3)
+        );
+    }
+
+    #[test]
+    fn hex_edit_types_replaces_and_validates() {
+        let mut e = HexEdit::new("#0A85FF");
+        assert!(e.selected && !e.error());
+        // Ketikan pertama mengganti isi terpilih; kontrol dan spasi diabaikan.
+        assert!(!e.type_char('\r') && !e.type_char(' ') && !e.type_char('\u{16}'));
+        assert_eq!(e.buf, "#0A85FF");
+        for ch in "#ff7a0".chars() {
+            assert!(e.type_char(ch));
+        }
+        assert_eq!(e.buf, "#ff7a0");
+        assert_eq!((e.status(), e.error()), (HexStatus::Partial, false));
+        // Enter pada kode belum lengkap: galat sampai diketik lagi, tidak selesai.
+        assert!(!e.enter() && e.error());
+        assert!(e.type_char('0'));
+        assert!(!e.error());
+        assert_eq!(e.status(), HexStatus::Valid(Rgb(255, 122, 0)));
+        assert!(e.enter());
+        // Karakter salah/terlalu panjang: galat, bukan Valid.
+        assert!(e.type_char('1'));
+        assert_eq!((e.status(), e.error()), (HexStatus::Invalid, true));
+        e.backspace();
+        assert!(!e.error());
+        let mut g = HexEdit::new("");
+        for ch in "zz".chars() {
+            g.type_char(ch);
+        }
+        assert!(g.error());
+    }
+
+    #[test]
+    fn hex_edit_backspace_clear_paste_and_cap() {
+        let mut e = HexEdit::new("#0A85FF");
+        e.backspace(); // terpilih: kosong sekaligus
+        assert_eq!((e.buf.as_str(), e.selected), ("", false));
+        e.type_char('a');
+        e.type_char('b');
+        e.backspace();
+        assert_eq!(e.buf, "a");
+        e.clear();
+        assert_eq!(e.buf, "");
+        e.paste("  #FF7A00 \nbaris kedua");
+        assert_eq!(e.buf, "#FF7A00");
+        assert_eq!(e.status(), HexStatus::Valid(Rgb(255, 122, 0)));
+        e.paste(&"f".repeat(100));
+        assert_eq!(e.buf.chars().count(), HEX_MAX_CHARS);
+        assert_eq!(e.status(), HexStatus::Invalid);
+        // Batas panjang: karakter lebih ditolak, tidak panik pada Unicode.
+        let mut u = HexEdit::new("x");
+        for _ in 0..30 {
+            u.type_char('é');
+        }
+        assert_eq!(u.buf.chars().count(), HEX_MAX_CHARS);
+        u.paste("");
+        assert_eq!(u.buf, "");
     }
 }

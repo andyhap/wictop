@@ -16,7 +16,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use super::{ControlCenterPanel, NotificationCenterPanel};
 use crate::bar::panels::FocusMode;
-use crate::config::{Appearance, LookStyle, Menu as MenuCfg, Rgb};
+use crate::config::{Appearance, Highlight, LookStyle, Menu as MenuCfg, Rgb};
 use crate::menu::model::{self, Menu, Row};
 use crate::menu::panel::Event;
 use crate::menu::widgets::{self, CcConnRow, CcMedia, CcSmallTile, PanelCard, PanelSpec, Widget};
@@ -40,6 +40,26 @@ fn sys(dark: bool) -> Theme {
         transparency: true,
         contrast: None,
         accent: Rgb(0, 120, 215),
+    }
+}
+
+thread_local! {
+    /// Pilihan aksen untuk pratinjau (warna `[menu] highlight`, aksen Windows). Bawaan = Blue.
+    static ACCENT: std::cell::Cell<(Highlight, Rgb)> =
+        const { std::cell::Cell::new((Highlight::Blue, Rgb(0, 120, 215))) };
+}
+
+fn menu_cfg() -> MenuCfg {
+    MenuCfg {
+        highlight: ACCENT.get().0,
+        ..MenuCfg::default()
+    }
+}
+
+fn accent_theme(dark: bool) -> Theme {
+    Theme {
+        accent: ACCENT.get().1,
+        ..sys(dark)
     }
 }
 
@@ -205,7 +225,7 @@ fn draw_card_with(
     floating: bool,
     scale: f32,
 ) {
-    let mut pl = panel_look(&sys(dark), &appearance(look), &MenuCfg::default(), false);
+    let mut pl = panel_look(&accent_theme(dark), &appearance(look), &menu_cfg(), false);
     pl.floating = floating && pl.glass != crate::theme::GlassMaterial::Classic;
     spec.radius = crate::menu::panel::effective_radius(spec.radius, panel_min_radius(look));
     let fonts = widgets::PanelFonts::new("Segoe UI", 13.0).expect("font");
@@ -294,9 +314,9 @@ fn render_theme_menus() {
         );
         let (cw, ch) = (300.0 + 2.0 * MARGIN, 270.0 + 2.0 * MARGIN);
         grid(&name, dark, (cw, ch), |dc, look| {
-            let cfg = MenuCfg::default();
+            let cfg = menu_cfg();
             let m = crate::bar::metrics(&cfg, look);
-            let ml = menu_look(&sys(dark), &appearance(look), &cfg, false);
+            let ml = menu_look(&accent_theme(dark), &appearance(look), &cfg, false);
             let fonts = draw::Fonts::new("Segoe UI", &m).expect("font");
             let menu = edit_menu();
             let lay = model::layout(&menu, &m, &|t, f| fonts.measure(t, f));
@@ -319,6 +339,68 @@ fn render_theme_menus() {
             }
         });
     }
+}
+
+/// Pilihan warna aksen (Blue, Windows Accent gelap/terang, Custom): menu Edit dan Pusat Kontrol, gelap
+/// dan terang. Berkas `accent1-<menu|cc>-<kasus>-<gelap|terang>.png` di %TEMP%.
+#[test]
+#[ignore]
+fn render_accent_choices() {
+    let cases: [(&str, Highlight, Rgb); 4] = [
+        ("blue", Highlight::Blue, Rgb(0, 120, 215)),
+        ("windows-blue", Highlight::Accent, Rgb(0, 120, 215)),
+        ("windows-gold", Highlight::Accent, Rgb(255, 185, 0)),
+        (
+            "custom-orange",
+            Highlight::Fixed(Rgb(255, 122, 0)),
+            Rgb(0, 120, 215),
+        ),
+    ];
+    let h = spec_height(&cc_spec(LookStyle::Tahoe));
+    for (name, highlight, windows) in cases {
+        ACCENT.set((highlight, windows));
+        for dark in [true, false] {
+            let tone = if dark { "dark" } else { "light" };
+            grid(
+                &format!("accent1-cc-{name}-{tone}.png"),
+                dark,
+                (cc_spec(LookStyle::Tahoe).width + 2.0 * MARGIN, h),
+                |dc, look| draw_spec(dc, cc_spec(look), look, dark),
+            );
+            let (cw, ch) = (300.0 + 2.0 * MARGIN, 270.0 + 2.0 * MARGIN);
+            grid(
+                &format!("accent1-menu-{name}-{tone}.png"),
+                dark,
+                (cw, ch),
+                |dc, look| {
+                    let cfg = menu_cfg();
+                    let m = crate::bar::metrics(&cfg, look);
+                    let ml = menu_look(&accent_theme(dark), &appearance(look), &cfg, false);
+                    let fonts = draw::Fonts::new("Segoe UI", &m).expect("font");
+                    let menu = edit_menu();
+                    let lay = model::layout(&menu, &m, &|t, f| fonts.measure(t, f));
+                    let card = draw::Card {
+                        menu: &menu,
+                        layout: &lay,
+                        hover: Some(4),
+                        offset: 0.0,
+                        view: lay.height,
+                        look: &ml,
+                        metrics: &m,
+                        scale: 1.0,
+                    };
+                    unsafe {
+                        let mut base = Matrix3x2::default();
+                        dc.GetTransform(&mut base);
+                        dc.SetTransform(&(base * Matrix3x2::translation(20.0, 10.0)));
+                        draw::card(dc, &fonts, &card).expect("card");
+                        dc.SetTransform(&base);
+                    }
+                },
+            );
+        }
+    }
+    ACCENT.set((Highlight::Blue, Rgb(0, 120, 215)));
 }
 
 #[test]

@@ -3826,7 +3826,15 @@ unsafe fn draw_toggle(
     let knob_r = r - 2.0;
     let kx = if on { x + TOGGLE_W - r } else { x + r };
     let ky = y + r;
-    pen.set((Rgb(255, 255, 255), 1.0));
+    // Kenop di atas aksen terang (aksen Windows) memakai warna teks aksen; selain itu putih seperti semula.
+    pen.set((
+        if on {
+            look.accent_text
+        } else {
+            Rgb(255, 255, 255)
+        },
+        1.0,
+    ));
     pen.circle(kx, ky, knob_r);
 }
 

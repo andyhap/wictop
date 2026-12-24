@@ -8,13 +8,15 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
 - **Halaman** (`enum Page`, `PAGES`): Menu Bar, Dynamic Island, Appearance, Layout & Clock, General.
   `groups_for(config, page, autostart_on)` mengembalikan `Vec<SettingGroup { header, rows }>`; header
   grup mis. `MENU BAR ITEMS`, `BEHAVIOR`, `SYSTEM STATS`, `STYLE`, `ALERTS`, `LYRICS`, `ISLAND TABS`,
-  `STYLE & GLASS`, `MENU BAR`, `CLOCK`, `TEXT`, `WEATHER`, `GENERAL`.
+  `STYLE & GLASS`, `ACCENT`, `MENU BAR`, `CLOCK`, `TEXT`, `WEATHER`, `GENERAL`.
 - **Jenis kontrol** (`enum Control`): `Toggle { on, section, key }`, `Cycle { label, next_toml, section, key }`,
   `Choice { label, id, writes }` (pilihan bernilai dinamis; satu klik bisa menulis beberapa kunci sekaligus),
-  `Autostart`, `OpenConfig`, `LookPicker` (tiga kartu pratinjau gaya).
+  `Autostart`, `OpenConfig`, `LookPicker` (tiga kartu pratinjau gaya), `AccentMode` (tombol siklus warna
+  aksen), `HexField` (kolom kode warna).
 - `settings_opts.rs` (murni, tanpa Win32): tabel opsi bertipe (`INPUT_LABEL`, `TEXT_SIZE`, `TRANSPARENCY`,
   `POWER_TIMEOUT`, `GREETING_MS`, `BAR_HEIGHT`), pencocokan nilai (`index_of_num`, `index_of_str`), dan
-  `ClockFmt` (compose/parse format jam, deteksi "Custom" bila tidak cocok preset).
+  `ClockFmt` (compose/parse format jam, deteksi "Custom" bila tidak cocok preset), serta logika warna aksen:
+  `hex_status`/`parse_hex`/`hex_string`, `AccentChoice`, `custom_seed`/`accent_toml`, `HexEdit` (ketikan kolom).
 
 ## Alur simpan dan terapkan
 
@@ -27,6 +29,28 @@ Tes tidak menulis ke config sungguhan.
 Baris "AI Assistant" (Menu Bar) mengatur ikon robot AI di bar; kuncinya tetap `items.search`. Grup "AI USAGE"
 (Enable, Show in Menu Bar) menulis `[ai] enabled`/`show_in_bar`; kalimat privasi "Reads local logs only. Nothing is
 sent anywhere." ada di subjudul Enable (tidak ada kontrol info terpisah). Anggaran tinggi halaman Menu Bar 1760.
+
+## Warna aksen (halaman Appearance, grup `ACCENT`)
+
+Baris "Accent Color" = tombol siklus **Blue → Windows Accent → Custom → Blue**, memetakan `[menu] highlight`
+(`"blue"` / `"accent"` / `"#RRGGBB"`; `AccentChoice::of` menurunkan pilihan dari config, `Fixed(_)` = Custom).
+Pindah ke Custom dimulai dari warna yang sedang tampil (`custom_seed`: biru bawaan atau aksen Windows dari
+`theme::read`), jadi tampilan tidak berubah saat pindah, dan config selalu berisi kode sah. Baris "Custom Color"
+(kolom `HexField` + kotak pratinjau warna) hanya ada saat Custom.
+
+Mengedit kolom: klik baris (atau Tab lalu Enter/Spasi) mulai mengedit dengan isi terpilih semua; ketikan pertama
+menggantinya. Terima `#RRGGBB`, tanpa `#`, huruf besar/kecil, spasi tepi dibuang (`hex_status`). **Kode sah
+disimpan langsung** lewat `write_and_reload` yang sama dengan sakelar lain begitu lengkap (6 digit); kode belum
+lengkap tidak diberi galat sambil diketik, kode tak sah (karakter bukan heksa, kelebihan digit) atau Enter pada
+kode belum lengkap menyalakan indikator galat (tepi dan teks merah `tokens::DANGER`) dan **tidak menulis apa
+pun**. Ctrl+V menempel (baris pertama), Backspace/Delete menghapus, Ctrl+A memilih semua, Enter selesai (bila
+sah), Esc membatalkan edit (tidak menutup jendela), klik di tempat lain/Tab mengakhiri edit dan membuang
+ketikan yang belum sah. Kursor statis (tanpa timer kedip). Status ketikan (`HexEdit`) murni dan diuji;
+`WM_CHAR` hanya meneruskan karakter ke sana.
+
+Nilai config yang tak dikenali (`"purple"`, `"#12345"`) membuat `Config::load` gagal dengan pesan galat seperti
+biasa; baris Settings tidak pernah menerima nilai itu, jadi tidak ada jalur crash baru. Teks di atas aksen:
+lihat [tema.md](tema.md#aksen-dan-teks-di-atasnya).
 
 ## Dialog About (`src/about.rs`)
 
@@ -67,5 +91,6 @@ disimpan di config lokal dan tidak dicatat di log.
 ## Tes
 
 `update_toml_key` (kunci/bagian ada/tidak ada, komentar terjaga), tabel opsi dan `ClockFmt`, teks UI,
-anggaran tinggi. Render halaman: `render_settings_pages`, `render_look_previews`, `render_scroll_cached`
+anggaran tinggi, warna aksen (parse heksa toleran, `AccentChoice` config<->pilihan, `HexEdit`, baris menurut
+config). Render halaman: `render_settings_pages`, `render_accent_rows`, `render_look_previews`, `render_scroll_cached`
 (`--ignored`; lihat [../pengembangan.md](../pengembangan.md)).

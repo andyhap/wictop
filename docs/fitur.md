@@ -48,6 +48,10 @@ menu, `reduce_transparency` membuatnya hampir pekat. Kalau transparansi Windows 
 penghemat energi aktif, bar dan menu jadi warna polos; kontras tinggi memakai warna sistem.
 `color`/`opacity` lama ("#RRGGBB") tetap berlaku dan menggantikan warna otomatis.
 
+Warna aksen (toggle, slider, ikon aktif panel, sorotan menu) dipilih di Settings > Appearance > Accent Color
+(`[menu] highlight`): Blue (bawaan), Windows Accent (teks di atasnya putih atau hitam otomatis menurut
+kecerahan aksen), atau Custom (kode `#RRGGBB`, berlaku langsung).
+
 Gaya visual (`[appearance] look`) menentukan seluruh tampilan, tiga pilihan yang langsung berbeda:
 
 - `"sequoia"` (bawaan): acrylic DWM polos, tepi ganda tipis, radius kecil.

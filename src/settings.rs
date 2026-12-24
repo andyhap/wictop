@@ -30,21 +30,23 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-    VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    VIRTUAL_KEY, VK_A, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
+    VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::autostart;
 use crate::config::{
-    Backdrop, ClockPlace, Config, FocusVisibility, InputLabel, LookStyle, PillStyle, Rgb, TempUnit,
-    Theme as CfgTheme, TrayMode,
+    Backdrop, ClockPlace, Config, FocusVisibility, Highlight, InputLabel, LookStyle, PillStyle,
+    Rgb, TempUnit, Theme as CfgTheme, TrayMode,
 };
 use crate::frame;
 use crate::pill::spring::Spring;
 use crate::render::{color, font_family, Canvas, Gpu};
-use crate::settings_opts::{self as opts, ClockFmt, DateFmt, Opt};
+use crate::settings_opts::{
+    self as opts, AccentChoice, ClockFmt, DateFmt, HexEdit, HexStatus, Opt,
+};
 use crate::system;
 use crate::theme;
 use crate::ui_util::{rect, rounded};
@@ -88,6 +90,10 @@ const LOOKS: [(LookStyle, &str, &str); 3] = [
     (LookStyle::Tahoe, "Tahoe", "Clear liquid glass"),
     (LookStyle::GoldenGate, "Golden Gate", "Soft milky glass"),
 ];
+/// Kolom kode warna: lebar kolom, diameter kotak pratinjau warna, dan lebar ruang kotak itu (+ jarak).
+const HEX_W: f32 = 92.0;
+const HEX_SWATCH_D: f32 = 18.0;
+const HEX_SWATCH_W: f32 = HEX_SWATCH_D + S2;
 const TOGGLE_W: f32 = 40.0;
 const TOGGLE_H: f32 = 24.0;
 
@@ -154,6 +160,20 @@ enum Control {
     /// Tiga kartu pratinjau gaya visual; klik kartu memilih gaya itu.
     LookPicker {
         current: LookStyle,
+    },
+    /// Warna aksen: tombol siklus Blue -> Windows Accent -> Custom (menulis `[menu] highlight`).
+    AccentMode {
+        current: AccentChoice,
+    },
+    /// Kolom kode warna `#RRGGBB` (hanya saat Custom). `text` = isi (config, atau ketikan bila `editing`),
+    /// `selected` = isi terpilih semua (ketikan pertama menggantinya), `error` = indikator galat,
+    /// `swatch` = warna yang ditampilkan di kotak pratinjau.
+    HexField {
+        text: String,
+        editing: bool,
+        selected: bool,
+        error: bool,
+        swatch: Rgb,
     },
 }
 
@@ -332,6 +352,8 @@ struct State {
     pulses: HashMap<String, f32>,
     animating: bool,
     last_tick: f64,
+    /// Ketikan kolom kode warna aksen; `None` bila tidak sedang mengedit.
+    edit: Option<HexEdit>,
 }
 
 thread_local! {
@@ -468,6 +490,7 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
         pulses: HashMap::new(),
         animating: false,
         last_tick: 0.0,
+        edit: None,
     }));
     WINDOW.with(|w| {
         if let Ok(mut slot) = w.try_borrow_mut() {
@@ -534,7 +557,105 @@ impl State {
     }
 
     fn build_groups(&self) -> Vec<SettingGroup> {
-        groups_for(&self.config, self.page, autostart::enabled())
+        let mut groups = groups_for(&self.config, self.page, autostart::enabled());
+        if let Some(ed) = &self.edit {
+            apply_edit(&mut groups, ed);
+        }
+        groups
+    }
+
+    /// Mulai mengedit kolom kode warna (isi awal = warna sekarang, terpilih semua).
+    fn begin_edit(&mut self, current: &str) {
+        if self.edit.is_none() {
+            self.edit = Some(HexEdit::new(current));
+            self.refresh_groups();
+        }
+    }
+
+    /// Akhiri pengeditan; ketikan yang belum sah dibuang (config tidak pernah berisi kode tak sah).
+    fn end_edit(&mut self) {
+        if self.edit.take().is_some() {
+            self.refresh_groups();
+        }
+    }
+
+    /// Isi kolom berubah: kode sah langsung disimpan lewat jalur simpan + reload biasa, selain itu
+    /// hanya indikator yang diperbarui (tanpa menulis apa pun).
+    fn edit_changed(&mut self) {
+        let Some(ed) = self.edit.as_ref() else {
+            return;
+        };
+        if let Some(c) = opts::parse_hex(&ed.buf) {
+            if self.config.menu.highlight != Highlight::Fixed(c) {
+                let value = format!("\"{}\"", opts::hex_string(c));
+                self.write_and_reload("menu", "highlight", &value);
+                return;
+            }
+        }
+        self.refresh_groups();
+        self.paint();
+    }
+
+    /// Karakter diketik (WM_CHAR).
+    fn edit_char(&mut self, ch: char) {
+        if self.edit.as_mut().is_some_and(|ed| ed.type_char(ch)) {
+            self.edit_changed();
+        }
+    }
+
+    /// Tombol saat mengedit; true = sudah ditangani. Tab mengakhiri edit lalu diteruskan.
+    fn edit_key(&mut self, vk: VIRTUAL_KEY, ctrl: bool) -> bool {
+        if self.edit.is_none() {
+            return false;
+        }
+        match vk {
+            VK_ESCAPE => {
+                self.end_edit();
+                self.paint();
+            }
+            VK_RETURN => {
+                // Kode sah sudah tersimpan saat lengkap: edit selesai. Selain itu tetap mengedit.
+                if self.edit.as_mut().is_some_and(HexEdit::enter) {
+                    self.end_edit();
+                } else {
+                    self.refresh_groups();
+                }
+                self.paint();
+            }
+            VK_BACK | VK_DELETE => {
+                if let Some(ed) = self.edit.as_mut() {
+                    if vk == VK_DELETE {
+                        ed.clear();
+                    } else {
+                        ed.backspace();
+                    }
+                }
+                self.edit_changed();
+            }
+            VK_A if ctrl => {
+                if let Some(ed) = self.edit.as_mut() {
+                    ed.selected = true;
+                }
+                self.refresh_groups();
+                self.paint();
+            }
+            VK_V if ctrl => {
+                if let Some(text) = crate::menu::panel::read_clipboard_text() {
+                    if let Some(ed) = self.edit.as_mut() {
+                        ed.paste(&text);
+                    }
+                    self.edit_changed();
+                }
+            }
+            VK_TAB => {
+                self.end_edit();
+                return false;
+            }
+            // Spasi tidak mengaktifkan ulang baris; tombol lain (gulir) tetap berjalan.
+            VK_SPACE => {}
+            _ => return false,
+        }
+        true
     }
 
     /// "Tampilkan animasi di Windows" dimatikan: semua nilai langsung ke tujuan, tanpa detak frame.
@@ -732,6 +853,18 @@ impl State {
                     self.hwnd,
                     crate::system::Notify::new(self.hwnd, WM_LOGO_PICKED),
                 );
+            }
+            Control::AccentMode { current } => {
+                self.pulses.insert("menu.highlight".into(), 1.0);
+                // Custom dimulai dari warna yang sedang tampil, jadi pindah ke Custom tidak mengubah tampilan.
+                let windows = theme::read(self.config.appearance.theme).accent;
+                let seed = opts::custom_seed(self.config.menu.highlight, windows);
+                let value = opts::accent_toml(current.next(), seed);
+                self.write_and_reload("menu", "highlight", &value);
+                self.start_anim();
+            }
+            Control::HexField { text, .. } => {
+                self.begin_edit(&text);
             }
             Control::OpenConfig => {
                 self.pulses.insert("open_config".into(), 1.0);
@@ -953,7 +1086,10 @@ impl State {
         let (x, y) = self.point(lparam);
         match self.hit_at(x, y) {
             Some(idx) => self.activate(idx),
-            None => self.paint(),
+            None => {
+                self.end_edit();
+                self.paint();
+            }
         }
     }
 
@@ -961,6 +1097,9 @@ impl State {
         let Some(kind) = self.hits.get(idx).map(|h| h.kind.clone()) else {
             return;
         };
+        if !matches!(kind, HitKind::Control(Control::HexField { .. })) {
+            self.end_edit();
+        }
         match kind {
             HitKind::Page(p) => {
                 if self.page != p {
@@ -1556,101 +1695,110 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
         ],
-        Page::Appearance => vec![SettingGroup {
-            header: "STYLE & GLASS",
-            rows: vec![
-                SettingRow {
-                    title: "Visual Style",
-                    subtitle: "Choose how the menu bar and panels look",
-                    control: Control::LookPicker {
-                        current: c.appearance.look,
-                    },
-                },
-                SettingRow {
-                    title: "Theme",
-                    subtitle: "Match Windows, or choose light or dark",
-                    control: match c.appearance.theme {
-                        CfgTheme::Auto => Control::Cycle {
-                            label: "Auto",
-                            next_toml: "\"dark\"",
-                            section: "appearance",
-                            key: "theme",
-                        },
-                        CfgTheme::Dark => Control::Cycle {
-                            label: "Dark",
-                            next_toml: "\"light\"",
-                            section: "appearance",
-                            key: "theme",
-                        },
-                        CfgTheme::Light => Control::Cycle {
-                            label: "Light",
-                            next_toml: "\"auto\"",
-                            section: "appearance",
-                            key: "theme",
+        Page::Appearance => vec![
+            SettingGroup {
+                header: "STYLE & GLASS",
+                rows: vec![
+                    SettingRow {
+                        title: "Visual Style",
+                        subtitle: "Choose how the menu bar and panels look",
+                        control: Control::LookPicker {
+                            current: c.appearance.look,
                         },
                     },
-                },
-                SettingRow {
-                    title: "Bar Backdrop",
-                    subtitle: "The material behind the menu bar",
-                    control: match c.appearance.backdrop {
-                        Backdrop::Auto => Control::Cycle {
-                            label: "Auto",
-                            next_toml: "\"acrylic\"",
-                            section: "appearance",
-                            key: "backdrop",
-                        },
-                        Backdrop::Acrylic => Control::Cycle {
-                            label: "Acrylic",
-                            next_toml: "\"mica\"",
-                            section: "appearance",
-                            key: "backdrop",
-                        },
-                        Backdrop::Mica => Control::Cycle {
-                            label: "Mica",
-                            next_toml: "\"none\"",
-                            section: "appearance",
-                            key: "backdrop",
-                        },
-                        Backdrop::None => Control::Cycle {
-                            label: "None",
-                            next_toml: "\"auto\"",
-                            section: "appearance",
-                            key: "backdrop",
+                    SettingRow {
+                        title: "Theme",
+                        subtitle: "Match Windows, or choose light or dark",
+                        control: match c.appearance.theme {
+                            CfgTheme::Auto => Control::Cycle {
+                                label: "Auto",
+                                next_toml: "\"dark\"",
+                                section: "appearance",
+                                key: "theme",
+                            },
+                            CfgTheme::Dark => Control::Cycle {
+                                label: "Dark",
+                                next_toml: "\"light\"",
+                                section: "appearance",
+                                key: "theme",
+                            },
+                            CfgTheme::Light => Control::Cycle {
+                                label: "Light",
+                                next_toml: "\"auto\"",
+                                section: "appearance",
+                                key: "theme",
+                            },
                         },
                     },
-                },
-                opt_row(
-                    "Glass Transparency",
-                    "How see-through the bar and menus are",
-                    "appearance",
-                    "transparency",
-                    opts::TRANSPARENCY,
-                    opts::index_of_num(opts::TRANSPARENCY, f64::from(c.appearance.transparency)),
-                ),
-                toggle_row(
-                    "Reduce Transparency",
-                    "Use solid colors instead of glass",
-                    c.appearance.reduce_transparency,
-                    "appearance",
-                    "reduce_transparency",
-                ),
-                toggle_row(
-                    "Menu Blur",
-                    "Blur the background behind menus and panels",
-                    c.menu.blur,
-                    "menu",
-                    "blur",
-                ),
-                toggle_row(
-                    "Menu Shadow",
-                    "Soft shadow around menus and panels",
-                    c.menu.shadow,
-                    "menu",
-                    "shadow",
-                ),
-            ],
-        }],
+                    SettingRow {
+                        title: "Bar Backdrop",
+                        subtitle: "The material behind the menu bar",
+                        control: match c.appearance.backdrop {
+                            Backdrop::Auto => Control::Cycle {
+                                label: "Auto",
+                                next_toml: "\"acrylic\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                            Backdrop::Acrylic => Control::Cycle {
+                                label: "Acrylic",
+                                next_toml: "\"mica\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                            Backdrop::Mica => Control::Cycle {
+                                label: "Mica",
+                                next_toml: "\"none\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                            Backdrop::None => Control::Cycle {
+                                label: "None",
+                                next_toml: "\"auto\"",
+                                section: "appearance",
+                                key: "backdrop",
+                            },
+                        },
+                    },
+                    opt_row(
+                        "Glass Transparency",
+                        "How see-through the bar and menus are",
+                        "appearance",
+                        "transparency",
+                        opts::TRANSPARENCY,
+                        opts::index_of_num(
+                            opts::TRANSPARENCY,
+                            f64::from(c.appearance.transparency),
+                        ),
+                    ),
+                    toggle_row(
+                        "Reduce Transparency",
+                        "Use solid colors instead of glass",
+                        c.appearance.reduce_transparency,
+                        "appearance",
+                        "reduce_transparency",
+                    ),
+                    toggle_row(
+                        "Menu Blur",
+                        "Blur the background behind menus and panels",
+                        c.menu.blur,
+                        "menu",
+                        "blur",
+                    ),
+                    toggle_row(
+                        "Menu Shadow",
+                        "Soft shadow around menus and panels",
+                        c.menu.shadow,
+                        "menu",
+                        "shadow",
+                    ),
+                ],
+            },
+            SettingGroup {
+                header: "ACCENT",
+                rows: accent_rows(c.menu.highlight),
+            },
+        ],
         Page::Layout => {
             let fmt = ClockFmt::parse(&c.clock.format);
             let notch_clock = c.pill.enabled && c.pill.clock == ClockPlace::Notch;
@@ -1936,6 +2084,9 @@ fn cycle_view(ctrl: &Control) -> (String, String) {
         } => (label.to_string(), format!("{section}.{key}")),
         Control::Choice { label, id, .. } => (label.clone(), (*id).to_string()),
         Control::PickLogo { .. } => ("Choose…".to_string(), "bar.logo_path".to_string()),
+        Control::AccentMode { current } => {
+            (current.label().to_string(), "menu.highlight".to_string())
+        }
         _ => (String::new(), String::new()),
     }
 }
@@ -1961,6 +2112,54 @@ fn opt_row(
             enabled: true,
         },
     }
+}
+
+/// Terapkan ketikan yang sedang berjalan ke baris kolom kode warna (isi, pilihan, galat, pratinjau).
+fn apply_edit(groups: &mut [SettingGroup], ed: &HexEdit) {
+    for row in groups.iter_mut().flat_map(|g| g.rows.iter_mut()) {
+        if let Control::HexField {
+            text,
+            editing,
+            selected,
+            error,
+            swatch,
+        } = &mut row.control
+        {
+            *text = ed.buf.clone();
+            *editing = true;
+            *selected = ed.selected;
+            *error = ed.error();
+            if let HexStatus::Valid(c) = ed.status() {
+                *swatch = c;
+            }
+        }
+    }
+}
+
+/// Baris "Accent Color" (+ "Custom Color" bila Custom). Nilai config tak dikenali tidak sampai di sini
+/// (config yang gagal dibaca tidak pernah menjadi `Config`).
+fn accent_rows(h: Highlight) -> Vec<SettingRow> {
+    let mut rows = vec![SettingRow {
+        title: "Accent Color",
+        subtitle: "Toggles, sliders and menu highlights",
+        control: Control::AccentMode {
+            current: AccentChoice::of(h),
+        },
+    }];
+    if let Highlight::Fixed(c) = h {
+        rows.push(SettingRow {
+            title: "Custom Color",
+            subtitle: "Type a hex code like #FF7A00",
+            control: Control::HexField {
+                text: opts::hex_string(c),
+                editing: false,
+                selected: false,
+                error: false,
+                swatch: c,
+            },
+        });
+    }
+    rows
 }
 
 /// Kunci denyut statis per (bagian, kunci) yang dipakai baris siklus.
@@ -2436,7 +2635,9 @@ fn draw_content(
                     Control::Cycle { .. }
                     | Control::Choice { .. }
                     | Control::PickLogo { .. }
+                    | Control::AccentMode { .. }
                     | Control::LookPicker { .. } => CYCLE_W,
+                    Control::HexField { .. } => HEX_SWATCH_W + HEX_W,
                     Control::OpenConfig => OPEN_W,
                 };
                 let ctrl_r = rect(
@@ -2496,7 +2697,10 @@ fn draw_content(
                         });
                         draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
                     }
-                    Control::Cycle { .. } | Control::Choice { .. } | Control::PickLogo { .. } => {
+                    Control::Cycle { .. }
+                    | Control::Choice { .. }
+                    | Control::PickLogo { .. }
+                    | Control::AccentMode { .. } => {
                         let (label, pulse_key) = cycle_view(&row.control);
                         let pulse = pulses.get(&pulse_key).copied().unwrap_or(0.0);
                         let shrink = pulse * 1.5;
@@ -2528,6 +2732,71 @@ fn draw_content(
                         );
                     }
                     Control::LookPicker { .. } => {}
+                    Control::HexField {
+                        text,
+                        editing,
+                        selected,
+                        error,
+                        swatch,
+                    } => {
+                        let field = rect(ctrl_r.right - HEX_W, ctrl_r.top, HEX_W, CTRL_H);
+                        let sw_r = HEX_SWATCH_D / 2.0;
+                        let sw_c = Vector2 {
+                            X: ctrl_r.left + sw_r,
+                            Y: ctrl_r.top + CTRL_H / 2.0,
+                        };
+                        let ellipse = D2D1_ELLIPSE {
+                            point: sw_c,
+                            radiusX: sw_r,
+                            radiusY: sw_r,
+                        };
+                        brush.SetColor(&color(*swatch, page_ease));
+                        dc.FillEllipse(&ellipse, &brush);
+                        brush.SetColor(&color(p.border.0, (p.border.1 * 2.0).min(1.0) * page_ease));
+                        dc.DrawEllipse(&ellipse, &brush, 1.0, None);
+
+                        let base_rgb = if dark {
+                            Rgb(255, 255, 255)
+                        } else {
+                            Rgb(0, 0, 0)
+                        };
+                        let base_a = if dark { 0.12 } else { 0.08 };
+                        brush.SetColor(&color(base_rgb, base_a * page_ease));
+                        dc.FillRoundedRectangle(&rounded(field, CTRL_R), &brush);
+                        if *error {
+                            brush.SetColor(&color(crate::tokens::DANGER, page_ease));
+                            dc.DrawRoundedRectangle(&rounded(field, CTRL_R), &brush, 1.5, None);
+                        } else if *editing {
+                            brush.SetColor(&color(accent, page_ease));
+                            dc.DrawRoundedRectangle(&rounded(field, CTRL_R), &brush, 1.5, None);
+                        }
+                        let tw = text_width(&fonts.factory, &fonts.pill, text).min(HEX_W - 12.0);
+                        let tx = field.left + (HEX_W - tw) / 2.0;
+                        if *editing && *selected {
+                            brush.SetColor(&color(accent, 0.30 * page_ease));
+                            dc.FillRoundedRectangle(
+                                &rounded(
+                                    rect(tx - 3.0, field.top + 5.0, tw + 6.0, CTRL_H - 10.0),
+                                    3.0,
+                                ),
+                                &brush,
+                            );
+                        }
+                        let ink = if *error {
+                            (crate::tokens::DANGER, page_ease)
+                        } else {
+                            text_a
+                        };
+                        draw_text(dc, &brush, text, &fonts.pill, field, ink);
+                        if *editing && !*selected {
+                            // Kursor statis di ujung isi (tanpa timer kedip).
+                            brush.SetColor(&color(ink.0, ink.1));
+                            dc.FillRectangle(
+                                &rect(tx + tw + 1.0, field.top + 7.0, 1.0, CTRL_H - 14.0),
+                                &brush,
+                            );
+                        }
+                    }
                     Control::OpenConfig => {
                         let pulse = pulses.get("open_config").copied().unwrap_or(0.0);
                         let shrink = pulse * 1.5;
@@ -3257,8 +3526,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             });
             return LRESULT(0);
         }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wparam.0 as u32) {
+                with_state(|st| st.edit_char(ch));
+            }
+            return LRESULT(0);
+        }
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wparam.0 as u16);
+            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            // Saat mengedit kode warna, Esc membatalkan edit (bukan menutup jendela).
+            if with_state(|st| st.edit_key(vk, ctrl)).unwrap_or(false) {
+                return LRESULT(0);
+            }
             if vk == VK_ESCAPE {
                 let _ = DestroyWindow(hwnd);
                 return LRESULT(0);
@@ -3893,7 +4173,7 @@ mod tests {
 
     #[test]
     fn ui_text_has_no_technical_terms() {
-        let cfg = Config::default();
+        let cfg = Config::parse("[menu]\nhighlight = \"#FF7A00\"").unwrap();
         let banned = [
             "hkcu",
             "registry",
@@ -3926,6 +4206,7 @@ mod tests {
                         match &r.control {
                             Control::Cycle { label, .. } => all.push(label),
                             Control::Choice { label, .. } => all.push(label.as_str()),
+                            Control::AccentMode { current } => all.push(current.label()),
                             _ => {}
                         }
                     }
@@ -4133,6 +4414,148 @@ mod tests {
                     }
                     assert!(seen.insert(id.clone()), "duplikat {id}");
                 }
+            }
+        }
+    }
+
+    fn appearance_controls(cfg: &Config) -> Vec<Control> {
+        groups_for(cfg, Page::Appearance, false)
+            .into_iter()
+            .flat_map(|g| g.rows)
+            .map(|r| r.control)
+            .collect()
+    }
+
+    #[test]
+    fn accent_rows_follow_the_config() {
+        let find = |cfg: &Config| {
+            let ctrls = appearance_controls(cfg);
+            let mode = ctrls.iter().find_map(|c| match c {
+                Control::AccentMode { current } => Some(*current),
+                _ => None,
+            });
+            let field = ctrls.into_iter().find_map(|c| match c {
+                Control::HexField {
+                    text,
+                    swatch,
+                    editing,
+                    error,
+                    ..
+                } => Some((text, swatch, editing, error)),
+                _ => None,
+            });
+            (mode, field)
+        };
+        // Bawaan = Blue, tanpa kolom kode.
+        assert_eq!(find(&Config::default()), (Some(AccentChoice::Blue), None));
+        let accent = Config::parse("[menu]\nhighlight = \"accent\"").unwrap();
+        assert_eq!(find(&accent), (Some(AccentChoice::Windows), None));
+        // "#RRGGBB" di config: Custom + kodenya (huruf besar) + kotak pratinjau warna itu.
+        for v in ["#ff7a00", "#FF7A00"] {
+            let c = Config::parse(&format!("[menu]\nhighlight = \"{v}\"")).unwrap();
+            assert_eq!(
+                find(&c),
+                (
+                    Some(AccentChoice::Custom),
+                    Some(("#FF7A00".to_string(), Rgb(255, 122, 0), false, false))
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_highlight_value_never_reaches_the_settings_rows() {
+        // Nilai tak dikenali = config tak terbaca (galat parse), bukan crash dan bukan baris Custom.
+        for bad in ["purple", "#12345", "#GGGGGG", "", "#ff7a00ff", "accent "] {
+            let src = format!("[menu]\nhighlight = \"{bad}\"");
+            assert!(Config::parse(&src).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn saving_a_custom_colour_keeps_the_rest_of_the_menu_section() {
+        let before = "[menu]\nblur = false\nhighlight = \"blue\"  # warna\nshadow = true\n";
+        let after = update_toml_key(before, "menu", "highlight", "\"#FF7A00\"");
+        assert_eq!(
+            after,
+            "[menu]\nblur = false\nhighlight = \"#FF7A00\"  # warna\nshadow = true\n"
+        );
+        let c = Config::parse(&after).unwrap();
+        assert_eq!(c.menu.highlight, Highlight::Fixed(Rgb(255, 122, 0)));
+        assert!(!c.menu.blur);
+    }
+
+    #[test]
+    fn accent_row_keys_do_not_clash_and_fit_the_budget() {
+        // "Custom Color" menambah satu baris; halaman Appearance tetap dalam anggaran tinggi.
+        let cfg = Config::parse("[menu]\nhighlight = \"#FF7A00\"").unwrap();
+        let groups = groups_for(&cfg, Page::Appearance, false);
+        assert!(content_height(&groups) <= 1500.0);
+        assert_eq!(
+            groups.last().map(|g| (g.header, g.rows.len())),
+            Some(("ACCENT", 2))
+        );
+    }
+
+    /// Halaman Appearance dengan tiap pilihan aksen (Blue, Windows Accent, Custom, Custom sedang
+    /// diedit dengan kode benar/tak sah). Berkas `wictop-accent-<kasus>-<terang|gelap>.png` di %TEMP%.
+    #[test]
+    #[ignore]
+    fn render_accent_rows() {
+        let fonts = Fonts::new("Segoe UI").unwrap();
+        let cases: [(&str, &str, Option<&str>); 6] = [
+            ("blue", "blue", None),
+            ("windows", "accent", None),
+            ("custom", "#FF7A00", None),
+            ("custom-typing", "#FF7A00", Some("#FF7A0")),
+            ("custom-error", "#FF7A00", Some("#FF7G00")),
+            ("custom-select", "#FF7A00", Some("#FF7A00")),
+        ];
+        for (name, value, typing) in cases {
+            let cfg = Config::parse(&format!("[menu]\nhighlight = \"{value}\"")).unwrap();
+            let mut groups = groups_for(&cfg, Page::Appearance, false);
+            if let Some(buf) = typing {
+                let mut ed = HexEdit::new(buf);
+                ed.selected = name == "custom-select";
+                apply_edit(&mut groups, &ed);
+            }
+            for dark in [false, true] {
+                let file = format!(
+                    "wictop-accent-{name}-{}.png",
+                    if dark { "dark" } else { "light" }
+                );
+                render_png(&file, 715, 860, |dc| {
+                    let mut hits = Vec::new();
+                    let mut total_h = 0.0;
+                    let hover = HashMap::new();
+                    let view = View {
+                        w: 715.0,
+                        h: 860.0,
+                        dark,
+                        accent: Rgb(10, 132, 255),
+                        page: Page::Appearance,
+                        look: LookStyle::Tahoe,
+                        dragging_bar: false,
+                        scroll: 0.0,
+                        sidebar_y: nav_y(2),
+                        page_anim: 1.0,
+                        hover: &hover,
+                        pressed: None,
+                        focus: None,
+                        save_failed: false,
+                    };
+                    draw_ui(
+                        dc,
+                        &fonts,
+                        &view,
+                        &HashMap::new(),
+                        &HashMap::new(),
+                        &groups,
+                        &mut hits,
+                        &mut total_h,
+                    )
+                    .unwrap();
+                });
             }
         }
     }

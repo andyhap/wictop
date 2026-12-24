@@ -8,6 +8,7 @@ Keadaan saat ini.
   item status, AppBar `ABE_TOP`, auto-hide, hide-on-maximized, banyak monitor, urutan item (Ctrl+drag).
 - Pill: notch/island/notification, pegas, Home (musik), Timer, Clipboard, Shelf, System, Calendar (hanya tanggal; [modul/pill.md](modul/pill.md#tab-calendar)), HUD, notifikasi, lirik.
 - Tiga gaya kaca (Sequoia, Tahoe, Golden Gate), tema terang/gelap, menu dan panel gaya masing-masing.
+- Warna aksen di Settings (Appearance > Accent Color: Blue / Windows Accent / Custom `#RRGGBB`, `[menu] highlight`); teks di atas aksen Windows otomatis putih/hitam ([modul/tema.md](modul/tema.md#aksen-dan-teks-di-atasnya)). Logika murni dan pratinjau offscreen teruji; mengetik di kolom kode, tempel (Ctrl+V), dan hot reload panel terbuka belum teruji langsung di desktop pemilik.
 - Panel: Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol (dengan mode Edit Controls, Airplane Mode), Focus,
   Cuaca (dengan pencarian kota dan lokasi tersimpan), Pusat Notifikasi, Tray.
 - Settings bawaan (5 halaman), konfirmasi daya, sapaan "hello", autostart per pengguna, instance tunggal.
@@ -62,6 +63,7 @@ Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap ber
   saat status "Up to date" (muncul setelah galat). Riwayat clipboard Windows bisa merekam token yang ditempel.
 - Penyebab crash 22:47 pada 22 Des 2026 tidak diketahui (tak ada log saat itu); `crash.log` akan mencatat berikutnya.
 - Kaca: tidak ada refraksi latar yang sebenarnya; tepi dan kilau adalah tiruan visual.
+- Warna aksen: aksen sangat terang (mis. emas) tetap kurang kontras pada simbol aktif Tahoe/Golden Gate (simbol berwarna aksen di atas lingkaran putih); "Custom" dan "Blue" selalu memakai teks putih di atas aksen, tanpa penyesuaian kecerahan. Kolom kode warna memakai kursor statis dan hanya mendukung mengetik di ujung (tanpa memindah kursor di tengah isi).
 - Wallpaper slideshow bisa terlewat sampai Windows mengumumkan pergantian berikutnya.
 
 ## Pengujian
