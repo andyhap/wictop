@@ -22,7 +22,7 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
 
 Klik baris → `write_and_reload(section, key, value)` / `write_many_and_reload` → baca `config.toml`, terapkan
 `update_toml_key` (mengganti satu kunci, menjaga komentar dan format baris lain; menambah bagian/kunci
-bila belum ada) → `persist::save_config` (atomik) → `Config::load()` → refresh grup → kirim
+bila belum ada; `#` di dalam teks bertanda kutip tidak dianggap awal komentar — lihat `comment_start`) → `persist::save_config` (atomik) → `Config::load()` → refresh grup → kirim
 `WM_RELOAD_CONFIG` ke bar (hot reload). Kegagalan tulis memunculkan indikator kecil (`persist::save_failed`).
 Tes tidak menulis ke config sungguhan.
 

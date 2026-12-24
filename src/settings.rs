@@ -3569,6 +3569,32 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 /// Perbarui satu kunci di dalam `[section]` file `config.toml` sambil mempertahankan komentar
 /// dan format baris lain. Jika kunci/bagian belum ada, ditambahkan secara rapi.
+/// Posisi `#` pertama yang BUKAN di dalam teks bertanda kutip ("..." dengan escape `\`, atau '...'):
+/// itulah awal komentar TOML. Nilai seperti `"#FF7A00"` memuat `#` tetapi bukan komentar.
+pub fn comment_start(line: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some(q) => {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' && q == '"' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '#' => return Some(i),
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
 pub fn update_toml_key(content: &str, section: &str, key: &str, new_val: &str) -> String {
     let target_header = format!("[{section}]");
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
@@ -3576,7 +3602,7 @@ pub fn update_toml_key(content: &str, section: &str, key: &str, new_val: &str) -
     let mut section_end = None;
 
     for (i, line) in lines.iter().enumerate() {
-        let code = line.split('#').next().unwrap_or("").trim();
+        let code = line[..comment_start(line).unwrap_or(line.len())].trim();
         if code.starts_with('[') && code.ends_with(']') {
             if in_section {
                 section_end = Some(i);
@@ -3590,8 +3616,7 @@ pub fn update_toml_key(content: &str, section: &str, key: &str, new_val: &str) -
         if in_section {
             if let Some((lhs, rhs)) = line.split_once('=') {
                 if lhs.trim() == key {
-                    let comment = rhs
-                        .find('#')
+                    let comment = comment_start(rhs)
                         .map(|p| format!("  {}", &rhs[p..]))
                         .unwrap_or_default();
                     lines[i] = format!("{key} = {new_val}{comment}");
@@ -4470,6 +4495,67 @@ mod tests {
             let src = format!("[menu]\nhighlight = \"{bad}\"");
             assert!(Config::parse(&src).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn comment_start_ignores_hash_inside_quotes() {
+        assert_eq!(comment_start("a = 1 # c"), Some(6));
+        assert_eq!(comment_start("a = \"#FF7A00\""), None);
+        assert_eq!(comment_start("a = \"#FF7A00\"  # c"), Some(15));
+        assert_eq!(comment_start("a = 'x#y' # c"), Some(10));
+        assert_eq!(
+            comment_start("a = \"q\\\"#z\" # c"),
+            Some(12),
+            "escape \\\" tidak menutup teks"
+        );
+        assert_eq!(comment_start("# seluruhnya komentar"), Some(0));
+        assert_eq!(comment_start("tanpa komentar"), None);
+        assert_eq!(comment_start("a = \"tak tertutup #x"), None);
+    }
+
+    /// Bug v0.2.0: berpindah Custom <-> pilihan lain menumpuk potongan `#XXXXXX"` di komentar baris
+    /// `highlight`, karena `#` di dalam "#RRGGBB" dikira awal komentar.
+    #[test]
+    fn highlight_cycle_keeps_the_comment_intact() {
+        let note = "# \"blue\" (bawaan) | \"accent\" (warna aksen Windows) | \"#RRGGBB\"";
+        let base = format!("[menu]\nradius = 6.0\nhighlight = \"blue\"    {note}\nblur = true\n");
+        let want =
+            |v: &str| format!("[menu]\nradius = 6.0\nhighlight = {v}  {note}\nblur = true\n");
+        let mut text = base;
+        for v in [
+            "\"#4A5459\"",
+            "\"accent\"",
+            "\"#FF7A00\"",
+            "\"#FF7A00\"",
+            "\"blue\"",
+            "\"#123456\"",
+        ] {
+            text = update_toml_key(&text, "menu", "highlight", v);
+            assert_eq!(text, want(v), "setelah {v}");
+        }
+        // Tetap berupa config yang bisa dibaca.
+        assert!(Config::parse(&text).is_ok());
+    }
+
+    /// Baris yang sudah terlanjur kotor (dari v0.2.0) tidak membengkak lagi dan nilainya benar.
+    #[test]
+    fn already_dirty_comment_does_not_grow() {
+        let dirty = "[menu]\nhighlight = \"accent\"  #4A5459\"  #4A5459\"  # \"blue\" (bawaan)\n";
+        let out = update_toml_key(dirty, "menu", "highlight", "\"blue\"");
+        assert_eq!(
+            out,
+            "[menu]\nhighlight = \"blue\"  #4A5459\"  #4A5459\"  # \"blue\" (bawaan)\n"
+        );
+        assert_eq!(out.matches("#4A5459").count(), 2);
+    }
+
+    #[test]
+    fn section_header_with_comment_and_quoted_hash_is_found() {
+        let text = "[menu] # gaya \"#x\"\nhighlight = \"blue\"\n";
+        assert_eq!(
+            update_toml_key(text, "menu", "highlight", "\"#FF7A00\""),
+            "[menu] # gaya \"#x\"\nhighlight = \"#FF7A00\"\n"
+        );
     }
 
     #[test]
