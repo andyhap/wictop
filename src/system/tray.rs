@@ -27,8 +27,10 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER,
     KEY_ENUMERATE_SUB_KEYS, KEY_READ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
 };
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Shell::{
     IShellItemImageFactory, SHCreateItemFromParsingName, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
@@ -412,12 +414,15 @@ fn find_app_window(target_pid: u32) -> Option<HWND> {
     ctx.found
 }
 
+/// Proses yang berjalan di session login pengguna ini (nama exe huruf kecil → pid).
+/// Service Windows (session 0, mis. `OfficeClickToRun.exe`) sengaja diabaikan: ia selalu jalan
+/// walau ikon trayinya sudah lama tidak ada, dan entri registry lamanya akan tampak "aktif".
 fn running_processes() -> HashMap<String, u32> {
-    let mut map = HashMap::new();
+    let mut procs: Vec<(String, u32, Option<u32>)> = Vec::new();
     // SAFETY: snapshot proses Win32 standar; handle ditutup sebelum kembali.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return map;
+            return HashMap::new();
         };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
@@ -431,13 +436,41 @@ fn running_processes() -> HashMap<String, u32> {
                     .position(|&c| c == 0)
                     .unwrap_or(entry.szExeFile.len());
                 let name = String::from_utf16_lossy(&entry.szExeFile[..end]).to_ascii_lowercase();
-                map.entry(name).or_insert(entry.th32ProcessID);
+                procs.push((name, entry.th32ProcessID, session_of(entry.th32ProcessID)));
                 if Process32NextW(snap, &mut entry).is_err() {
                     break;
                 }
             }
         }
         let _ = CloseHandle(snap);
+    }
+    let mine = session_of(unsafe { GetCurrentProcessId() });
+    pick_session_processes(procs, mine)
+}
+
+/// Session id sebuah proses, atau `None` bila tidak bisa dibaca.
+fn session_of(pid: u32) -> Option<u32> {
+    let mut session = 0u32;
+    // SAFETY: hanya membaca session id dari pid; tidak memerlukan handle proses.
+    unsafe {
+        ProcessIdToSessionId(pid, &mut session)
+            .ok()
+            .map(|_| session)
+    }
+}
+
+/// Ambil proses yang berada di session `mine`. Bila session sendiri tidak diketahui, filter
+/// dilewati (perilaku lama) agar daftar tidak kosong total. Pid pertama per nama yang dipakai.
+fn pick_session_processes(
+    procs: impl IntoIterator<Item = (String, u32, Option<u32>)>,
+    mine: Option<u32>,
+) -> HashMap<String, u32> {
+    let mut map = HashMap::new();
+    for (name, pid, session) in procs {
+        if mine.is_some() && session != mine {
+            continue;
+        }
+        map.entry(name).or_insert(pid);
     }
     map
 }
@@ -608,6 +641,37 @@ fn read_reg_sz(hkey: HKEY, value: PCWSTR) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_in_session_zero_is_not_a_tray_app() {
+        let procs = vec![
+            ("officeclicktorun.exe".to_string(), 7240, Some(0)),
+            ("discord.exe".to_string(), 100, Some(1)),
+            ("unknown.exe".to_string(), 200, None),
+        ];
+        let m = pick_session_processes(procs, Some(1));
+        assert_eq!(m.get("discord.exe"), Some(&100));
+        assert!(!m.contains_key("officeclicktorun.exe"));
+        assert!(!m.contains_key("unknown.exe"));
+    }
+
+    #[test]
+    fn same_name_prefers_the_process_in_my_session() {
+        let procs = vec![
+            ("foo.exe".to_string(), 1, Some(0)),
+            ("foo.exe".to_string(), 2, Some(1)),
+        ];
+        assert_eq!(
+            pick_session_processes(procs, Some(1)).get("foo.exe"),
+            Some(&2)
+        );
+    }
+
+    #[test]
+    fn unknown_own_session_keeps_old_behaviour() {
+        let procs = vec![("a.exe".to_string(), 1, Some(0))];
+        assert_eq!(pick_session_processes(procs, None).get("a.exe"), Some(&1));
+    }
 
     #[test]
     fn tray_names_and_exclusions() {
