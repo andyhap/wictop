@@ -75,6 +75,10 @@ const ROW_H: f32 = 48.0;
 const NAV_TOP: f32 = 72.0;
 const NAV_STEP: f32 = 40.0;
 const NAV_H: f32 = 36.0;
+/// Tinggi baris judul grup (huruf tebal 13,5 pt).
+const SECTION_H: f32 = 22.0;
+/// Kotak ikon berwarna di sidebar dan judul halaman.
+const TILE: f32 = 26.0;
 /// Laju pelunakan gulir (1/detik); konstanta waktu 50 ms (95% dalam ~150 ms).
 const SCROLL_RATE: f32 = 20.0;
 /// WM_MOUSELEAVE (ada di modul Controls; nilainya tetap).
@@ -258,7 +262,7 @@ impl Fonts {
                 section: mk(
                     &text,
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                    11.0,
+                    13.5,
                     DWRITE_TEXT_ALIGNMENT_LEADING,
                 )?,
                 row: mk(
@@ -1246,7 +1250,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
     match page {
         Page::Bar => vec![
             SettingGroup {
-                header: "MENU BAR ITEMS",
+                header: "Menu Bar Items",
                 rows: vec![
                     toggle_row(
                         "Logo",
@@ -1413,7 +1417,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "AI USAGE",
+                header: "AI Usage",
                 rows: vec![
                     toggle_row(
                         "Enable",
@@ -1432,7 +1436,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "BEHAVIOR",
+                header: "Behavior",
                 rows: vec![
                     toggle_row(
                         "Auto-hide Menu Bar",
@@ -1465,7 +1469,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "SYSTEM STATS",
+                header: "System Stats",
                 rows: vec![
                     toggle_row(
                         "CPU Usage",
@@ -1500,7 +1504,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
         ],
         Page::Island => vec![
             SettingGroup {
-                header: "STYLE",
+                header: "Style",
                 rows: vec![
                     toggle_row(
                         "Dynamic Island",
@@ -1561,7 +1565,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "ALERTS",
+                header: "Alerts",
                 rows: vec![
                     toggle_row(
                         "Now Playing",
@@ -1629,7 +1633,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "LYRICS",
+                header: "Lyrics",
                 rows: vec![
                     toggle_row(
                         "Lyrics in Menu Bar",
@@ -1655,7 +1659,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "ISLAND TABS",
+                header: "Island Tabs",
                 rows: vec![
                     toggle_row(
                         "Timer Tab",
@@ -1697,7 +1701,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
         ],
         Page::Appearance => vec![
             SettingGroup {
-                header: "STYLE & GLASS",
+                header: "Style & Glass",
                 rows: vec![
                     SettingRow {
                         title: "Visual Style",
@@ -1795,7 +1799,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "ACCENT",
+                header: "Accent",
                 rows: accent_rows(c.menu.highlight),
             },
         ],
@@ -1828,7 +1832,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
             };
             vec![
                 SettingGroup {
-                    header: "MENU BAR",
+                    header: "Menu Bar",
                     rows: vec![opt_row(
                         "Menu Bar Height",
                         "Compact is 24, Tall is 30",
@@ -1839,7 +1843,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                     )],
                 },
                 SettingGroup {
-                    header: "CLOCK",
+                    header: "Clock",
                     rows: vec![
                         clock_row(
                             "Time Format",
@@ -1878,7 +1882,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                     ],
                 },
                 SettingGroup {
-                    header: "TEXT",
+                    header: "Text",
                     rows: vec![opt_row(
                         "Text Size",
                         "Size of the menu bar text",
@@ -1892,7 +1896,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
         }
         Page::General => vec![
             SettingGroup {
-                header: "WEATHER",
+                header: "Weather",
                 rows: vec![
                     SettingRow {
                         title: "Temperature Unit",
@@ -1922,7 +1926,7 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                 ],
             },
             SettingGroup {
-                header: "GENERAL",
+                header: "General",
                 rows: vec![
                     SettingRow {
                         title: "Open at Login",
@@ -2225,6 +2229,32 @@ struct View<'a> {
     dragging_bar: bool,
 }
 
+/// Warna ikon tiap halaman (gaya pengaturan macOS: kotak berwarna, glyph putih).
+fn page_tint(page: Page) -> Rgb {
+    match page {
+        Page::Bar => Rgb(10, 132, 255),
+        Page::Island => Rgb(191, 90, 242),
+        Page::Appearance => Rgb(255, 55, 95),
+        Page::Layout => Rgb(255, 159, 10),
+        Page::General => Rgb(48, 209, 88),
+    }
+}
+
+/// Kotak ikon berwarna dengan glyph putih di tengahnya.
+unsafe fn draw_tile(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    r: D2D_RECT_F,
+    tint: Rgb,
+    glyph: &str,
+    fmt: &IDWriteTextFormat,
+    alpha: f32,
+) {
+    brush.SetColor(&color(tint, alpha));
+    dc.FillRoundedRectangle(&rounded(r, (r.right - r.left) * 0.27), brush);
+    draw_text(dc, brush, glyph, fmt, r, (Rgb(255, 255, 255), alpha));
+}
+
 pub(crate) struct Pal {
     pub(crate) bg: Rgb,
     pub(crate) sidebar_bg: Rgb,
@@ -2285,7 +2315,7 @@ fn content_height(groups: &[SettingGroup]) -> f32 {
     let mut y = S6 + 32.0 + S4;
     for g in groups {
         let gh: f32 = g.rows.iter().map(|r| row_height(&r.control)).sum();
-        y += 18.0 + S2 + gh + S6;
+        y += SECTION_H + S2 + gh + S6;
     }
     y
 }
@@ -2417,7 +2447,7 @@ fn draw_chrome(
         }
 
         // Pil indikator halaman aktif yang meluncur mulus dengan pegas.
-        brush.SetColor(&color(v.accent, 0.95));
+        brush.SetColor(&color(p.hover_bg.0, p.hover_bg.1 * 1.9));
         dc.FillRoundedRectangle(
             &rounded(rect(10.0, v.sidebar_y, sb - 20.0, NAV_H), CTRL_R + 1.0),
             &brush,
@@ -2430,28 +2460,25 @@ fn draw_chrome(
                 brush.SetColor(&color(p.hover_bg.0, p.hover_bg.1 * glow(i)));
                 dc.FillRoundedRectangle(&rounded(r, CTRL_R + 1.0), &brush);
             }
-            let fg = if selected {
-                (Rgb(255, 255, 255), 1.0)
-            } else {
-                p.text
-            };
+            let fg = p.text;
+            let tint = page_tint(*page);
             if compact {
-                draw_text(dc, &brush, icon, &fonts.icon, r, fg);
-            } else {
-                draw_text(
-                    dc,
-                    &brush,
-                    icon,
-                    &fonts.icon,
-                    rect(r.left + 8.0, r.top, 22.0, NAV_H),
-                    fg,
+                let t = rect(
+                    r.left + ((r.right - r.left) - TILE) / 2.0,
+                    r.top + (NAV_H - TILE) / 2.0,
+                    TILE,
+                    TILE,
                 );
+                draw_tile(dc, &brush, t, tint, icon, &fonts.icon, 1.0);
+            } else {
+                let t = rect(r.left + 8.0, r.top + (NAV_H - TILE) / 2.0, TILE, TILE);
+                draw_tile(dc, &brush, t, tint, icon, &fonts.icon, 1.0);
                 draw_text(
                     dc,
                     &brush,
                     label,
                     &fonts.row,
-                    rect(r.left + 38.0, r.top, r.right - r.left - 46.0, NAV_H),
+                    rect(r.left + 44.0, r.top, r.right - r.left - 52.0, NAV_H),
                     fg,
                 );
             }
@@ -2509,12 +2536,26 @@ fn draw_content(
             .map(|(_, _, l)| *l)
             .unwrap_or("Settings");
         let mut y = origin_y + page_slide;
+        let (page_icon, tint) = PAGES
+            .iter()
+            .find(|(pg, _, _)| *pg == pane.page)
+            .map(|(pg, i, _)| (*i, page_tint(*pg)))
+            .unwrap_or(("", accent));
+        draw_tile(
+            dc,
+            &brush,
+            rect(cx + S1, y + 2.0, 28.0, 28.0),
+            tint,
+            page_icon,
+            &fonts.icon,
+            page_ease,
+        );
         draw_text(
             dc,
             &brush,
             page_name,
             &fonts.page_title,
-            rect(cx, y, cw, 32.0),
+            rect(cx + S1 + 38.0, y, cw - 38.0, 32.0),
             text_a,
         );
         y += 32.0 + S4;
@@ -2525,10 +2566,10 @@ fn draw_content(
                 &brush,
                 group.header,
                 &fonts.section,
-                rect(cx + S1, y, cw, 18.0),
-                muted_a,
+                rect(cx + S1, y, cw, SECTION_H),
+                text_a,
             );
-            y += 18.0 + S2;
+            y += SECTION_H + S2;
 
             let gh: f32 = group.rows.iter().map(|r| row_height(&r.control)).sum();
             let gr = rect(cx, y, cw, gh);
@@ -3205,6 +3246,10 @@ unsafe fn draw_look_preview(
     accent: Rgb,
     ease: f32,
 ) {
+    // Gambar asli (tertanam di exe); bila gagal dimuat, jatuh ke gambar buatan kode di bawah.
+    if crate::look_art::draw(dc, look, r, PREVIEW_RADIUS, ease) {
+        return;
+    }
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let fill = |c: Rgb, a: f32, rr: D2D_RECT_F, rad: f32| {
         brush.SetColor(&color(c, a * ease));
@@ -4579,7 +4624,7 @@ mod tests {
         assert!(content_height(&groups) <= 1500.0);
         assert_eq!(
             groups.last().map(|g| (g.header, g.rows.len())),
-            Some(("ACCENT", 2))
+            Some(("Accent", 2))
         );
     }
 
@@ -4662,8 +4707,8 @@ mod tests {
         let island = groups_for(&cfg, Page::Island, false);
         let g = island
             .iter()
-            .find(|g| g.header == "LYRICS")
-            .expect("LYRICS group");
+            .find(|g| g.header == "Lyrics")
+            .expect("Lyrics group");
         let titles: Vec<&str> = g.rows.iter().map(|r| r.title).collect();
         assert_eq!(
             titles,
@@ -4687,6 +4732,6 @@ mod tests {
         }
         assert!(groups_for(&cfg, Page::General, false)
             .iter()
-            .any(|g| g.header == "WEATHER"));
+            .any(|g| g.header == "Weather"));
     }
 }

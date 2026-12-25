@@ -75,7 +75,7 @@ daemon. Mati bawaan (`[ai] enabled = false`). Kode: `src/ai/` (inti) dan `src/ba
   (1 dtk) mengembalikan radius ke 12 dan sudut kartu + wilayah blur berubah di tengah jalan.
 - `[ai] show_in_bar`: angka kecil (jumlah token blok 5 jam aktif semua alat) di sebelah ikon; mati bawaan.
 - Klik kanan ikon: Refresh, Settings…
-- Settings > Menu Bar > grup "AI USAGE": Enable, Show in Menu Bar. Baris "AI Assistant" tetap mengatur ikonnya.
+- Settings > Menu Bar > grup "AI Usage": Enable, Show in Menu Bar. Baris "AI Assistant" tetap mengatur ikonnya.
 
 ## Urutan ikon
 

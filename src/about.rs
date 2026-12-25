@@ -64,7 +64,9 @@ const FOOTER_Y: f32 = 366.0;
 /// Jumlah baris kartu (Build, Made by, Updates).
 const ROWS: usize = 3;
 /// Kolom nilai pada baris Updates mulai sedikit setelah label.
-const FIELD_X: f32 = MARGIN + 14.0 + 80.0;
+const FIELD_X: f32 = MARGIN + 14.0 + TILE + 10.0 + 80.0;
+/// Kotak ikon berwarna di awal tiap baris kartu.
+const TILE: f32 = 24.0;
 /// Titik penutup tampil paling banyak sebanyak ini di kolom token (sisanya terpotong dari kiri).
 const SHOWN_DOTS: usize = 26;
 const ICON_PT: f32 = 72.0;
@@ -198,12 +200,13 @@ pub fn hit(mode: Mode, action_on: bool, x: f32, y: f32) -> Option<Btn> {
 
 struct Fonts {
     name: IDWriteTextFormat,
-    center: IDWriteTextFormat,
     para: IDWriteTextFormat,
     small: IDWriteTextFormat,
     label: IDWriteTextFormat,
     value: IDWriteTextFormat,
     button: IDWriteTextFormat,
+    /// Glyph ikon di kotak berwarna pada baris kartu.
+    glyph: IDWriteTextFormat,
 }
 
 impl Fonts {
@@ -244,17 +247,26 @@ impl Fonts {
                 Ok::<_, windows::core::Error>(f)
             };
             let mid = DWRITE_PARAGRAPH_ALIGNMENT_CENTER;
+            let glyph = {
+                let icons = font_family(&factory, "Segoe Fluent Icons", "Segoe MDL2 Assets");
+                let f = factory.CreateTextFormat(
+                    &icons,
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    13.0,
+                    w!(""),
+                )?;
+                f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                f.SetParagraphAlignment(mid)?;
+                f
+            };
             Ok(Self {
+                glyph,
                 name: mk(
                     DWRITE_FONT_WEIGHT_SEMI_BOLD,
                     26.0,
-                    DWRITE_TEXT_ALIGNMENT_CENTER,
-                    mid,
-                    false,
-                )?,
-                center: mk(
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    14.0,
                     DWRITE_TEXT_ALIGNMENT_CENTER,
                     mid,
                     false,
@@ -351,12 +363,14 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             }
         }
         text("wictop", &fonts.name, rect(0.0, 108.0, W, 34.0), p.text);
-        text(
-            &v.texts.version,
-            &fonts.center,
-            rect(0.0, 142.0, W, 22.0),
-            p.muted,
-        );
+        // Versi dalam kapsul tipis.
+        let chip_w = (v.texts.version.chars().count() as f32 * 7.4 + 28.0).max(80.0);
+        let chip = rect((W - chip_w) / 2.0, 147.0, chip_w, 22.0);
+        brush.SetColor(&color(p.card_bg.0, p.card_bg.1 * 1.4));
+        dc.FillRoundedRectangle(&rounded(chip, 11.0), &brush);
+        brush.SetColor(&color(p.border.0, p.border.1));
+        dc.DrawRoundedRectangle(&rounded(chip, 11.0), &brush, 1.0, None);
+        text(&v.texts.version, &fonts.small, chip, p.muted);
         text(
             v.texts.description,
             &fonts.para,
@@ -372,9 +386,9 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
         for i in 1..ROWS {
             dc.FillRectangle(
                 &rect(
-                    MARGIN + 14.0,
+                    MARGIN + 14.0 + TILE + 10.0,
                     CARD_Y + i as f32 * ROW_H,
-                    W - 2.0 * (MARGIN + 14.0),
+                    W - 2.0 * MARGIN - 28.0 - TILE - 10.0,
                     1.0,
                 ),
                 &brush,
@@ -386,17 +400,36 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
         } else {
             p.text
         };
-        for (i, (label, value)) in [
-            ("Build", v.texts.build.as_str()),
-            ("Made by", v.texts.author),
-            ("Updates", status.as_str()),
+        let updates_tint = if v.update.is_error() {
+            crate::tokens::WARN
+        } else {
+            Rgb(48, 209, 88)
+        };
+        for (i, (label, value, glyph, tint)) in [
+            (
+                "Build",
+                v.texts.build.as_str(),
+                "\u{E946}",
+                Rgb(10, 132, 255),
+            ),
+            ("Made by", v.texts.author, "\u{EB52}", Rgb(255, 55, 95)),
+            ("Updates", status.as_str(), "\u{E895}", updates_tint),
         ]
         .into_iter()
         .enumerate()
         {
             let ry = CARD_Y + i as f32 * ROW_H;
             let r = rect(MARGIN + 14.0, ry, W - 2.0 * (MARGIN + 14.0), ROW_H);
-            text(label, &fonts.label, r, p.muted);
+            let tile = rect(r.left, ry + (ROW_H - TILE) / 2.0, TILE, TILE);
+            brush.SetColor(&color(tint, 1.0));
+            dc.FillRoundedRectangle(&rounded(tile, TILE * 0.27), &brush);
+            text(glyph, &fonts.glyph, tile, (Rgb(255, 255, 255), 1.0));
+            text(
+                label,
+                &fonts.label,
+                rect(r.left + TILE + 10.0, ry, 80.0, ROW_H),
+                p.text,
+            );
             if i == ROWS - 1 {
                 if matches!(v.mode, Mode::Token { .. }) {
                     // Kolom isian tersamar: hanya titik, tidak pernah isi token.
@@ -421,7 +454,7 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
                     text(value, &fonts.value, r, status_color);
                 }
             } else {
-                text(value, &fonts.value, r, p.text);
+                text(value, &fonts.value, r, p.muted);
             }
         }
         text(

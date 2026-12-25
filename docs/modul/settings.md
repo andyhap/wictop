@@ -7,8 +7,17 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
 
 - **Halaman** (`enum Page`, `PAGES`): Menu Bar, Dynamic Island, Appearance, Layout & Clock, General.
   `groups_for(config, page, autostart_on)` mengembalikan `Vec<SettingGroup { header, rows }>`; header
-  grup mis. `MENU BAR ITEMS`, `BEHAVIOR`, `SYSTEM STATS`, `STYLE`, `ALERTS`, `LYRICS`, `ISLAND TABS`,
-  `STYLE & GLASS`, `ACCENT`, `MENU BAR`, `CLOCK`, `TEXT`, `WEATHER`, `GENERAL`.
+  grup (Title Case, huruf tebal 13,5 pt) mis. `Menu Bar Items`, `Behavior`, `System Stats`, `Style`, `Alerts`, `Lyrics`, `Island Tabs`,
+  `Style & Glass`, `Accent`, `Menu Bar`, `Clock`, `Text`, `Weather`, `General`.
+- **Tampilan**: sidebar memakai kotak ikon berwarna per halaman (`page_tint`: biru, ungu, merah muda, oranye,
+  hijau; glyph putih) dengan penanda halaman aktif netral (bukan penuh aksen); judul halaman memakai kotak ikon
+  yang sama. Kartu About: kotak ikon berwarna per baris (Build biru, Made by merah muda, Updates hijau/oranye
+  bila galat), versi dalam kapsul, nilai berwarna redup.
+- **Pratinjau gaya** (`LookPicker`): tiga gambar JPEG 480x300 (`assets/look-*.jpg`, tangkapan layar pemilik,
+  sekitar 18 KB per gambar) ditanam di exe lewat `include_bytes!`, didekode sekali per perangkat D2D oleh
+  `look_art.rs` (WIC) lalu digambar lewat kuas bitmap (potong tengah, sudut membulat). Satu gambar untuk tema
+  terang dan gelap. Bila dekode gagal, jatuh ke pratinjau buatan kode `draw_look_preview`. Folder `assets/`
+  hanya dibutuhkan saat kompilasi; exe jadi tidak bergantung pada berkas lain.
 - **Jenis kontrol** (`enum Control`): `Toggle { on, section, key }`, `Cycle { label, next_toml, section, key }`,
   `Choice { label, id, writes }` (pilihan bernilai dinamis; satu klik bisa menulis beberapa kunci sekaligus),
   `Autostart`, `OpenConfig`, `LookPicker` (tiga kartu pratinjau gaya), `AccentMode` (tombol siklus warna

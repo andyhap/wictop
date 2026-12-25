@@ -12,6 +12,7 @@ mod crashlog;
 mod frame;
 mod fullscreen;
 mod hello;
+mod look_art;
 mod menu;
 mod motion;
 mod persist;
