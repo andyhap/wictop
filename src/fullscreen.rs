@@ -3,10 +3,13 @@
 //! tersangkut tersembunyi. Keputusan "benar-benar fullscreen" diambil dari keadaan nyata
 //! (`SHQueryUserNotificationState` + jendela latar depan), bukan dari pemberitahuan saja.
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY,
@@ -289,7 +292,7 @@ pub struct Gate {
 
 impl Gate {
     /// Jeda cek ulang setelah ABN(true) yang belum terkonfirmasi.
-    pub const DELAYS_MS: [u32; 3] = [250, 500, 1000];
+    pub const DELAYS_MS: [u32; 4] = [100, 250, 500, 1000];
 
     #[cfg(test)]
     pub fn pending(&self) -> bool {
@@ -349,26 +352,98 @@ pub fn probe(own: &[HWND]) -> Probe {
     }
 }
 
+/// Jendela depan (sekarang) menutup penuh monitor utama? Bacaan murah (tanpa query shell) untuk
+/// polling: query status notifikasi baru dilakukan bila ini benar.
+pub fn foreground_covers_monitor(own: &[HWND]) -> bool {
+    foreground(own).0.covers_monitor
+}
+
 /// Jendela depan (sekarang) milik wictop sendiri?
 pub fn foreground_is_own(own: &[HWND]) -> bool {
     // SAFETY: hanya membaca jendela latar depan.
     own.contains(&unsafe { GetForegroundWindow() })
 }
 
+/// Hasil jalur foreground untuk flag yang mati.
+pub enum Enter {
+    /// Keputusan `decide` benar: terapkan sekarang.
+    Apply(Probe),
+    /// Jendela depan menutup monitor tetapi shell belum menandainya (status notifikasi menyusul
+    /// beberapa puluh ms setelah fokus pindah): cek ulang lewat `Gate`.
+    Settle(Probe),
+    /// Bukan kandidat, atau tidak perlu probe.
+    Ignore,
+}
+
 /// Jalur foreground untuk flag yang MATI: game yang menampilkan jendelanya lebih dulu dan baru
 /// mengambil fokus belasan detik kemudian sudah melewati gerbang ABN(true). Saat jendela depan
-/// berganti, `probe` dipanggil (hanya bila flag mati dan jendela depan bukan milik wictop) dan
-/// hasilnya dikembalikan bila keputusan `decide` benar; syaratnya sama dengan gerbang, tidak
-/// dilonggarkan. Flag yang sudah menyala diurus rekonsiliasi dan ABN(false).
-pub fn enter_on_foreground(
-    flag_on: bool,
-    fg_is_own: bool,
-    probe: impl FnOnce() -> Probe,
-) -> Option<Probe> {
+/// berganti, `probe` dipanggil (hanya bila flag mati dan jendela depan bukan milik wictop).
+/// Syarat menerapkan sama dengan gerbang (`decide`), tidak dilonggarkan. Bila jendela depan
+/// menutup monitor tetapi `decide` belum benar, hasilnya `Settle`: status shell memang baru
+/// berubah sekitar 80 ms setelah pergantian fokus (terukur pada Silver Palace), jadi satu bacaan
+/// saat event terlalu cepat. Flag yang sudah menyala diurus rekonsiliasi dan ABN(false).
+pub fn enter_on_foreground(flag_on: bool, fg_is_own: bool, probe: impl FnOnce() -> Probe) -> Enter {
     if flag_on || fg_is_own {
-        return None;
+        return Enter::Ignore;
     }
-    Some(probe()).filter(|p| p.fullscreen)
+    let p = probe();
+    if p.fullscreen {
+        Enter::Apply(p)
+    } else if p.window.is_some() {
+        Enter::Settle(p)
+    } else {
+        Enter::Ignore
+    }
+}
+
+/// Nama exe (huruf kecil) pemilik jendela, atau kosong bila tidak terbaca.
+fn exe_name_of(hwnd: HWND) -> String {
+    // SAFETY: hanya membaca pid jendela lalu nama image proses (hak query terbatas).
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            h,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buf[..len as usize]);
+        path.rsplit(['\\', '/'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    }
+}
+
+/// Murni: apakah (kelas, exe) adalah UI Start/Search milik shell? Terukur di Windows 11:
+/// Start = `StartMenuExperienceHost.exe`, Search/Start baru = `SearchHost.exe`, keduanya kelas
+/// `Windows.UI.Core.CoreWindow`. Toast (`ShellExperienceHost`) dan papan ketik
+/// (`TextInputHost`) memakai kelas yang sama tetapi bukan Start, jadi exe ikut diperiksa.
+pub fn is_start_ui_parts(class: &str, exe_lower: &str) -> bool {
+    class == "Windows.UI.Core.CoreWindow"
+        && matches!(exe_lower, "startmenuexperiencehost.exe" | "searchhost.exe")
+}
+
+/// Jendela depan sekarang adalah menu Start/Search (tombol Windows ditekan)?
+pub fn foreground_is_start_ui() -> bool {
+    // SAFETY: hanya membaca jendela depan.
+    let h = unsafe { GetForegroundWindow() };
+    if h.is_invalid() {
+        return false;
+    }
+    let class = class_of(h);
+    class == "Windows.UI.Core.CoreWindow" && is_start_ui_parts(&class, &exe_name_of(h))
 }
 
 /// Bacaan untuk rekonsiliasi: jendela yang dilacak bila ada, selain itu keputusan lama.
@@ -589,12 +664,50 @@ mod tests {
                 probe_of(q, fg)
             });
             let ctx = format!("on={on} own={own} {q:?} {fg:?}");
-            assert_eq!(got.is_some(), want, "{ctx}");
-            if let Some(p) = got {
+            assert_eq!(matches!(got, Enter::Apply(_)), want, "{ctx}");
+            if let Enter::Apply(p) = got {
                 assert_eq!(p.window.is_some(), has_win, "{ctx}");
             }
             assert_eq!(probed, !on && !own, "probe hanya bila perlu: {ctx}");
         }
+    }
+
+    /// Terukur: saat fokus pindah ke game, status shell masih "Other" ~80 ms. Jendela yang
+    /// menutup monitor tetapi belum diputuskan harus masuk `Settle` (dicek ulang), bukan dibuang.
+    #[test]
+    fn covering_window_with_stale_status_settles() {
+        for q in [Some(Quns::Other), Some(Quns::Accepts)] {
+            let got = enter_on_foreground(false, false, || probe_of(q, FG));
+            assert!(matches!(got, Enter::Settle(_)), "{q:?}");
+        }
+        // Tidak menutup monitor (mis. jendela biasa): tidak ada cek ulang.
+        let got = enter_on_foreground(false, false, || probe_of(Some(Quns::Other), NOFG));
+        assert!(matches!(got, Enter::Ignore));
+        // Flag sudah menyala / depan milik sendiri: tanpa probe sama sekali.
+        let got = enter_on_foreground(true, false, || unreachable!());
+        assert!(matches!(got, Enter::Ignore));
+        let got = enter_on_foreground(false, true, || unreachable!());
+        assert!(matches!(got, Enter::Ignore));
+    }
+
+    #[test]
+    fn start_ui_is_recognised_by_class_and_exe() {
+        let core = "Windows.UI.Core.CoreWindow";
+        assert!(is_start_ui_parts(core, "searchhost.exe"));
+        assert!(is_start_ui_parts(core, "startmenuexperiencehost.exe"));
+        // Toast dan papan ketik: kelas sama, bukan Start.
+        assert!(!is_start_ui_parts(core, "shellexperiencehost.exe"));
+        assert!(!is_start_ui_parts(core, "textinputhost.exe"));
+        // Game dan task switcher (Alt+Tab / Win+Tab) tidak memunculkan bar.
+        assert!(!is_start_ui_parts(
+            "UnrealWindow",
+            "silverpalaceclient-win64-shipping.exe"
+        ));
+        assert!(!is_start_ui_parts(
+            "XamlExplorerHostIslandWindow",
+            "explorer.exe"
+        ));
+        assert!(!is_start_ui_parts("Windows.UI.Core.CoreWindow", ""));
     }
 
     #[test]
@@ -607,9 +720,9 @@ mod tests {
     #[test]
     fn gate_confirms_on_second_recheck() {
         let mut g = Gate::default();
-        assert_eq!(g.on_abn_true(false), Step::Wait(250));
+        assert_eq!(g.on_abn_true(false), Step::Wait(100));
         assert!(g.pending());
-        assert_eq!(g.on_timer(false), Step::Wait(500));
+        assert_eq!(g.on_timer(false), Step::Wait(250));
         assert_eq!(g.on_timer(true), Step::Apply);
         assert!(!g.pending());
     }
@@ -625,7 +738,7 @@ mod tests {
             step = g.on_timer(false);
             applied |= step == Step::Apply;
         }
-        assert_eq!((waits, step, applied), (3, Step::Drop, false));
+        assert_eq!((waits, step, applied), (4, Step::Drop, false));
         assert!(!g.pending());
         assert_eq!(
             g.on_timer(true),

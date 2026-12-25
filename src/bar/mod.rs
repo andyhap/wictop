@@ -102,6 +102,11 @@ const TIMER_FS_PENDING: usize = 13;
 const CLAMP_MS: u32 = 100;
 /// Satu kali: panel Wi-Fi menutup sendiri sesaat setelah tersambung.
 const TIMER_WIFI_CLOSE: usize = 14;
+/// Polling lambat selama flag fullscreen mati: pergantian fokus ke game kadang tidak mengirim
+/// event foreground sama sekali (terukur pada Silver Palace: fokus pindah tanpa event selama
+/// puluhan detik), sehingga event saja tidak cukup untuk masuk ke mode fullscreen.
+const TIMER_FS_ENTRY: usize = 15;
+const FS_ENTRY_MS: u32 = 1000;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
 const TIMER_STATS: usize = 4;
@@ -213,6 +218,8 @@ struct Bar {
     fullscreen: Cell<bool>,
     /// Jendela fullscreen yang dilacak (monitor utama); None = Presentation / tak diketahui.
     fs_window: Cell<Option<HWND>>,
+    /// Saat fullscreen: bar dan notch dimunculkan sementara karena menu Start/Search terbuka.
+    peek: Cell<bool>,
     /// Jendela terakhir yang diturunkan dari balik bar (hwnd, tick).
     last_clamp: Cell<Option<(isize, u64)>>,
     fullscreen_votes: RefCell<fullscreen::Votes>,
@@ -335,6 +342,7 @@ pub fn run(config: Config) -> Result<bool> {
             hidden_mode: Cell::new(false),
             fullscreen: Cell::new(false),
             fs_window: Cell::new(None),
+            peek: Cell::new(false),
             last_clamp: Cell::new(None),
             fullscreen_votes: RefCell::new(fullscreen::Votes::default()),
             fullscreen_gate: RefCell::new(fullscreen::Gate::default()),
@@ -586,6 +594,10 @@ impl Bar {
             return;
         }
         self.kill(TIMER_STARTUP);
+        // SAFETY: timer pada jendela sendiri.
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_FS_ENTRY, FS_ENTRY_MS, None);
+        }
         // Isi ulang semua keadaan awal sebelum bar terlihat (jendela depan/desktop, volume,
         // baterai, jam, stats, cuaca dari cache), supaya tidak ada item yang menunggu event.
         self.prime();
@@ -2232,6 +2244,7 @@ impl Bar {
     /// Satu jalur masuk/keluar fullscreen: dipakai ABN dan rekonsiliasi.
     fn set_fullscreen(&self, on: bool) {
         self.fullscreen.set(on);
+        self.peek.set(false);
         if !on {
             self.fs_window.set(None);
         }
@@ -2294,17 +2307,81 @@ impl Bar {
     /// (`decide`); diterapkan lewat jalur yang sama dengan `run_gate_step`.
     fn enter_fullscreen_on_foreground(&self) {
         let own = [self.hwnd, self.pill.get()];
-        let Some(p) = fullscreen::enter_on_foreground(
+        let enter = fullscreen::enter_on_foreground(
             self.fullscreen.get(),
             fullscreen::foreground_is_own(&own),
             || fullscreen::probe(&own),
-        ) else {
-            return;
-        };
+        );
+        match enter {
+            fullscreen::Enter::Apply(p) => self.apply_enter(p.window),
+            // Status shell menyusul beberapa puluh ms setelah fokus pindah: cek ulang singkat
+            // lewat gerbang yang sama dengan ABN(true) (tidak pernah menerapkan tanpa konfirmasi).
+            fullscreen::Enter::Settle(p) => {
+                let step = self.fullscreen_gate.borrow_mut().on_abn_true(false);
+                self.run_gate_step(step, p.window);
+            }
+            fullscreen::Enter::Ignore => {}
+        }
+    }
+
+    fn apply_enter(&self, window: Option<HWND>) {
         self.fullscreen_gate.borrow_mut().cancel();
         self.kill(TIMER_FS_PENDING);
         self.set_fullscreen(true);
-        self.fs_window.set(p.window);
+        self.fs_window.set(window);
+    }
+
+    /// Jaring pengaman untuk event foreground yang tidak datang: syarat masuknya sama persis
+    /// (`decide`), hanya dipicu timer. Murah: satu bacaan jendela depan, dan query shell hanya
+    /// bila jendela depan menutup monitor. Tidak memulai gerbang cek ulang (itu urusan event).
+    fn poll_fullscreen_entry(&self) {
+        if self.fullscreen.get() {
+            return;
+        }
+        let own = [self.hwnd, self.pill.get()];
+        if fullscreen::foreground_is_own(&own) || !fullscreen::foreground_covers_monitor(&own) {
+            return;
+        }
+        if let fullscreen::Enter::Apply(p) =
+            fullscreen::enter_on_foreground(false, false, || fullscreen::probe(&own))
+        {
+            self.apply_enter(p.window);
+        }
+    }
+
+    /// Tombol Windows ditekan saat fullscreen: menu Start/Search di atas game. Bar dan notch
+    /// muncul selama menu itu terbuka dan turun lagi saat fokus kembali ke game. Status
+    /// fullscreen dan jendela yang dilacak tidak disentuh. Task switcher (Alt+Tab/Win+Tab)
+    /// sengaja tidak memunculkan bar. Mode sembunyi otomatis tidak ikut (bar memang disembunyikan).
+    fn sync_start_peek(&self) {
+        if !self.fullscreen.get() || self.hidden_mode.get() {
+            return;
+        }
+        let own = [self.hwnd, self.pill.get()];
+        // Menu/panel wictop yang dibuka dari bar yang sedang muncul: biarkan apa adanya.
+        if fullscreen::foreground_is_own(&own) {
+            return;
+        }
+        let want = fullscreen::foreground_is_start_ui();
+        if want == self.peek.get() {
+            return;
+        }
+        self.peek.set(want);
+        // SAFETY: jendela milik kita; urutan z saja, tanpa aktivasi.
+        unsafe {
+            let z = if want { HWND_TOPMOST } else { HWND_BOTTOM };
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(z),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        // Setelah z-order: pill ikut naik/turun, lalu animasinya masuk/keluar.
+        pill::fullscreen(self.pill.get(), !want);
     }
 
     /// Turunkan jendela depan yang puncaknya di balik bar (lihat `clamp::clamp_top`).
@@ -2480,6 +2557,7 @@ impl Bar {
             TIMER_STARTUP => self.finish_startup(),
             TIMER_FULLSCREEN => self.reconcile_fullscreen(),
             TIMER_FS_PENDING => self.fullscreen_pending_timer(),
+            TIMER_FS_ENTRY => self.poll_fullscreen_entry(),
             TIMER_WIFI_CLOSE => {
                 self.kill(TIMER_WIFI_CLOSE);
                 let due = menu::panel::open_tag() == Some(TAG_WIFI)
@@ -2777,6 +2855,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_FOREGROUND => {
             bar.reconcile_fullscreen();
             bar.enter_fullscreen_on_foreground();
+            bar.sync_start_peek();
             if bar.config.borrow().bar.keep_windows_below {
                 // Setel ulang timer sekali pakai: rentetan event digabung.
                 SetTimer(Some(hwnd), TIMER_CLAMP, CLAMP_MS, None);

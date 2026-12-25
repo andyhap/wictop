@@ -37,6 +37,9 @@ Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap ber
   lebih lama (mis. Silver Palace) ditangkap jalur foreground saat ia menjadi jendela depan (belum teruji
   langsung di game itu). Game yang tak pernah menjadi jendela depan dan tak mengirim ABN tidak terdeteksi;
   `ABN(true)` saat fokus di monitor lain ditolak sampai jendelanya menjadi jendela depan.
+- Tombol Windows saat fullscreen memunculkan bar dan notch selama Start/Search terbuka (tidak di mode
+  `auto_hide`; Alt+Tab/Win+Tab tidak memunculkan bar). Masuk fullscreen bisa tertunda sampai 1 dtk bila event
+  foreground tidak datang (polling 1 dtk).
 - Bar monitor kedua belum punya penanganan fullscreen sendiri (mengikuti flag yang sama; game fullscreen di
   monitor kedua tidak menyembunyikan apa pun di monitor utama, yang memang benar untuk notch).
 - Fullscreen: jendela fullscreen yang berganti HWND tanpa ABN(true) baru melepas flag; overlay besar tanpa

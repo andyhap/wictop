@@ -116,6 +116,12 @@ gejala muncul. Hasil: shell melaporkan BUSY untuk jendela Tauri (maximize atau b
 dan ABN_FULLSCREENAPP(true) mentah diterima. Perbaikan: validasi ABN(true), pelacak jendela fullscreen,
 rekonsiliasi ([arsitektur.md](arsitektur.md#4-deteksi-fullscreen-srcfullscreenrs-barset_fullscreen)).
 
+### Notch tidak langsung hilang saat game dibuka
+Pembuktian: build uji dengan jejak keputusan (env `WICTOP_TRACE`, dihapus lagi setelah dipakai) + pemantau
+pasif. Dua sebab terukur: status shell menyusul ±80 ms setelah fokus pindah, dan fokus kadang pindah tanpa
+event foreground sama sekali. Perbaikan: `Enter::Settle` lewat `Gate` dan polling 1 dtk
+([arsitektur.md](arsitektur.md#4-deteksi-fullscreen-srcfullscreenrs-barset_fullscreen)).
+
 ### SMTC dan Limusic
 Pembuktian: pencatat pasif status sesi SMTC (status, posisi, `LastUpdatedTime` per sesi) memperlihatkan
 sesi Limusic melapor Playing/Paused bolak-balik dalam sub-detik dan posisi melompat antara nilai lama dan

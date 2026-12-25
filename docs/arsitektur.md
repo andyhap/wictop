@@ -56,7 +56,8 @@ Timer hanya hidup selama dibutuhkan: `TIMER_CLOCK`=1 (jam), `TIMER_INPUT`=2, `TI
 tombol menunggu aplikasi di depan), `TIMER_STATS`=4, `TIMER_REVEAL`=5, `TIMER_HIDE_POLL`=6,
 `TIMER_HIDE`=7, `TIMER_MAXIMIZED`=8, `TIMER_WEATHER`=9 (15 menit, hanya bila cuaca aktif),
 `TIMER_STARTUP`=10 (jaring pengaman sapaan), `TIMER_FULLSCREEN`=11 (hanya saat flag fullscreen),
-`TIMER_CLAMP`=12 (sekali pakai 100 ms), `TIMER_FS_PENDING`=13 (cek ulang ABN true, sekali pakai).
+`TIMER_CLAMP`=12 (sekali pakai 100 ms), `TIMER_FS_PENDING`=13 (cek ulang ABN true, sekali pakai),
+`TIMER_FS_ENTRY`=15 (polling 1 dtk saat flag fullscreen mati, jaring pengaman event foreground yang tidak datang).
 
 ## 2. Render dan kebijakan idle
 
@@ -130,6 +131,20 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
   gerbang, dan gerbang yang menunggu dibatalkan. Syarat tidak dilonggarkan: jendela maximize biasa (Accepts),
   jendela di monitor kedua, dan overlay tetap tidak memicu. Pelepasan tetap lewat ABN(false) +
   `still_fullscreen` + hysteresis `Votes`.
+- **Dua celah masuk yang terbukti pada Silver Palace** (jejak keputusan di dalam wictop + pemantau pasif):
+  1. Status shell (`SHQueryUserNotificationState`) berubah menjadi BUSY ±80 ms *setelah* fokus pindah ke
+     game, jadi satu bacaan saat event membaca "Other". `enter_on_foreground` kini mengembalikan
+     `Enter::Settle` bila jendela depan menutup monitor tetapi `decide` belum benar, dan `Gate` (100/250/500/
+     1000 ms) mengecek ulang. `Gate` tetap tidak pernah menerapkan tanpa konfirmasi.
+  2. Fokus kadang pindah ke game **tanpa event `EVENT_SYSTEM_FOREGROUND` sama sekali** (tidak ada
+     `WM_FOREGROUND` selama puluhan detik). `TIMER_FS_ENTRY` (1 dtk, hanya saat flag mati) menjalankan
+     syarat yang sama; bacaan murah dulu (jendela depan menutup monitor), query shell hanya bila benar.
+- **Tombol Windows saat fullscreen (`Bar::sync_start_peek`)**: bila jendela depan adalah Start/Search
+  (`Windows.UI.Core.CoreWindow` milik `StartMenuExperienceHost.exe`/`SearchHost.exe`, murni di
+  `is_start_ui_parts`), bar naik ke `HWND_TOPMOST` dan `pill::fullscreen(false)` memasukkan notch; saat fokus
+  kembali ke jendela lain keduanya turun lagi. Flag fullscreen, `fs_window`, dan rekonsiliasi tidak disentuh
+  (terukur: `reconcile real=true` tetap selama menu terbuka). Task switcher (Alt+Tab/Win+Tab,
+  `XamlExplorerHostIslandWindow`) sengaja tidak memunculkan bar. Tidak aktif di mode `auto_hide`.
 - Batas dan risiko: [status.md](status.md). **(belum teruji langsung)**
 
 ## 5. Penahan jendela (`src/bar/clamp.rs`)
