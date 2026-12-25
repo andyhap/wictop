@@ -25,6 +25,9 @@ const MIN_INTERVAL: Duration = Duration::from_millis(2);
 /// tanpa batas ini (GPU wictop 25-56% saat animasi); animasi memakai jam nyata sehingga batas
 /// tidak membuat gerak melompat. Animasi Composition (DWM) tidak terpengaruh.
 pub const MAX_FPS: u32 = 60;
+/// Batas khusus pill (gerak paling terlihat: pegas buka/tutup, geser tab): 90 fps. Layar 180 Hz = tiap
+/// 2 vblank (90), 165 Hz = tiap 2 vblank (82,5), 144 Hz = 144/2 = 72, 60 Hz = 60.
+pub const PILL_FPS: u32 = 90;
 
 /// Berapa vblank per satu frame agar laju ≤ `cap_fps`: bilangan bulat terdekat dari
 /// refresh/cap, minimal 1 (180 Hz/60 = 3; 144 Hz/60 = 2 -> 72 fps; 60 Hz/60 = 1; cap 0 = 1).
@@ -43,8 +46,8 @@ struct Sub {
     pending: bool,
     /// Sejak kapan `pending` (untuk membuang pelanggan yang tak pernah membalas).
     since: Instant,
-    /// Kena batas fps (Settings tidak: ia menggulir bitmap cache yang murah).
-    capped: bool,
+    /// Batas fps pelanggan ini; 0 = tanpa batas (Settings: ia menggulir bitmap cache yang murah).
+    cap_fps: u32,
     /// Vblank sejak frame terakhir dikirim ke pelanggan ini.
     skipped: u32,
 }
@@ -103,15 +106,20 @@ pub fn step(last: &mut f64) -> f32 {
 
 /// Mulai menerima `message()` tiap frame layar. Aman dipanggil berulang.
 pub fn start(hwnd: HWND) {
-    start_with(hwnd, true);
+    start_with(hwnd, MAX_FPS);
+}
+
+/// Seperti [`start`] tetapi dengan batas fps sendiri (pill: [`PILL_FPS`]).
+pub fn start_at(hwnd: HWND, max_fps: u32) {
+    start_with(hwnd, max_fps);
 }
 
 /// Seperti [`start`] tetapi tanpa batas fps (hanya untuk animasi yang murah, mis. gulir Settings).
 pub fn start_uncapped(hwnd: HWND) {
-    start_with(hwnd, false);
+    start_with(hwnd, 0);
 }
 
-fn start_with(hwnd: HWND, capped: bool) {
+fn start_with(hwnd: HWND, cap_fps: u32) {
     let c = clock();
     let mut subs = c.subs.lock().unwrap_or_else(|e| e.into_inner());
     if !subs.iter().any(|s| s.hwnd == hwnd.0 as isize) {
@@ -119,7 +127,7 @@ fn start_with(hwnd: HWND, capped: bool) {
             hwnd: hwnd.0 as isize,
             pending: false,
             since: Instant::now(),
-            capped,
+            cap_fps,
             skipped: 0,
         });
     }
@@ -193,7 +201,6 @@ fn run() {
                 0.9 * period_ms + 0.1 * dt
             };
         }
-        let per_frame = vblanks_per_frame(period_ms, MAX_FPS);
         let since = last.elapsed();
         if since < MIN_INTERVAL {
             std::thread::sleep(MIN_INTERVAL - since);
@@ -207,9 +214,9 @@ fn run() {
                 }
                 return true;
             }
-            if s.capped {
+            if s.cap_fps > 0 {
                 s.skipped += 1;
-                if s.skipped < per_frame {
+                if s.skipped < vblanks_per_frame(period_ms, s.cap_fps) {
                     return true;
                 }
                 s.skipped = 0;
@@ -308,6 +315,10 @@ mod tests {
         assert_eq!(n(1000.0 / 180.0, 0), 1);
         assert_eq!(n(0.0, 60), 1);
         assert_eq!(n(1000.0 / 180.0, 90), 2);
+        // Pill (90 fps): 180 Hz -> 2 vblank (90), 165 Hz -> 2 (82,5), 144 Hz -> 2 (72), 60 Hz -> 1.
+        assert_eq!(n(1000.0 / 165.0, super::PILL_FPS), 2);
+        assert_eq!(n(1000.0 / 144.0, super::PILL_FPS), 2);
+        assert_eq!(n(1000.0 / 60.0, super::PILL_FPS), 1);
     }
 
     #[test]

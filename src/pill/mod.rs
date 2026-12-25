@@ -1027,8 +1027,8 @@ impl Pill {
         if !self.animating {
             self.animating = true;
             self.last_frame = frame::now_ms();
-            // Detak per vblank layar (180/165 Hz), bukan timer 15 ms.
-            frame::start(self.hwnd);
+            // Detak per vblank layar (180/165 Hz), bukan timer 15 ms; pill dibatasi 90 fps.
+            frame::start_at(self.hwnd, frame::PILL_FPS);
         }
     }
 

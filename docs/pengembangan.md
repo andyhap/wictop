@@ -58,11 +58,13 @@ jadi pratinjau kaca hanya perkiraan.
 
 ## Performa animasi
 
-- **Batas frame** (`frame.rs`): animasi konten (panel, pill, bar, alert) dibatasi 60 fps. Jam frame mengukur
+- **Batas frame** (`frame.rs`): animasi konten (panel, bar, alert) dibatasi 60 fps, **pill 90 fps**
+  (`PILL_FPS`: 180 Hz = tiap 2 vblank = 90, 165 Hz = 82,5, 144 Hz = 72, 60 Hz = 60). Jam frame mengukur
   periode vblank dan melewati vblank per pelanggan (`vblanks_per_frame`: 180 Hz = tiap 3, 144 Hz = tiap 2,
   60 Hz = tiap 1). Settings tidak dibatasi (`start_uncapped`, gulir bitmap cache). Semua animasi memakai
   waktu nyata, jadi gerak tidak melompat. Animasi buka/tutup panel memakai Composition (DWM), tidak terpengaruh.
-  Batas = konstanta `MAX_FPS` (60) di `frame.rs`.
+  Batas = konstanta `MAX_FPS` (60) dan `PILL_FPS` (90) di `frame.rs`; tiap pelanggan membawa batasnya sendiri
+  (`start`, `start_at`, `start_uncapped`).
 - **Notch**: `SetWindowRgn` hanya dipanggil bila region piksel berubah (`RegionKey`), bukan tiap frame.
 - **Notification Center**: bitmap ikon di-cache per perangkat (FIFO 24, dilepas saat panel ditutup); lapisan
   opasitas dilewati bila alpha penuh; jeda bertahap antar baris dikecilkan agar total ≤ 240 ms
