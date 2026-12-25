@@ -2,7 +2,7 @@
 
 Menu bar dan notch/pill ringan untuk Windows 11, gaya macOS, ditulis dengan Rust, Win32,
 Direct2D, dan DirectComposition (tanpa WebView). Satu proses kecil: bar di tepi atas yang mereservasi ruang
-sebagai AppBar, dengan notch ala Dynamic Island di tengahnya. Dipakai pribadi.
+sebagai AppBar, dengan notch ala Dynamic Island di tengahnya.
 
 ## Fitur utama
 
@@ -15,14 +15,14 @@ sebagai AppBar, dengan notch ala Dynamic Island di tengahnya. Dipakai pribadi.
 ## Persyaratan
 
 Windows 11 (x64). Build dari WSL/Linux memakai nix (lihat `build.sh`); di Windows cukup rustup
-(target `x86_64-pc-windows-gnu` sudah dicoba; MSVC belum).
+(target `x86_64-pc-windows-gnu`; MSVC belum didukung).
 
 ## Build dan jalankan
 
     ./build.sh                                        # release; hasil: target/x86_64-pc-windows-gnu/release/wictop.exe
     ./build.sh clippy --release --all-targets -- -D warnings
     ./build.sh test --release
-    cargo build --release                             # native di Windows (belum pernah dicoba dengan MSVC)
+    cargo build --release                             # native di Windows (target gnu)
 
 Salin `wictop.exe` ke folder tetap lalu jalankan. Perintah:
 
@@ -60,10 +60,9 @@ Referensi lengkap: [docs/config.md](docs/config.md).
 ## Dokumentasi
 
 Indeks: [docs/README.md](docs/README.md). Panduan fitur: [docs/fitur.md](docs/fitur.md). Arsitektur:
-[docs/arsitektur.md](docs/arsitektur.md). Pengembangan: [docs/pengembangan.md](docs/pengembangan.md). Status dan batas:
-[docs/status.md](docs/status.md) (banyak perilaku Win32 belum teruji langsung di desktop).
+[docs/arsitektur.md](docs/arsitektur.md). Pengembangan: [docs/pengembangan.md](docs/pengembangan.md). Batas yang diketahui:
+[docs/batasan.md](docs/batasan.md).
 
-## Pemakaian pribadi dan asal kode
+## Lisensi dan asal kode
 
-Repo ini untuk pemakaian pribadi: jangan dipublikasikan atau dibagikan, termasuk exe-nya. Kodenya
-ditulis sendiri.
+Proyek pribadi; kode dan exe tidak didistribusikan. Kodenya ditulis sendiri.

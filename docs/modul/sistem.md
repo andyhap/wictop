@@ -27,3 +27,41 @@ operasi yang bisa memblokir berjalan di thread pekerja yang melapor lewat `Notif
   selalu dipulihkan.
 - Tes tidak pernah memanggil `ExitWindowsEx`/`SetSuspendState`/`LockWorkStation`.
 - Nama/SSID/PIN/password/teks pencarian tidak dicatat ke log.
+
+## Menyembunyikan OSD/toast Windows (`suppress.rs`)
+
+- Hook WinEvent out-of-context di thread khusus berprioritas tinggi (bukan thread UI yang bisa sibuk
+  menganimasikan HUD pill).
+- Jendela yang dipindah ke luar layar dicatat beserta posisi aslinya dan dikembalikan saat quit, logoff, panic,
+  dan saat opsi dimatikan. Bila proses dimatikan paksa, jendela tertinggal di -32000 dan Windows memosisikannya
+  ulang sendiri pada tampil berikutnya.
+- Celah: explorer memindahkan OSD ke layar lalu menampilkannya pada setiap perubahan, dan hook out-of-context selalu
+  datang sesudahnya, jadi satu frame bisa lolos pada perubahan beruntun. Aturan OSD `XamlExplorerHostIslandWindow`
+  hanya cocok untuk jendela di separuh bawah layar; OSD milik driver/OEM (kelas jendela lain) tidak dikenali.
+- `[pill] volume` dan `brightness` bawaan `false`; OSD Windows tetap disembunyikan bila `hide_windows_osd` aktif.
+
+## Dropdown Background Apps (`tray.rs`, `trayui.rs`)
+
+- Tombol bar (`[items] tray_icons = "grouped"`, bawaan) membuka dropdown aplikasi tray yang berjalan; ikon dari
+  `IconSnapshot` di `HKCU\Control Panel\NotifyIconSettings` (hanya dibaca).
+- Klik kiri = aksi klik-kiri asli ikon (UI Automation Invoke); klik kanan = menu konteks asli aplikasi
+  (`ShowContextMenu`). Ikon di overflow hanya terjangkau saat flyout "Show hidden icons" terbuka, jadi flyout dibuka
+  sesaat saat pengguna memilih item, langsung dipindah ke luar layar, lalu ditutup (klik kiri) atau dibiarkan
+  tertutup sendiri setelah menu konteks selesai (klik kanan, maks 15 dtk). Posisi asli dikembalikan di semua jalur.
+- Nama: tooltip tanpa akhiran (" - …", ": …", nomor versi), lalu ProductName, lalu FileDescription info versi exe
+  (akhiran " Tray" dibuang), lalu nama exe. `ExecutablePath` berawalan GUID known folder diperluas lewat
+  `SHGetKnownFolderPath` atau diambil dari citra proses yang berjalan.
+- Pencocokan item registry ↔ tombol tray memakai nama/tooltip/info versi/nama exe, tanpa membedakan huruf besar,
+  simbol merek (®, ™, ©), dan akhiran " Tray" (juga kebalikannya: nama tombol ≥5 huruf yang termuat dalam petunjuk).
+  Bila beberapa tombol cocok (ikon hantu dari proses mati), yang terakhir dipakai. Ikon yang tidak cocok: klik kiri
+  membuka jendela/exe aplikasi, klik kanan tidak melakukan apa-apa.
+- Fokus: Invoke lewat UI Automation menjadikan taskbar foreground; sesudah aksi, bila taskbar masih foreground,
+  fokus dikembalikan ke jendela sebelumnya (klik kiri diberi 500 ms agar jendela yang dibuka tetap di depan).
+  Sebelum aksi, hak foreground wictop diteruskan ke explorer (`AllowSetForegroundWindow`).
+- Akhir menu klik kanan: menu Win32 lewat event menu; menu lain (WinForms, XAML) lewat jendela popup aplikasi atau
+  foreground yang kembali ke taskbar. Menu konteks Win32 yang muncul jauh dari kursor dipindah ke dekat kursor.
+- Penjaga: bila wictop dimatikan paksa selagi flyout tersembunyi, proses `wictop --tray-guard <pid> <hwnd>`
+  (dijalankan hanya saat wictop membuka flyout) menutup flyout lewat chevron dan mengembalikan fokus (maks 30 dtk).
+- Entri registry yang basi bisa ikut tampil.
+- Diagnosis tanpa instance: `wictop --tray-probe <nama> left|right` dan `wictop --tray-probe apps` →
+  `%TEMP%\wictop-tray-probe.log`.

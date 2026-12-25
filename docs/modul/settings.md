@@ -13,7 +13,7 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
   hijau; glyph putih) dengan penanda halaman aktif netral (bukan penuh aksen); judul halaman memakai kotak ikon
   yang sama. Kartu About: kotak ikon berwarna per baris (Build biru, Made by merah muda, Updates hijau/oranye
   bila galat), versi dalam kapsul, nilai berwarna redup.
-- **Pratinjau gaya** (`LookPicker`): tiga gambar JPEG 480x300 (`assets/look-*.jpg`, tangkapan layar pemilik,
+- **Pratinjau gaya** (`LookPicker`): tiga gambar JPEG 480x300 (`assets/look-*.jpg`, tangkapan layar desktop asli,
   sekitar 18 KB per gambar) ditanam di exe lewat `include_bytes!`, didekode sekali per perangkat D2D oleh
   `look_art.rs` (WIC) lalu digambar lewat kuas bitmap (potong tengah, sudut membulat). Satu gambar untuk tema
   terang dan gelap. Bila dekode gagal, jatuh ke pratinjau buatan kode `draw_look_preview`. Folder `assets/`

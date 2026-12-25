@@ -38,4 +38,4 @@ Id elemen panel: `ID_WEATHER_LOC`=2, `ID_LOC_BACK`=3, `ID_LOC_FIELD`=20, `ID_LOC
 ## Tes
 
 `weather.rs` (konversi suhu, parse Open-Meteo), `geocode.rs` (parse geocoding, recent, escape TOML).
-Panel diuji lewat spec murni dan pratinjau offscreen. Jaringan nyata **belum diuji langsung** di sesi ini.
+Panel diuji lewat spec murni dan pratinjau offscreen; jalur jaringan tidak diuji otomatis.

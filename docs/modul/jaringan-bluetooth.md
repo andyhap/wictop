@@ -21,7 +21,7 @@ penutupan 700 ms kemudian (`wifi_model::AUTO_CLOSE_MS`) lewat timer sekali pakai
 ketika berbunyi, `close_if_due` menutup panel. Tidak menutup bila: sudah tersambung sebelum panel dibuka (tak ada
 transisi), gagal/timeout, perlu password (mode Password), pengguna sedang di form lain (mode bukan List), jaringan
 terbuka (cek captive portal mungkin perlu dibaca), atau pengguna berinteraksi sebelum waktunya (event apa pun selain
-Refresh membatalkan jadwal). Keputusan murni: `should_schedule_close`, `auto_close` (`AutoClose`). Teruji langsung oleh pemilik (23 Des 2026).
+Refresh membatalkan jadwal). Keputusan murni: `should_schedule_close`, `auto_close` (`AutoClose`).
 
 SSID dan password **tidak pernah dicatat**; password hanya di `textedit` dan ditimpa nol.
 
@@ -44,5 +44,5 @@ Nama, alamat, dan PIN perangkat tidak pernah dicatat; PIN hanya di `textedit`.
 ## Batas yang diketahui
 
 Jaringan tersembunyi WPA3-only tidak didukung; Bluetooth LE: "putus" hanya melepas handle; ikon baterai
-Bluetooth bergantung data yang diberikan Windows. Pemindaian, pairing, dan koneksi sudah dicoba pemilik di
-perangkat nyata; pairing ulang setelah "forget" bisa macet karena stack Windows (lihat [../status.md](../status.md)).
+Bluetooth bergantung data yang diberikan Windows; pairing ulang setelah "forget" bisa macet karena stack Windows
+(lihat [../batasan.md](../batasan.md#panel-dan-sistem)).

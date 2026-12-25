@@ -1,5 +1,5 @@
-//! Kurva gerak bersama: durasi, easing, dan pegas per tema.
-//! Animasi Composition memakai `Motion` sebagai keyframe (dijalankan DWM pada
+//! Kurva gerak bersama: durasi, easing, dan pegas per tema (lihat
+//! docs/animasi.md). Animasi Composition memakai `Motion` sebagai keyframe (dijalankan DWM pada
 //! refresh rate layar); animasi CPU memakai fungsi yang sama dengan waktu nyata dari `frame`.
 
 use crate::theme::GlassMaterial;

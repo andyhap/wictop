@@ -447,7 +447,7 @@ pub enum Act {
     ShowDesktop,
 }
 
-/// Aksi per kontrol katalog. Pemetaan URI yang dipakai (belum teruji langsung di desktop).
+/// Aksi per kontrol katalog dan pemetaan URI yang dipakai.
 pub fn action(id: &str) -> Act {
     match id {
         "screenshot" => Act::Open("ms-screenclip:"),

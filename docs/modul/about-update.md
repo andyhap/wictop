@@ -40,7 +40,7 @@ Pemeriksaan sebelum dijalankan: ukuran persis sama dengan `size` rilis, berawala
 ditolak). SHA-256 diimplementasi sendiri (teruji dengan vektor standar). Galat: `Download failed`,
 `Download didn't verify`, `Couldn't run the installer`, plus galat jaringan/token yang sudah ada.
 
-Batas yang disengaja: pemasang tidak ditandatangani (kepercayaan = HTTPS ke GitHub + token pemilik); tidak ada
+Batas yang disengaja: pemasang tidak ditandatangani (kepercayaan = HTTPS ke GitHub + token pengguna); tidak ada
 rollback otomatis selain `wictop-prev.exe`; tidak ada pembaruan otomatis di latar.
 - Jaringan di thread sementara (`wictop-update-check`); hasil dititipkan di `RESULT` lalu `PostMessage`
   (`WM_UPDATE_DONE`) ke jendela About. Tiap cek punya nomor generasi: hasil generasi lama, atau hasil yang datang

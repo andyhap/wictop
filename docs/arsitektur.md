@@ -1,8 +1,7 @@
 # Arsitektur
 
 Gambaran besar wictop. Rincian per modul ada di [modul/](modul/); referensi config di [config.md](config.md).
-Isi dokumen ini dibaca dari kode (bukan rencana). Hal yang belum teruji langsung di desktop ditandai
-**(belum teruji langsung)** dan dihimpun di [status.md](status.md).
+Isi dokumen ini dibaca dari kode (bukan rencana). Batas yang diketahui: [batasan.md](batasan.md).
 
 ## 1. Model thread
 
@@ -128,14 +127,14 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
   (jendela yang dilacak, atau `decide` bila tak ada) lewat hysteresis `Votes`: flag dilepas setelah 2
   bacaan negatif berturut-turut. Ini memulihkan ABN(false) yang hilang (mis. setelah overlay screenshot).
 - **Jalur foreground (flag mati)**: game yang menampilkan jendelanya lebih dulu dan baru mengambil fokus
-  belasan detik kemudian (terbukti pada Silver Palace, Unreal) sudah melewati gerbang (cek ulang hanya sampai
+  belasan detik kemudian (mis. game Unreal tertentu) sudah melewati gerbang (cek ulang hanya sampai
   1,75 dtk), padahal ABN-nya satu-satunya pintu masuk. Karena itu, setiap `WM_FOREGROUND` saat flag mati dan
   jendela depan bukan milik wictop menjalankan `fullscreen::probe` sekali (`enter_on_foreground`, tanpa timer
   polling); bila `decide` benar, `set_fullscreen(true)` + `fs_window` dipasang lewat jalur yang sama dengan
   gerbang, dan gerbang yang menunggu dibatalkan. Syarat tidak dilonggarkan: jendela maximize biasa (Accepts),
   jendela di monitor kedua, dan overlay tetap tidak memicu. Pelepasan tetap lewat ABN(false) +
   `still_fullscreen` + hysteresis `Votes`.
-- **Dua celah masuk yang terbukti pada Silver Palace** (jejak keputusan di dalam wictop + pemantau pasif):
+- **Dua celah masuk** (dibuktikan lewat jejak keputusan di dalam wictop + pemantau pasif):
   1. Status shell (`SHQueryUserNotificationState`) berubah menjadi BUSY ±80 ms *setelah* fokus pindah ke
      game, jadi satu bacaan saat event membaca "Other". `enter_on_foreground` kini mengembalikan
      `Enter::Settle` bila jendela depan menutup monitor tetapi `decide` belum benar, dan `Gate` (100/250/500/
@@ -147,9 +146,9 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
   (`Windows.UI.Core.CoreWindow` milik `StartMenuExperienceHost.exe`/`SearchHost.exe`, murni di
   `is_start_ui_parts`), bar naik ke `HWND_TOPMOST` dan `pill::fullscreen(false)` memasukkan notch; saat fokus
   kembali ke jendela lain keduanya turun lagi. Flag fullscreen, `fs_window`, dan rekonsiliasi tidak disentuh
-  (terukur: `reconcile real=true` tetap selama menu terbuka). Task switcher (Alt+Tab/Win+Tab,
+  (rekonsiliasi tetap membaca fullscreen selama menu terbuka). Task switcher (Alt+Tab/Win+Tab,
   `XamlExplorerHostIslandWindow`) sengaja tidak memunculkan bar. Tidak aktif di mode `auto_hide`.
-- Batas dan risiko: [status.md](status.md). **(belum teruji langsung)**
+- Batas dan risiko: [batasan.md](batasan.md#bar-dan-fullscreen).
 
 ## 5. Penahan jendela (`src/bar/clamp.rs`)
 
@@ -160,7 +159,7 @@ NOACTIVATE`). Keputusan murni `clamp_top(rect, monitor, work, flags)`: dikecuali
 maximized, fullscreen (menutup monitor), tanpa `WS_CAPTION`, tool window, proses wictop, shell, sedang
 di-drag (`GUI_INMOVESIZE`), monitor tanpa bar (`work.top == mon.top`), dan jendela yang pusatnya di luar
 monitor. Dilewati bila bar tersembunyi atau flag fullscreen aktif. Satu jendela tidak dipindah lebih sering
-dari 500 ms. **(belum teruji langsung)**
+dari 500 ms.
 
 ## 6. Pemuatan ulang config
 

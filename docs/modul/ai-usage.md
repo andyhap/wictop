@@ -24,8 +24,8 @@ daemon. Mati bawaan (`[ai] enabled = false`). Kode: `src/ai/` (inti) dan `src/ba
   `last_token_usage.input - cached_input + output`; baris dengan `total_token_usage.total_tokens` yang tidak naik
   (pengulangan) dibuang per berkas. Satu-satunya sumber dengan **persen limit asli**: `rate_limits.primary/secondary`
   (`used_percent`, `window_minutes`, `resets_at` atau `resets_in_seconds`); limit yang waktu resetnya sudah lewat
-  disembunyikan. **Format Codex belum diverifikasi pada data nyata** (tidak ada `.codex` di mesin pengembangan);
-  parser diuji dengan baris sintetis berdasarkan format yang diketahui.
+  disembunyikan. Parser diuji dengan baris sintetis berdasarkan format
+  yang diketahui.
 - **Antigravity: tidak didukung.** Datanya (`~/.gemini/antigravity-cli/conversations/*.db`) adalah SQLite dengan isi
   blob (kemungkinan protobuf) tanpa format terdokumentasi; `history.jsonl` dan `cli.log` tidak memuat jumlah token.
   Tidak ada sumber yang bisa dibaca dengan andal, jadi dilewati (tidak ditebak).
@@ -89,5 +89,3 @@ memindahkan ikon dengan Ctrl+drag atau menghapus berkas itu lalu Restart wictop.
 Pure: parser tiap format, dedupe, blok 5 jam, agregasi jendela, posisi berkas inkremental dan pemotongan,
 baris rusak, aturan "WSL mati = lewati" (tanpa menyentuh berkas), spesifikasi panel. Render offscreen:
 `./build.sh test --release -- --ignored render_ai_panel` (data sintetis; PNG `ai2-*.png` di %TEMP%, tiga gaya, terang/gelap, plus DPI 150%).
-Sudah diuji pemilik di desktop nyata (26 Des 2026): klik/klik kanan ikon, panel hidup, angka di bar, pembacaan log
-sungguhan, perilaku WSL hidup/mati.

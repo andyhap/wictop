@@ -4,7 +4,7 @@ Rincian perilaku yang terlihat pengguna: pemakaian, konfirmasi daya, tema dan ga
 status, Pusat Kontrol yang bisa disunting, pill, perilaku bar, dan sapaan awal. Dipindahkan dari
 README apa adanya (dengan koreksi kecil: bawaan `tray_icons` adalah `"grouped"`, sesuai `src/config.rs`).
 
-Tanda: hal yang belum teruji langsung di desktop dicatat di [status.md](status.md). Referensi kunci config
+Batas yang diketahui ada di [batasan.md](batasan.md). Referensi kunci config
 ada di [config.md](config.md); desain internal di [arsitektur.md](arsitektur.md) dan [modul/](modul/).
 
 ## Pemakaian

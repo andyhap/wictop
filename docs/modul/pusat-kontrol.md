@@ -21,7 +21,7 @@ Di baris bawah panel Tahoe/Golden Gate, di samping "Edit Controls", ada kapsul "
 bila Control Center buatan kita bermasalah). Klik menutup panel lalu membuka Quick Settings bawaan Windows
 lewat `system::open_quick_settings()` (Win+A), fungsi yang sama dengan menu klik kanan Control Center.
 Tata letak keduanya: `widgets::cc_edit_buttons` (murni, teruji: tak tumpang tindih, dalam panel, grup
-terpusat). Tombol tidak ada di mode Edit. Belum teruji langsung di desktop.
+terpusat). Tombol tidak ada di mode Edit.
 
 ## Mode Edit Controls
 
@@ -35,7 +35,7 @@ memilih baris pertama dan Atas yang terakhir); Kiri/Kanan tidak berefek pada daf
 memilih baris yang tersorot; Esc menutup pemilih tanpa mengubah. Sorotan memakai mekanisme hover panel
 (`hover_id`), jadi tampil sama dengan sorotan mouse. Logika pindah sorotan adalah fungsi murni
 `widgets::nav_step` (mendukung `cols` > 1 bila kelak dipakai grid) dan `widgets::nav_items`. Mekanisme ini
-berlaku di panel mana pun yang memiliki baris `CcListRow` dan tidak sedang memfokuskan kolom teks. Teruji langsung oleh pemilik (23 Des 2026). Setiap perubahan
+berlaku di panel mana pun yang memiliki baris `CcListRow` dan tidak sedang memfokuskan kolom teks. Setiap perubahan
 disimpan atomik ke `[control_center]` ([../config.md](../config.md#control_center)) dan memberi tahu bar lewat
 `WM_CC_SAVED` (hanya `control_center` disalin ke config memori; panel terbuka tidak terganggu).
 Penyimpanan adalah no-op di bawah `#[cfg(test)]`.
@@ -70,11 +70,9 @@ dan perangkat D2D), tombol Edit dan Screenshot, serta halaman detail Wi-Fi, Blue
   tidak ada yang ditulis dan klik membuka `ms-settings:nightlight`. Tes memakai kedua sampel sebagai
   konstanta, tidak menyentuh registry.
 - Kedua tile bekerja juga setelah disunting lewat Edit Controls (klik lewat id katalog).
-- **Teruji langsung** di Windows nyata oleh pemilik (23 Des 2026): Hotspot nyala/mati dan Night Light mengikuti toggle dengan andal setelah kedua cap waktu diperbarui.
 
 Battery Saver tetap membuka halaman Settings. Halaman detail Wi-Fi dan Bluetooth sudah ada (membuka panel
 Wi-Fi/Bluetooth dari kapsulnya; lihat [jaringan-bluetooth.md](jaringan-bluetooth.md)).
-Perilaku mode Edit di desktop **belum teruji langsung**.
 
 ## Tes
 

@@ -47,4 +47,6 @@ Tes murni berada di berkas yang sama (`layout`, `clock`, `cc_layout`, `clamp`, `
 
 ## Batas yang diketahui
 
-Bar monitor sekunder belum punya penanganan fullscreen sendiri (mengikuti flag yang sama); lihat [../status.md](../status.md).
+Bar monitor sekunder turun di bawah aplikasi fullscreen di monitornya sendiri (`Bar::sync_secondary_fullscreen`,
+[../arsitektur.md](../arsitektur.md#4-deteksi-fullscreen-srcfullscreenrs-barset_fullscreen)); batas lain:
+[../batasan.md](../batasan.md#bar-dan-fullscreen).

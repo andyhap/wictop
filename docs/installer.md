@@ -84,7 +84,7 @@ pengaturan dihapus: `config.toml` dan `order.txt` (folder pasang dan `%APPDATA%\
 `%LOCALAPPDATA%\wictop`. Berkas lain di folder pasang tidak disentuh; folder dihapus hanya bila kosong.
 `uninstall.exe` menghapus dirinya setelah keluar (`cmd /c` tersembunyi dengan jeda, tanpa konsol berkedip).
 
-## Pindah dari wictop portabel (`C:\tools\wictop`)
+## Pindah dari wictop portabel
 
 Installer tidak menyentuh folder portabel. Untuk pindah: tutup wictop portabel (menu atau `wictop.exe --quit` dari
 folder itu; hanya satu instance yang bisa berjalan), jalankan `wictop-setup.exe`, lalu bila mau salin
@@ -97,5 +97,5 @@ autostart lamanya secara manual (centang "Run wictop at login" menimpa nilai Run
 `installer/build.sh test --release`: argumen, validasi jalur, nilai registry (kutip, Uninstall), keputusan Run, aturan
 "jangan timpa config / jangan buat config kedua", deteksi berkas asing, perintah pembersihan. Tiga tes yang menyentuh
 registry/berkas sungguhan ada tetapi `#[ignore]` dan hanya memakai subkunci `Software\wictop-installer-test\...` dan
-folder temp: JANGAN dijalankan sembarangan. Belum teruji langsung: seluruh alur di Windows (jendela, TaskDialog,
-registry nyata, pintasan, hapus-diri).
+folder temp: JANGAN dijalankan sembarangan. Alur jendela, TaskDialog, registry nyata, pintasan, dan hapus-diri
+tidak tercakup tes otomatis.

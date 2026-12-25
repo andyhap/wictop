@@ -15,7 +15,7 @@ sekali di `.toolchain/`; `build.sh` mengatur `PATH`, target, dan linker mingw). 
 
 Tes dijalankan lewat interop WSL (exe tes Windows dipanggil dari WSL). Perintah panjang melebihi batas
 waktu foreground? Arahkan keluaran ke berkas lalu baca. Di Windows dengan rustup: `cargo build --release`,
-`cargo test` (belum pernah dicoba dengan MSVC). Peringatan clippy diperlakukan sebagai galat; jangan
+`cargo test` (target MSVC belum didukung resmi). Peringatan clippy diperlakukan sebagai galat; jangan
 menambah `#[allow(dead_code)]` atau impor yang tak terpakai.
 
 ## Tes render offscreen
@@ -44,11 +44,10 @@ jadi pratinjau kaca hanya perkiraan.
 ## Konvensi
 
 - **Clean-room.** Semua kode ditulis sendiri; tidak ada kode, shader, atau aset pihak lain yang disalin.
-  Repo ini pribadi dan tidak untuk dipublikasikan.
 - **Tulis berkas hanya lewat jalur atomik** (`persist::write_atomic` / `save_config`). Tes **tidak menulis ke
   disk milik pengguna**: penyimpanan di panel adalah no-op di bawah `#[cfg(test)]`.
 - Logika murni dipisah dari Win32 agar bisa diuji (`layout`, `state`, `shape`, `cc_layout`, `*_model`,
-  `fullscreen`, `clamp`, `Settle`). Win32 yang tidak bisa diuji ditandai di [status.md](status.md).
+  `fullscreen`, `clamp`, `Settle`). Batas perilaku Win32 dicatat di [batasan.md](batasan.md).
 - Tanpa thread atau timer permanen baru; timer hanya selama dibutuhkan. Idle CPU tidak boleh naik.
 - Jangan mencatat nama perangkat, alamat, PIN, password, SSID, atau teks pencarian.
 - Jangan menyentuh taskbar/dock bawah; AppBar dilepas di setiap jalur keluar.
@@ -58,19 +57,20 @@ jadi pratinjau kaca hanya perkiraan.
 
 ## Performa animasi
 
-- **Batas frame** (`frame.rs`): animasi konten (panel, bar, alert) dibatasi 60 fps, **pill 90 fps**
-  (`PILL_FPS`: 180 Hz = tiap 2 vblank = 90, 165 Hz = 82,5, 144 Hz = 72, 60 Hz = 60). Jam frame mengukur
-  periode vblank dan melewati vblank per pelanggan (`vblanks_per_frame`: 180 Hz = tiap 3, 144 Hz = tiap 2,
-  60 Hz = tiap 1). Settings tidak dibatasi (`start_uncapped`, gulir bitmap cache). Semua animasi memakai
-  waktu nyata, jadi gerak tidak melompat. Animasi buka/tutup panel memakai Composition (DWM), tidak terpengaruh.
-  Batas = konstanta `MAX_FPS` (60) dan `PILL_FPS` (90) di `frame.rs`; tiap pelanggan membawa batasnya sendiri
-  (`start`, `start_at`, `start_uncapped`).
+- **Batas frame** (`frame.rs`): pill 90 fps (`PILL_FPS`), panel/bar/alert 60 fps (`MAX_FPS`), Settings tanpa
+  batas (gulir bitmap cache). Semua animasi memakai waktu nyata, jadi gerak tidak melompat; animasi buka/tutup
+  panel memakai Composition (DWM). Tabel per refresh rate: [animasi.md](animasi.md#batas-laju-frame).
 - **Notch**: `SetWindowRgn` hanya dipanggil bila region piksel berubah (`RegionKey`), bukan tiap frame.
 - **Notification Center**: bitmap ikon di-cache per perangkat (FIFO 24, dilepas saat panel ditutup); lapisan
   opasitas dilewati bila alpha penuh; jeda bertahap antar baris dikecilkan agar total ≤ 240 ms
   (`anim::stagger_step`).
-- Mengukur: tidak ada logger bawaan. Pakai counter GPU per-pid (Task Manager atau counter performa
-  "GPU Engine" per proses wictop) sambil membuka panel/notch, lalu bandingkan sebelum dan sesudah.
+- **Mengukur**: tidak ada logger bawaan. Ukur hanya CPU, GPU, dan RAM proses wictop (angka `dwm` dan sistem
+  berbeda per mesin, jadi tidak dipakai sebagai acuan):
+  - CPU: `Process.TotalProcessorTime` disampel tiap 100 ms (animasi berlangsung 0,2–0,5 dtk; sampel 1 dtk ke atas
+    melewatkannya);
+  - GPU: counter `\GPU Engine(*pid_<pid>_*)\Utilization Percentage` per detik;
+  - RAM: working set dan private bytes, sebelum dan sesudah serangkaian buka-tutup;
+  - selalu A/B terhadap build pembanding dengan urutan aksi yang sama, beberapa ulangan; laporkan juga angka diam.
 
 ## Cara menambah
 

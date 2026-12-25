@@ -33,18 +33,44 @@ atas lingkaran putih, jadi aksen sangat terang (emas) kontrasnya rendah di sana;
 | Gaya | `GlassMaterial` | Bahan popup (`menu/liquid.rs::Recipe`) | Bar |
 |---|---|---|---|
 | `sequoia` | `Classic` | host backdrop DWM polos (tanpa resep tambahan), tepi ganda tipis, radius kecil | acrylic (`backdrop = auto`) |
-| `tahoe` | `Liquid` | host backdrop + saturasi 1,65, tanpa blur tambahan (kaca bening); satu tepi spekular tipis (sama dengan panel; lapisan bevel/dispersi dihapus atas permintaan pemilik agar menu tidak terlalu berkilau dan lebih ringan); radius besar | tanpa latar; item terbuka = kapsul kaca |
+| `tahoe` | `Liquid` | host backdrop + saturasi 1,65, tanpa blur tambahan (kaca bening); satu tepi spekular tipis (sama dengan panel; tanpa lapisan bevel/dispersi agar menu tidak terlalu berkilau dan lebih ringan); radius besar | tanpa latar; item terbuka = kapsul kaca |
 | `golden_gate` | `Frosted` | host backdrop + blur gaussian tambahan (deviasi 18) + saturasi 1,05; tint pekat/terang, tepi spekular lebih lembut (0,55); radius sedikit di bawah Tahoe | tanpa latar |
 
 Nilai dibaca dari `liquid::Recipe::of`. Semua dikerjakan DWM/D2D di GPU tanpa tangkapan layar dan tanpa
-loop render. **Yang tidak ada**: refraksi/pembiasan latar yang sebenarnya (lensa tepi tidak mungkin tanpa
-tangkapan layar; prototipe ditolak Windows); tepi dan kilau adalah
-tiruan visual. Bila driver menolak rantai efek, `host.rs` jatuh ke host backdrop polos.
+loop render. **Yang tidak ada**: refraksi/pembiasan latar yang sebenarnya. Lensa tepi butuh tangkapan layar:
+host backdrop tidak bisa ditransformasi (`SetSourceParameter` gagal `0x80070057 "Backdrop brushes cannot be
+transformed."`), jadi tepi dan kilau adalah tiruan visual. Bila driver menolak rantai efek, `host.rs` jatuh ke
+host backdrop polos. Angka animasi: [../animasi.md](../animasi.md).
+
+## Metrik per gaya
+
+| Permukaan | Sequoia | Tahoe | Golden Gate |
+|---|---|---|---|
+| Menu dropdown | baris 22, radius 6, sorotan r4 | baris 24, pemisah 11, radius 12, sorotan r8, teks x14 | baris 24, pad 5.5, radius 11, sorotan r7 jarak 5.5, teks x16 |
+| Kaca menu (gelap / terang) | 80% | 85% / 77% × 0.72 (Liquid Glass "Clear") | leitoso 88% / 84% |
+| Tepi menu | garis tipis | garis gelap tipis luar + kilau spekular kiri-atas / pantulan kanan-bawah + benang putih | seperti Tahoe, lebih lembut |
+| Sorotan item bar terbuka | kotak warna teks | kapsul kaca putih 24%/55% + benang tepi | seperti Tahoe |
+| Pusat Kontrol | wadah gelap r≈18, ubin r12 | tanpa wadah, modul kaca terpisah (kapsul ≤24), tint abu-abu 31–33% | seperti Tahoe, radius 18 (lebar) / 28 (tinggi) / ≤27 |
+| Slider | kapsul tebal putih (isi 95%/100%, kenop di ujung isi, trek putih 14% / hitam 9%) | garis 4 pt, trek #232323 / #E8E8E8, isi putih, kenop kapsul 20×16 berbayang | garis 4 pt tanpa kenop |
+| Tombol bulat aktif | biru + simbol putih | putih 97% + simbol biru (Focus: ungu) | seperti Tahoe |
+| Kartu notifikasi | tinggi 55, ikon 34 pt, radius 17 | radius 22 | radius 18 |
+
+Kisi Pusat Kontrol Tahoe/GG: 2 kolom 138, baris 62, jarak 14. Teks sekunder mode terang di kaca Tahoe sedikit
+dipertebal (menu 0.55, panel 0.58) demi keterbacaan di kaca bening. Sampul Now Playing bergaris tipis agar sampul
+terang tetap terlihat di ubin terang.
 
 ## Latar bar (`backdrop.rs`)
 
 Acrylic (accent policy + lapisan warna) atau Mica DWM; `backdrop = "auto"` memilih acrylic untuk Sequoia dan
 tanpa latar untuk Tahoe/Golden Gate (`Appearance::effective_backdrop`).
+
+- Acrylic memakai `AccentPolicy.flags = 0`: dengan `flags = 2` DWM membekukan acrylic menjadi warna rata. Tanpa
+  selubung gelap tambahan di atas acrylic. Acrylic juga memburamkan jendela di bawah bar.
+- `transparency` mengatur alpha acrylic lewat `glass_alpha` (0 → 25%, 0.5 → nilai acuan, 1 → pekat).
+- Latar yang dipaksa di Tahoe/Golden Gate = acrylic separuh alpha + benang putih bawah.
+- Host backdrop Composition tidak dipakai di jendela bar (hasilnya hitam), jadi bar tetap memakai accent acrylic.
+- Teks bar gelap = putih, terang = hitam; tebakan warna dari luminans wallpaper tidak dipakai untuk latar acrylic
+  (acrylic juga memburamkan jendela, jadi tebakan salah).
 
 ## Wallpaper (`wallpaper.rs`)
 
@@ -61,9 +87,8 @@ perhatikan bahwa render WIC tidak punya blur/saturasi backdrop DWM, jadi pratinj
 ## Teks sekunder panel (kontras)
 
 `theme::secondary_alpha` menentukan opasitas teks sekunder `PanelLook.secondary`: gelap 0.62, terang 0.60, terang
-Liquid 0.62 (sebelumnya 0.48/0.45/0.58). Perkiraan kontras WCAG terhadap kaca (tint 0.80) di atas latar blur gelap /
-sedang / terang: gelap 6.8 / 5.4 / 4.1:1, terang 4.8 / 5.2 / 5.6:1 (sebelumnya gelap 4.7 / 3.9 / 3.1, terang
-3.0 / 3.2 / 3.3). Lantai ukuran font sekunder di widget panel: `widgets::MIN_SECONDARY_PT` = 11.5 pt (subtitle, kepala
+Liquid 0.62. Perkiraan kontras WCAG terhadap kaca (tint 0.80) di atas latar blur gelap /
+sedang / terang: gelap 6.8 / 5.4 / 4.1:1, terang 4.8 / 5.2 / 5.6:1. Lantai ukuran font sekunder di widget panel: `widgets::MIN_SECONDARY_PT` = 11.5 pt (subtitle, kepala
 bagian, keterangan ubin Pusat Kontrol, tombol); tes menjaga keduanya. Panel AI Usage tetap memakai `soft_text` (teks
 utama 74%) untuk label karena lebih kuat daripada sekunder baru.
 
