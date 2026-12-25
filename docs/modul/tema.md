@@ -33,8 +33,8 @@ atas lingkaran putih, jadi aksen sangat terang (emas) kontrasnya rendah di sana;
 | Gaya | `GlassMaterial` | Bahan popup (`menu/liquid.rs::Recipe`) | Bar |
 |---|---|---|---|
 | `sequoia` | `Classic` | host backdrop DWM polos (tanpa resep tambahan), tepi ganda tipis, radius kecil | acrylic (`backdrop = auto`) |
-| `tahoe` | `Liquid` | host backdrop + saturasi 1,65, tanpa blur tambahan (kaca bening); bevel, kilau atas, benang dispersi di tepi; radius besar | tanpa latar; item terbuka = kapsul kaca |
-| `golden_gate` | `Frosted` | host backdrop + blur gaussian tambahan (deviasi 18) + saturasi 1,05; tint pekat/terang, bevel dan kilau lebih halus, tanpa dispersi warna; radius sedikit di bawah Tahoe | tanpa latar |
+| `tahoe` | `Liquid` | host backdrop + saturasi 1,65, tanpa blur tambahan (kaca bening); satu tepi spekular tipis (sama dengan panel; lapisan bevel/dispersi dihapus atas permintaan pemilik agar menu tidak terlalu berkilau dan lebih ringan); radius besar | tanpa latar; item terbuka = kapsul kaca |
+| `golden_gate` | `Frosted` | host backdrop + blur gaussian tambahan (deviasi 18) + saturasi 1,05; tint pekat/terang, tepi spekular lebih lembut (0,55); radius sedikit di bawah Tahoe | tanpa latar |
 
 Nilai dibaca dari `liquid::Recipe::of`. Semua dikerjakan DWM/D2D di GPU tanpa tangkapan layar dan tanpa
 loop render. **Yang tidak ada**: refraksi/pembiasan latar yang sebenarnya (lensa tepi tidak mungkin tanpa

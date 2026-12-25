@@ -230,6 +230,17 @@ fn draw_card_with(
     spec.radius = crate::menu::panel::effective_radius(spec.radius, panel_min_radius(look));
     let fonts = widgets::PanelFonts::new("Segoe UI", 13.0).expect("font");
     let lay = layout(&spec);
+    // Potongan animasi masuk berurutan (tes `render_cc_enter_frames`): ms sejak panel dibuka.
+    let cells: Vec<crate::menu::anim::RowFx> = ENTER_MS
+        .with(|t| t.get())
+        .map(|t| {
+            widgets::stagger_plan(&spec)
+                .1
+                .iter()
+                .map(|r| r.fx(t))
+                .collect()
+        })
+        .unwrap_or_default();
     let hover = hover_id.and_then(|id| {
         spec.widgets
             .iter()
@@ -237,6 +248,7 @@ fn draw_card_with(
     });
     let card = PanelCard {
         fx: &[],
+        cells: &cells,
         leaving: &[],
         press: None,
         focus,
@@ -254,6 +266,10 @@ fn draw_card_with(
         scale,
     };
     widgets::draw_panel(dc, &fonts, &card).expect("draw_panel");
+}
+
+thread_local! {
+    static ENTER_MS: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 fn spec_height(spec: &PanelSpec) -> f32 {
@@ -440,6 +456,23 @@ fn render_theme_control_center() {
     }
 }
 
+/// Potongan animasi masuk berurutan Pusat Kontrol (kolom = 50, 130, 220 ms sejak dibuka; latar kolom
+/// mengikuti urutan gaya, jadi lihat kolom Tahoe/Golden Gate). `cc-enter-<t>-<gelap|terang>.png` di %TEMP%.
+#[test]
+#[ignore]
+fn render_cc_enter_frames() {
+    let w = cc_spec(LookStyle::Tahoe).width + 2.0 * MARGIN;
+    let h = spec_height(&cc_spec(LookStyle::Tahoe));
+    for (t, tag) in [(50.0, "50"), (130.0, "130"), (220.0, "220")] {
+        ENTER_MS.with(|c| c.set(Some(t)));
+        let name = format!("cc-enter-{tag}-dark.png");
+        grid(&name, true, (w, h), |dc, look| {
+            draw_spec(dc, cc_spec(look), look, true)
+        });
+    }
+    ENTER_MS.with(|c| c.set(None));
+}
+
 /// Pratinjau Wi-Fi: daftar, Connecting, password (kosong, terisi bertopeng, galat), Location mati.
 #[test]
 #[ignore]
@@ -580,6 +613,7 @@ fn film(
                 .collect();
             let card = PanelCard {
                 fx: &fx,
+                cells: &[],
                 leaving: &leaving,
                 press: None,
                 focus: field,

@@ -19,6 +19,7 @@ Keadaan saat ini.
 - Installer `wictop-setup.exe` (`installer/`, [installer.md](installer.md)): pasang/perbarui/copot per pengguna, mode senyap; dibangun dan lulus tes murni, belum dijalankan di Windows (belum teruji langsung); tidak ditandatangani (SmartScreen).
 - Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
 - Pusat Notifikasi: Clear/tutup diingat di RAM dan disaring dari bacaan berikutnya; bila `ClearNotifications` gagal, tiap notifikasi dihapus satu per satu.
+- Pusat Kontrol: ubin muncul berurutan saat dibuka (Tahoe/Golden Gate per ubin, Sequoia per baris); menu dropdown tetap fade. Biaya terukur ±250 ms CPU (satu core) per buka, 0 saat idle. Menu dan panel kartu memakai tepi kaca yang sama.
 - Animasi konten dibatasi 60 fps (`MAX_FPS` di `frame.rs`); lihat [pengembangan.md](pengembangan.md).
 
 Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap berkas di [modul/](modul/).

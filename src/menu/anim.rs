@@ -275,6 +275,18 @@ pub fn enter_plan(rows: usize) -> Vec<RowAnim> {
         .collect()
 }
 
+/// Jadwal masuk unit ke-`k` dari `n` unit yang tampil berurutan (ubin Pusat Kontrol): naik dan
+/// memudar masuk; langkah antar unit mengecil bila `n` banyak (`stagger_step`), jadi total tetap pendek.
+pub fn unit_enter(k: usize, n: usize) -> RowAnim {
+    RowAnim {
+        delay: k as f64 * stagger_step(ENTER_STEP_MS, n),
+        dur: ENTER_MS,
+        dy0: ENTER_RISE,
+        alpha0: 0.0,
+        ..RowAnim::STILL
+    }
+}
+
 /// Hasil membandingkan susunan baris lama dan baru.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transition {

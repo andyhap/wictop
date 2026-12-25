@@ -55,11 +55,11 @@ kecerahan aksen), atau Custom (kode `#RRGGBB`, berlaku langsung).
 Gaya visual (`[appearance] look`) menentukan seluruh tampilan, tiga pilihan yang langsung berbeda:
 
 - `"sequoia"` (bawaan): acrylic DWM polos, tepi ganda tipis, radius kecil.
-- `"tahoe"`: Liquid Glass bening. Tint tipis sehingga latar tembus, saturasi latar tinggi, tepi berlekuk
-  (bevel), kilau atas, dan benang warna di tepi; radius besar. Bar tanpa latar, item terbuka disorot
+- `"tahoe"`: Liquid Glass bening. Tint tipis sehingga latar tembus, saturasi latar tinggi, satu tepi
+  spekular tipis (sama dengan panel); radius besar. Bar tanpa latar, item terbuka disorot
   kapsul kaca, Pusat Kontrol dan Pusat Notifikasi berupa modul kaca terpisah.
-- `"golden_gate"`: kaca susu buram. Blur lebih dalam, tint pekat dan lebih terang, tanpa benang warna,
-  bevel dan kilau jauh lebih halus; radius sedikit lebih kecil dari Tahoe.
+- `"golden_gate"`: kaca susu buram. Blur lebih dalam, tint pekat dan lebih terang, tepi spekular
+  lebih lembut; radius sedikit lebih kecil dari Tahoe.
 
 Kaca dibuat DWM di GPU (host backdrop + saturasi, Golden Gate + blur gaussian) tanpa tangkapan layar;
 tepi dan kilau adalah tiruan visual (tidak ada refraksi latar yang sebenarnya; permukaan selalu mulus). `backdrop = "auto"` (bawaan) memilih acrylic untuk Sequoia dan tanpa latar untuk Tahoe/Golden Gate.

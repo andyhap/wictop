@@ -311,6 +311,8 @@ struct Anim {
     start: f64,
     /// Sejajar dengan `spec.widgets`.
     rows: Vec<RowAnim>,
+    /// Sel kisi Pusat Kontrol (`widgets::GRID_SLOTS`); kosong bila bukan panel berurutan.
+    cells: Vec<RowAnim>,
     /// Baris yang keluar: jadwal, widget lama, dan posisi lamanya di kartu.
     leaving: Vec<(LeaveAnim, widgets::Widget, (f32, f32))>,
     /// Lama total (ms sejak `start`).
@@ -567,12 +569,22 @@ impl Session {
         };
         s.arrange();
         s.sync_live();
-        if !crate::motion::reduced() && widgets::animates(&s.spec) {
-            let rows = anim::enter_plan(s.spec.widgets.len());
-            let end = rows.iter().map(RowAnim::end).fold(0.0, f64::max);
+        let ordered = widgets::staggers_on_open(&s.spec);
+        if !crate::motion::reduced() && (ordered || widgets::animates(&s.spec)) {
+            let (rows, cells) = if ordered {
+                widgets::stagger_plan(&s.spec)
+            } else {
+                (anim::enter_plan(s.spec.widgets.len()), Vec::new())
+            };
+            let end = rows
+                .iter()
+                .chain(cells.iter())
+                .map(RowAnim::end)
+                .fold(0.0, f64::max);
             s.anim = Some(Anim {
                 start: frame::now_ms(),
                 rows,
+                cells,
                 leaving: Vec::new(),
                 end,
             });
@@ -659,6 +671,11 @@ impl Session {
             .as_ref()
             .map(|a| a.rows.iter().map(|r| r.fx(elapsed)).collect())
             .unwrap_or_default();
+        let cell_fx: Vec<RowFx> = self
+            .anim
+            .as_ref()
+            .map(|a| a.cells.iter().map(|r| r.fx(elapsed)).collect())
+            .unwrap_or_default();
         let leaving: Vec<Leaving> = self
             .anim
             .iter()
@@ -684,6 +701,7 @@ impl Session {
         };
         let card = PanelCard {
             fx: &fx,
+            cells: &cell_fx,
             leaving: &leaving,
             press,
             focus: self.focus,
@@ -830,6 +848,7 @@ impl Session {
                 self.anim = Some(Anim {
                     start: frame::now_ms(),
                     rows: t.rows,
+                    cells: Vec::new(),
                     leaving,
                     end,
                 });

@@ -21,7 +21,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::anim::RowFx;
+use super::anim::{RowAnim, RowFx};
 use crate::config::Rgb;
 use crate::render::{color, font_family};
 use crate::theme::{GlassMaterial, PanelLook};
@@ -1621,6 +1621,60 @@ pub fn animates(spec: &PanelSpec) -> bool {
         .any(|w| matches!(w, Widget::NotifCard { .. } | Widget::NcWidgets { .. }))
 }
 
+/// Halaman utama Pusat Kontrol (kisi/ubin/slider): ubinnya muncul berurutan saat panel dibuka.
+pub fn staggers_on_open(spec: &PanelSpec) -> bool {
+    spec.widgets.iter().any(|w| {
+        matches!(
+            w,
+            Widget::CcGrid { edit: false, .. }
+                | Widget::CcSliderTile { .. }
+                | Widget::CcMediaTile { .. }
+        )
+    })
+}
+
+/// Jumlah sel animasi di `CcGrid`: 4 kapsul (0..4), Now Playing (4), 4 tombol bulat (5..9).
+pub const GRID_SLOTS: usize = 9;
+
+/// Jadwal masuk berurutan: satu `RowAnim` per widget (kisi tidak digerakkan sebagai satu baris) dan
+/// per sel kisi, diurut dari atas ke bawah lalu kiri ke kanan menurut letak sel di layar.
+pub fn stagger_plan(spec: &PanelSpec) -> (Vec<RowAnim>, Vec<RowAnim>) {
+    // Unit: (indeks widget, atas, kiri, slot sel); slot `usize::MAX` = seluruh widget.
+    let mut units: Vec<(usize, i32, i32, usize)> = Vec::new();
+    for (i, wd) in spec.widgets.iter().enumerate() {
+        if let Widget::CcGrid { media, .. } = wd {
+            let g = grid_cells(spec.margin, media.is_some());
+            let mut put = |slot: usize, c: [f32; 4]| {
+                units.push((i, c[1].round() as i32, c[0].round() as i32, slot))
+            };
+            for (k, c) in g.caps.iter().enumerate() {
+                put(k, *c);
+            }
+            if let Some(c) = g.media {
+                put(4, c);
+            }
+            for (k, c) in g.circles.iter().enumerate() {
+                put(5 + k, *c);
+            }
+        } else {
+            units.push((i, 0, 0, usize::MAX));
+        }
+    }
+    units.sort_by_key(|&(i, y, x, _)| (i, y, x));
+    let n = units.len();
+    let mut rows = vec![RowAnim::STILL; spec.widgets.len()];
+    let mut cells = vec![RowAnim::STILL; GRID_SLOTS];
+    for (k, &(i, _, _, slot)) in units.iter().enumerate() {
+        let a = super::anim::unit_enter(k, n);
+        if slot == usize::MAX {
+            rows[i] = a;
+        } else {
+            cells[slot] = a;
+        }
+    }
+    (rows, cells)
+}
+
 /// Isi spec yang berubah dianimasikan (Pusat Notifikasi atau panel dengan layar bernomor).
 pub fn animates_content(spec: &PanelSpec) -> bool {
     animates(spec) || spec.anim.screen.is_some()
@@ -1691,6 +1745,8 @@ pub struct Press {
 pub struct PanelCard<'a> {
     /// Efek animasi per baris (sejajar `spec.widgets`); kosong = diam.
     pub fx: &'a [RowFx],
+    /// Efek animasi per sel kisi Pusat Kontrol (`GRID_SLOTS`); kosong = diam.
+    pub cells: &'a [RowFx],
     pub leaving: &'a [Leaving<'a>],
     pub press: Option<Press>,
     /// Kolom teks yang memegang fokus keyboard dan fase kedip caret (menyala).
@@ -1785,14 +1841,24 @@ fn opacity_layer_needed(alpha: f32) -> bool {
 }
 
 unsafe fn push_opacity(dc: &ID2D1DeviceContext, alpha: f32) {
+    push_opacity_in(
+        dc,
+        alpha,
+        D2D_RECT_F {
+            left: -1.0e6,
+            top: -1.0e6,
+            right: 1.0e6,
+            bottom: 1.0e6,
+        },
+    );
+}
+
+/// Lapisan opasitas yang dibatasi ke `bounds` (ruang gambar saat ini): D2D hanya mengalokasikan dan
+/// menggabungkan area itu, bukan seluruh kartu (jauh lebih murah untuk satu ubin kecil).
+unsafe fn push_opacity_in(dc: &ID2D1DeviceContext, alpha: f32, bounds: D2D_RECT_F) {
     dc.PushLayer(
         &windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
-            contentBounds: D2D_RECT_F {
-                left: -1.0e6,
-                top: -1.0e6,
-                right: 1.0e6,
-                bottom: 1.0e6,
-            },
+            contentBounds: bounds,
             geometricMask: std::mem::ManuallyDrop::new(None),
             maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
             maskTransform: Matrix3x2::identity(),
@@ -2682,7 +2748,8 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         pill(cell).unwrap_or_else(|| tile_radius(cell[2], cell[3], true))
                     };
                     // Kapsul: lingkaran 42 di kiri, judul + keterangan lewat satu helper teks.
-                    for (cell, item) in g.caps.iter().zip(caps.iter()) {
+                    for (k, (cell, item)) in g.caps.iter().zip(caps.iter()).enumerate() {
+                        let cf = cell_begin(dc, cell_fx(c, k), x0, y, cell);
                         let hovered = c.hover_id.is_some_and(|h| h == item.detail_id && h != 0);
                         draw_tile_r(dc, &pen, at(*cell), look, hovered, pill(*cell));
                         let cx = x0 + cell[0] + 10.0 + 21.0;
@@ -2727,9 +2794,11 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                                 false,
                             );
                         }
+                        cell_end(dc, cf);
                     }
                     // Now Playing persegi: sampul kiri atas, judul, kontrol di bawah.
                     if let (Some(cell), Some(media)) = (g.media, media) {
+                        let cf = cell_begin(dc, cell_fx(c, 4), x0, y, &cell);
                         draw_tile_r(dc, &pen, at(cell), look, false, None);
                         let mx = x0 + cell[0] + 16.0;
                         let my = y + cell[1] + 14.0;
@@ -2807,9 +2876,11 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                                 *media_remove != 0 && c.hover_id == Some(*media_remove),
                             );
                         }
+                        cell_end(dc, cf);
                     }
                     // Tombol bulat 62.
-                    for (cell, tile) in g.circles.iter().zip(circles.iter()) {
+                    for (k, (cell, tile)) in g.circles.iter().zip(circles.iter()).enumerate() {
+                        let cf = cell_begin(dc, cell_fx(c, 5 + k), x0, y, cell);
                         let hovered = tile.id != 0 && c.hover_id == Some(tile.id);
                         let r = cell[3] / 2.0;
                         let (cx, cy) = (x0 + cell[0] + r, y + cell[1] + r);
@@ -2828,6 +2899,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         if *edit {
                             edit_marks(dc, &pen, fonts, look, at(*cell), r, true, false, false);
                         }
+                        cell_end(dc, cf);
                     }
                 }
                 Widget::CcEditHeader {
@@ -3862,6 +3934,84 @@ unsafe fn draw_tile_r(
 
 /// Isi ubin/kartu. `piece` = bagian ubin yang benar-benar tampak (piece kaca hanya sebesar itu);
 /// `k` mengalikan opasitas isi dan tepi (lapisan tumpukan makin ke belakang makin pudar).
+/// Efek masuk sel kisi ke-`slot` (diam bila tidak ada animasi).
+fn cell_fx(c: &PanelCard, slot: usize) -> RowFx {
+    c.cells.get(slot).copied().unwrap_or(RowFx::NONE)
+}
+
+/// Keadaan gambar sebuah sel yang sedang bergerak (lihat `cell_begin`/`cell_end`).
+struct CellFx {
+    moved: bool,
+    layered: bool,
+    base: Matrix3x2,
+}
+
+/// Mulai menggambar satu sel kisi dengan efek `fx` (geser, skala, opasitas; kaca ubin ikut). Tanpa
+/// efek tidak mengubah apa pun. Selalu dipasangkan dengan `cell_end`.
+unsafe fn cell_begin(
+    dc: &ID2D1DeviceContext,
+    fx: RowFx,
+    x0: f32,
+    y: f32,
+    cell: &[f32; 4],
+) -> CellFx {
+    let mut base = Matrix3x2::default();
+    dc.GetTransform(&mut base);
+    let moved = !fx.is_none();
+    let layered = moved && opacity_layer_needed(fx.alpha);
+    if moved {
+        TILE_GLASS.with(|t| {
+            if let Some(g) = t.borrow_mut().as_mut() {
+                g.fx = (fx.dx, fx.dy, fx.alpha);
+            }
+        });
+        let sc = fx.scale;
+        let (cx, cy) = (x0 + cell[0] + cell[2] / 2.0, y + cell[1] + cell[3] / 2.0);
+        let local = Matrix3x2 {
+            M11: sc,
+            M12: 0.0,
+            M21: 0.0,
+            M22: sc,
+            M31: cx * (1.0 - sc) + fx.dx,
+            M32: cy * (1.0 - sc) + fx.dy,
+        };
+        dc.SetTransform(&(local * base));
+        if layered {
+            // Batas sel + 10 pt untuk tepi/kilau: lapisan sekecil ubin, bukan seluruh kartu.
+            let pad = 10.0;
+            push_opacity_in(
+                dc,
+                fx.alpha,
+                rect(
+                    x0 + cell[0] - pad,
+                    y + cell[1] - pad,
+                    cell[2] + 2.0 * pad,
+                    cell[3] + 2.0 * pad,
+                ),
+            );
+        }
+    }
+    CellFx {
+        moved,
+        layered,
+        base,
+    }
+}
+
+unsafe fn cell_end(dc: &ID2D1DeviceContext, s: CellFx) {
+    if s.moved {
+        if s.layered {
+            dc.PopLayer();
+        }
+        dc.SetTransform(&s.base);
+        TILE_GLASS.with(|t| {
+            if let Some(g) = t.borrow_mut().as_mut() {
+                g.fx = (0.0, 0.0, 1.0);
+            }
+        });
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_tile_impl(
     dc: &ID2D1DeviceContext,
@@ -5013,6 +5163,47 @@ mod tests {
             art: None,
         };
         assert!(layout(&mk(None)).height < layout(&mk(Some(with))).height);
+    }
+
+    #[test]
+    fn control_center_tiles_enter_top_to_bottom_left_to_right() {
+        let media = CcMedia {
+            title: String::new(),
+            artist: String::new(),
+            playing: false,
+            prev_id: 0,
+            play_id: 0,
+            next_id: 0,
+            tint: None,
+            art: None,
+        };
+        let spec = edit_spec(vec![Widget::CcGrid {
+            caps: Box::new([conn(1), conn(2), conn(3), conn(4)]),
+            media: Some(media),
+            circles: Box::new([tile(5), tile(6), tile(7), tile(8)]),
+            edit: false,
+            media_remove: 0,
+        }]);
+        assert!(staggers_on_open(&spec));
+        let (rows, cells) = stagger_plan(&spec);
+        // Kisi bukan satu baris yang bergerak; tiap sel punya jadwalnya sendiri.
+        assert_eq!(rows[0], RowAnim::STILL);
+        assert_eq!(cells.len(), GRID_SLOTS);
+        let d = |slot: usize| cells[slot].delay;
+        // Baris 0: Wi-Fi lalu Now Playing; baris 1: Bluetooth; baris 2: Hotspot lalu bulat kanan;
+        // baris 3: bulat kiri, lalu kapsul keempat.
+        assert!(d(0) < d(4) && d(4) < d(1) && d(1) < d(2));
+        assert!(d(2) < d(5) && d(5) < d(6) && d(6) < d(7));
+        assert!(d(7) < d(8) && d(8) < d(3));
+        // Edit mode tidak diberi animasi buka berurutan.
+        let edit = edit_spec(vec![Widget::CcGrid {
+            caps: Box::new([conn(1), conn(2), conn(3), conn(4)]),
+            media: None,
+            circles: Box::new([tile(5), tile(6), tile(7), tile(8)]),
+            edit: true,
+            media_remove: 0,
+        }]);
+        assert!(!staggers_on_open(&edit));
     }
 
     #[test]

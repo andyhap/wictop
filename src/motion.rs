@@ -85,12 +85,13 @@ impl Motion {
         }
     }
 
-    /// Pusat Kontrol Tahoe/Golden Gate: lahir 95% dan tumbuh ~100 ms, modul memudar ~250 ms;
+    /// Pusat Kontrol Tahoe/Golden Gate: lahir 95% dan tumbuh ~100 ms; wadah memudar cepat (100 ms) karena
+    /// ubinnya sendiri muncul berurutan (`widgets::stagger_plan`);
     /// tutup 220 ms menyusut ke 88%.
     pub fn control_center() -> Self {
         Self {
             fade_in: Track {
-                ms: 250,
+                ms: 100,
                 curve: EASE_OUT,
             },
             scale_from: 0.95,

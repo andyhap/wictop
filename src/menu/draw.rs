@@ -411,25 +411,16 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
                 None,
             );
         } else {
-            let strength = super::liquid::Recipe::of(look.glass)
-                .map_or(super::liquid::Strength::TAHOE, |r| r.strength);
+            // Sama persis dengan panel kartu (Wi-Fi, Bluetooth, Baterai, ...): menu dan panel satu tepi.
             draw_glass_rim(
                 dc,
                 rect(x0, y0, w, c.view),
                 m.radius,
                 c.scale,
                 look.dark,
-                strength.rim,
+                1.0,
                 false,
                 1.0,
-            )?;
-            super::liquid::draw(
-                dc,
-                rect(x0, y0, w, c.view),
-                m.radius,
-                c.scale,
-                look.dark,
-                strength,
             )?;
         }
     }

@@ -13,8 +13,8 @@ status untuk Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol, Focus, Cuaca, Pusa
 | `mod.rs` | mesin menu: tiap tingkat = jendela popup topmost; menu utama menjadi jendela depan dan memegang capture mouse; klik di luar menutup tanpa diteruskan; pesan `WM_MENU_*` ke bar |
 | `panel.rs` | jendela panel: `Session`, `Event{Click, RightClick, Toggle, Slide, WheelSlider, Refresh, Changed, Submit, Cancel}`, `Outcome{Keep, Update, Close}`; menutup saat kehilangan fokus, Esc, atau klik ulang di bar (penjaga 300 ms); `WM_PANEL_DONE` |
 | `widgets.rs` | `Widget` (enum), `PanelSpec`, `SpecAnim`, tata letak (`layout`), `hit`, gambar D2D (`PanelFonts`) |
-| `anim.rs` | logika murni animasi isi Pusat Notifikasi (jadwal masuk bertahap, geser/keluar/masuk per baris) dengan waktu dari `frame::now_ms` |
-| `liquid.rs` | tepi dan kilau kaca Tahoe/Golden Gate (bevel, dispersi tepi, gradasi wajah); tiruan tampilan tanpa refraksi |
+| `anim.rs` | logika murni animasi isi Pusat Notifikasi (jadwal masuk bertahap, geser/keluar/masuk per baris) dengan waktu dari `frame::now_ms`; `unit_enter` dipakai Pusat Kontrol: ubin muncul berurutan saat panel dibuka (`widgets::stagger_plan`) |
+| `liquid.rs` | resep kaca Tahoe/Golden Gate (blur/saturasi host backdrop) dan kekuatan tepi spekular `Strength.rim`; tepi digambar `draw::draw_glass_rim` yang sama untuk menu dan panel |
 | `alert.rs` | alert konfirmasi daya (logika murni + kartu kaca dan scrim di tengah monitor kursor) |
 | `textedit.rs` | model kolom teks satu baris (penyisipan, caret, seleksi, topeng, tempel); password ditimpa nol saat dihapus |
 
