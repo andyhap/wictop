@@ -62,8 +62,14 @@ order.txt), muncul peringatan; tidak ada yang dihapus.
 wictop-setup.exe /S                      # atau --silent
 wictop-setup.exe /S --dir "D:\Apps\wictop" --no-autostart --no-shortcut
 wictop-setup.exe /S --allow-existing     # izinkan folder berisi berkas lain
+wictop-setup.exe /S --run                # jalankan wictop lagi sesudahnya (dipakai Install Update di About)
 "<dir>\uninstall.exe" --uninstall --silent [--purge]
 ```
+
+`--run` (hanya pemasangan senyap): setelah selesai, berhasil atau gagal, `<dir>\wictop.exe` dijalankan lagi terlepas dari
+pemasang (bila wictop lama masih hidup, salinan baru keluar sendiri lewat kunci instance). Pembaruan dari About
+memakai `/S --run` dan meneruskan `--no-autostart`/`--no-shortcut` bila pengguna mematikannya; lihat
+[modul/about-update.md](modul/about-update.md).
 
 Kode keluar: 0 sukses; 1 galat umum; 2 argumen/jalur salah; 3 folder berisi berkas asing (tanpa `--allow-existing`);
 4 wictop tidak mau berhenti; 5 installer dibangun tanpa muatan. Galat mode senyap dicatat (pesan saja) di

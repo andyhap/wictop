@@ -1,17 +1,47 @@
-# About: pembuat dan cek versi
+# About: pembuat, cek versi, dan pasang pembaruan
 
-Berkas: `src/about.rs` (jendela), `src/update.rs` (logika murni + thread latar), `src/secret.rs` (penampung token),
-`src/system/cred.rs` (Credential Manager), `src/system/http.rs` (`https_get_with_headers`).
+Berkas: `src/about.rs` (jendela), `src/update.rs` (logika murni + thread latar), `src/update_install.rs` (unduh,
+periksa, jalankan pemasang), `src/secret.rs` (penampung token), `src/system/cred.rs` (Credential Manager),
+`src/system/http.rs` (`https_get_with_headers`, `https_download`).
 
 ## Cara kerja
 
 - Kartu About punya tiga baris: Build, **Made by** `@andyhap` (konstanta `update::AUTHOR`; bukan dari git config atau
   nama komputer), dan **Updates** (status).
 - Status: `Not checked` -> `Checking…` -> `Up to date` / `Version X.Y.Z available` / galat singkat. Tombol kiri:
-  `Check for Updates`; bila ada versi baru menjadi `Open Release Page` (membuka `html_url` rilis; hanya
-  `https://github.com/…`); bila token ditolak/belum ada menjadi `Set Token`. Tombol nonaktif (redup,
-  `tokens::disabled`) selama `Checking…`.
-- Cek hanya saat tombol diklik. Tidak ada polling latar dan wictop tidak mengganti exe-nya sendiri.
+  `Check for Updates`; bila ada versi baru: **`Install Update`** (lihat "Pasang pembaruan") atau, bila tidak bisa
+  dipasang dari sini, `Open Release Page` (membuka `html_url` rilis; hanya `https://github.com/…`); bila token
+  ditolak/belum ada menjadi `Set Token`. Tombol nonaktif (redup, `tokens::disabled`) selama `Checking…`,
+  `Downloading…` dan `Installing…`.
+- Cek hanya saat tombol diklik. Tidak ada polling latar dan wictop tidak pernah menulis ke exe-nya sendiri.
+
+## Pasang pembaruan (`Install Update`)
+
+Hanya muncul bila (1) rilis membawa aset `wictop-setup.exe` yang sudah terunggah dan (2) wictop ini berjalan dari
+folder yang dicatat pemasang (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\wictop`, nilai
+`InstallLocation`). Salinan portabel atau build dev tidak memenuhi syarat 2, jadi tombolnya tetap `Open Release
+Page` dan tidak bisa menimpa pemasangan lain.
+
+Alur (thread `wictop-update-install`): `Downloading…` -> unduh -> periksa -> tulis ke `%TEMP%\wictop-update\
+wictop-setup.exe` (berkas `.tmp` lalu rename) -> jalankan `wictop-setup.exe /S --run` (+ `--no-autostart` /
+`--no-shortcut` bila pengguna memang mematikannya; pembaruan tidak menyalakan ulang pilihan itu) -> `Installing…`.
+Pemasang menutup wictop (`wictop.exe --quit`), menimpa exe (yang lama disimpan sebagai `wictop-prev.exe`), lalu
+`--run` menjalankan wictop lagi; bila pemasangan gagal, wictop yang ada tetap dijalankan lagi. Bila pemasang keluar
+dengan kode bukan 0 dan wictop masih hidup, status menjadi `Couldn't run the installer` (log pemasang:
+`%TEMP%\wictop-setup.log`). Saat start wictop menghapus `%TEMP%\wictop-update`.
+
+Unduhan: `GET /repos/andyhap/wictop/releases/assets/{id}` ke `api.github.com` dengan token dan `Accept:
+application/octet-stream`. GitHub menjawab 302 ke CDN bertanda tangan; redirect TIDAK diikuti otomatis. `Location`
+dibaca, harus `https://<sub>.githubusercontent.com/...` (tanpa port/userinfo/fragmen/spasi, maksimal 4096 karakter), lalu
+diminta lagi TANPA token. Isi dibatasi sebesar ukuran aset (maksimal 64 MB).
+
+Pemeriksaan sebelum dijalankan: ukuran persis sama dengan `size` rilis, berawalan `MZ`, dan SHA-256 sama dengan
+`digest` rilis bila ada (aset lama tanpa `digest` hanya diperiksa ukuran dan `MZ`; `digest` yang cacat membuat aset
+ditolak). SHA-256 diimplementasi sendiri (teruji dengan vektor standar). Galat: `Download failed`,
+`Download didn't verify`, `Couldn't run the installer`, plus galat jaringan/token yang sudah ada.
+
+Batas yang disengaja: pemasang tidak ditandatangani (kepercayaan = HTTPS ke GitHub + token pemilik); tidak ada
+rollback otomatis selain `wictop-prev.exe`; tidak ada pembaruan otomatis di latar.
 - Jaringan di thread sementara (`wictop-update-check`); hasil dititipkan di `RESULT` lalu `PostMessage`
   (`WM_UPDATE_DONE`) ke jendela About. Tiap cek punya nomor generasi: hasil generasi lama, atau hasil yang datang
   setelah About ditutup/dibuka ulang, dibuang. Semua akses state memakai `try_borrow_mut` (pelajaran crash-1).
@@ -60,4 +90,7 @@ Token, header, dan isi respons mentah tidak pernah ditampilkan atau dicatat.
 
 Murni: parser versi, perbandingan, JSON rilis (termasuk payload tak terduga), pemetaan status HTTP, status/tombol,
 generasi hasil, header, redaksi `Debug`. Tes Credential Manager asli ada tetapi `#[ignore]` dan memakai target
-terpisah `wictop/test-token`. Render offscreen (ignored): `render_about` menulis PNG tujuh keadaan ke `%TEMP%`.
+terpisah `wictop/test-token`. Render offscreen (ignored): `render_about` menulis PNG tiap keadaan ke `%TEMP%`.
+`update_install`: SHA-256 (vektor standar, 1 juta byte), pemeriksaan unduhan (ukuran/MZ/digest), validasi redirect
+CDN, argumen pemasang, perbandingan folder, slot kemajuan per generasi; `update`: parsing aset, tombol Install vs
+Open Release Page. Belum teruji: unduhan/pemasangan sungguhan (butuh rilis nyata dan pemasang yang berjalan).

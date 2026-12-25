@@ -7,7 +7,8 @@ use windows::Win32::Networking::WinHttp::{
     WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
     WinHttpSetOption, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
     WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_REDIRECT_POLICY,
-    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
+    WINHTTP_QUERY_STATUS_CODE,
 };
 
 const MAX_BODY: usize = 256 * 1024;
@@ -29,9 +30,9 @@ pub fn http_get_short(host: &str, path: &str, timeout_ms: i32) -> Option<String>
 }
 
 fn get(host: &str, path: &str, secure: bool, timeouts: (i32, i32, i32, i32)) -> Option<String> {
-    let (status, body) = fetch(host, path, secure, timeouts, "wictop/0.1", None)?;
-    if status == 200 && !body.is_empty() {
-        String::from_utf8(body).ok()
+    let raw = fetch(host, path, secure, timeouts, "wictop/0.1", None, MAX_BODY)?;
+    if raw.status == 200 && !raw.body.is_empty() {
+        String::from_utf8(raw.body).ok()
     } else {
         None
     }
@@ -53,20 +54,60 @@ pub fn https_get_with_headers(
     user_agent: &str,
     headers: &[u16],
 ) -> Option<Reply> {
-    let (status, body) = fetch(
+    let raw = fetch(
         host,
         path,
         true,
         (5000, 5000, 10_000, 10_000),
         user_agent,
         Some(headers),
+        MAX_BODY,
     )?;
     Some(Reply {
-        status,
-        body: (status == 200 && !body.is_empty())
-            .then(|| String::from_utf8(body).ok())
+        status: raw.status,
+        body: (raw.status == 200 && !raw.body.is_empty())
+            .then(|| String::from_utf8(raw.body).ok())
             .flatten(),
     })
+}
+
+/// Hasil GET unduhan: status, alamat `Location` (untuk 301/302/303/307/308) dan isi biner (hanya 200).
+pub struct Download {
+    pub status: u32,
+    pub location: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// GET HTTPS untuk berkas besar (sampai `max_body` byte, timeout terima 30 dtk per bacaan). Seperti
+/// `https_get_with_headers`: sertifikat selalu divalidasi dan redirect TIDAK diikuti; pemanggil membaca
+/// `location`, memeriksa host-nya, lalu meminta lagi TANPA header rahasia. `headers` kosong boleh.
+pub fn https_download(
+    host: &str,
+    path: &str,
+    user_agent: &str,
+    headers: &[u16],
+    max_body: usize,
+) -> Option<Download> {
+    let raw = fetch(
+        host,
+        path,
+        true,
+        (5000, 5000, 15_000, 30_000),
+        user_agent,
+        Some(headers),
+        max_body,
+    )?;
+    Some(Download {
+        status: raw.status,
+        location: raw.location,
+        body: raw.body,
+    })
+}
+
+struct Raw {
+    status: u32,
+    location: Option<String>,
+    body: Vec<u8>,
 }
 
 /// Inti permintaan: `None` = tak ada respons (jaringan/TLS gagal); selain itu (status, isi) dengan isi
@@ -78,7 +119,8 @@ fn fetch(
     timeouts: (i32, i32, i32, i32),
     user_agent: &str,
     headers: Option<&[u16]>,
-) -> Option<(u32, Vec<u8>)> {
+    max_body: usize,
+) -> Option<Raw> {
     let host_w = HSTRING::from(host);
     let path_w = HSTRING::from(path);
     let agent = HSTRING::from(user_agent);
@@ -138,13 +180,42 @@ fn fetch(
                 std::ptr::null_mut(),
             );
         }
+        let mut location = None;
+        if ok && matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let mut len = 0u32;
+            let _ = WinHttpQueryHeaders(
+                req,
+                WINHTTP_QUERY_LOCATION,
+                PCWSTR::null(),
+                None,
+                &mut len,
+                std::ptr::null_mut(),
+            );
+            if (2..=16_384).contains(&len) {
+                let mut buf = vec![0u16; (len as usize).div_ceil(2) + 1];
+                let mut got = (buf.len() * 2) as u32;
+                if WinHttpQueryHeaders(
+                    req,
+                    WINHTTP_QUERY_LOCATION,
+                    PCWSTR::null(),
+                    Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
+                    &mut got,
+                    std::ptr::null_mut(),
+                )
+                .is_ok()
+                {
+                    let n = (got as usize / 2).min(buf.len());
+                    location = String::from_utf16(&buf[..n]).ok();
+                }
+            }
+        }
         if ok && status == 200 {
             loop {
                 let mut avail = 0u32;
                 if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
                     break;
                 }
-                let want = (avail as usize).min(MAX_BODY.saturating_sub(body.len()));
+                let want = (avail as usize).min(max_body.saturating_sub(body.len()));
                 if want == 0 {
                     break;
                 }
@@ -169,7 +240,11 @@ fn fetch(
         let _ = WinHttpCloseHandle(req);
         let _ = WinHttpCloseHandle(conn);
         let _ = WinHttpCloseHandle(session);
-        ok.then_some((status, body))
+        ok.then_some(Raw {
+            status,
+            location,
+            body,
+        })
     }
 }
 

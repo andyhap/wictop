@@ -1,6 +1,7 @@
-//! Cek versi baru lewat rilis GitHub (hanya saat tombol di About diklik; tanpa polling latar dan
-//! tanpa mengganti exe sendiri). Bagian murni (versi, JSON rilis, galat, status/tombol) dipisah dari
-//! bagian jaringan supaya teruji tanpa jaringan dan tanpa token.
+//! Cek versi baru lewat rilis GitHub (hanya saat tombol di About diklik; tanpa polling latar). wictop
+//! tidak mengganti exe-nya sendiri: pemasangan memakai `wictop-setup.exe` rilis (lihat `update_install`).
+//! Bagian murni (versi, JSON rilis, galat, status/tombol) dipisah dari bagian jaringan supaya teruji
+//! tanpa jaringan dan tanpa token.
 //!
 //! Repo privat: butuh token (Credential Manager, lihat `system::cred`). Token dibaca di thread
 //! pekerja, dipakai untuk satu permintaan, lalu dinolkan; tidak pernah diformat ke teks/log.
@@ -16,8 +17,8 @@ use crate::system::{cred, http};
 
 /// Pembuat (username GitHub) yang tampil di About; konstanta, bukan dari komputer.
 pub const AUTHOR: &str = "@andyhap";
-const REPO: &str = "andyhap/wictop";
-const API_HOST: &str = "api.github.com";
+pub(crate) const REPO: &str = "andyhap/wictop";
+pub(crate) const API_HOST: &str = "api.github.com";
 /// Pesan "hasil cek siap" ke jendela About.
 pub const WM_UPDATE_DONE: u32 = WM_APP + 21;
 
@@ -53,11 +54,25 @@ pub fn parse_version(tag: &str) -> Option<Version> {
 
 // ---------- JSON rilis ----------
 
-/// Rilis terbaru yang dipahami: tag dan alamat halamannya.
+/// Nama berkas pemasang di aset rilis (dibuat `installer/build.sh`, diunggah sesuai docs/rilis.md).
+pub const SETUP_ASSET: &str = "wictop-setup.exe";
+/// Batas ukuran pemasang yang mau diunduh (exe wictop sekitar beberapa MB).
+pub const MAX_SETUP_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Aset pemasang pada rilis: id API, ukuran, dan SHA-256 (hex kecil) bila GitHub menyertakan `digest`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    pub id: u64,
+    pub size: u64,
+    pub sha256: Option<String>,
+}
+
+/// Rilis terbaru yang dipahami: tag, alamat halamannya, dan aset pemasang (bila ada).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
     pub url: String,
+    pub asset: Option<Asset>,
 }
 
 fn skip_ws(b: &[u8], mut i: usize) -> usize {
@@ -194,6 +209,106 @@ pub fn top_level_strings(json: &str, keys: &[&str]) -> Option<Vec<Option<String>
     }
 }
 
+/// (kunci, awal nilai, akhir nilai) tiap anggota objek JSON tingkat-atas; None bila bukan objek utuh.
+fn members(json: &str) -> Option<Vec<(String, usize, usize)>> {
+    let b = json.as_bytes();
+    let mut out = Vec::new();
+    let mut i = skip_ws(b, 0);
+    if b.get(i) != Some(&b'{') {
+        return None;
+    }
+    i = skip_ws(b, i + 1);
+    if b.get(i) == Some(&b'}') {
+        return Some(out);
+    }
+    loop {
+        i = skip_ws(b, i);
+        if b.get(i) != Some(&b'"') {
+            return None;
+        }
+        let (key, e) = read_string(b, i + 1)?;
+        i = skip_ws(b, e);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        i = skip_ws(b, i + 1);
+        let end = skip_value(b, i)?;
+        out.push((key, i, end));
+        i = skip_ws(b, end);
+        match b.get(i) {
+            Some(b',') => i += 1,
+            Some(b'}') => return Some(out),
+            _ => return None,
+        }
+    }
+}
+
+/// Teks tiap elemen larik JSON (None bila bukan larik utuh).
+fn array_items(json: &str) -> Option<Vec<&str>> {
+    let b = json.as_bytes();
+    let mut out = Vec::new();
+    let mut i = skip_ws(b, 0);
+    if b.get(i) != Some(&b'[') {
+        return None;
+    }
+    i = skip_ws(b, i + 1);
+    if b.get(i) == Some(&b']') {
+        return Some(out);
+    }
+    loop {
+        i = skip_ws(b, i);
+        let end = skip_value(b, i)?;
+        out.push(json.get(i..end)?.trim());
+        i = skip_ws(b, end);
+        match b.get(i) {
+            Some(b',') => i += 1,
+            Some(b']') => return Some(out),
+            _ => return None,
+        }
+    }
+}
+
+/// Nilai kolom objek sebagai teks: string didekode, angka/literal apa adanya.
+fn field_text(json: &str, key: &str) -> Option<String> {
+    let (_, s, e) = members(json)?.into_iter().find(|(k, _, _)| k == key)?;
+    let raw = json.get(s..e)?.trim();
+    if raw.starts_with('"') {
+        read_string(raw.as_bytes(), 1).map(|(v, _)| v)
+    } else {
+        Some(raw.to_string())
+    }
+}
+
+/// "sha256:<64 hex>" -> hex huruf kecil; None untuk bentuk lain.
+pub fn parse_digest(d: &str) -> Option<String> {
+    let h = d.strip_prefix("sha256:")?;
+    (h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit())).then(|| h.to_ascii_lowercase())
+}
+
+/// Aset `wictop-setup.exe` yang sudah terunggah dari larik `assets`. Digest yang ada tetapi cacat
+/// membuat aset ditolak (lebih aman daripada diam-diam melewati pemeriksaan).
+pub fn parse_setup_asset(assets_json: &str) -> Option<Asset> {
+    for item in array_items(assets_json)? {
+        if field_text(item, "name").as_deref() != Some(SETUP_ASSET) {
+            continue;
+        }
+        if field_text(item, "state").is_some_and(|s| s != "uploaded") {
+            return None;
+        }
+        let id: u64 = field_text(item, "id")?.parse().ok().filter(|&i| i > 0)?;
+        let size: u64 = field_text(item, "size")?
+            .parse()
+            .ok()
+            .filter(|&n| (1..=MAX_SETUP_BYTES).contains(&n))?;
+        let sha256 = match field_text(item, "digest") {
+            Some(d) if d != "null" => Some(parse_digest(&d)?),
+            _ => None,
+        };
+        return Some(Asset { id, size, sha256 });
+    }
+    None
+}
+
 /// Alamat halaman rilis yang boleh dibuka: HTTPS ke github.com, tanpa spasi/kutip/kontrol.
 pub fn safe_release_url(url: &str) -> bool {
     url.starts_with("https://github.com/")
@@ -208,7 +323,11 @@ pub fn parse_release(json: &str) -> Option<Release> {
     let v = top_level_strings(json, &["tag_name", "html_url"])?;
     let tag = v[0].clone().filter(|t| !t.is_empty() && t.len() <= 64)?;
     let url = v[1].clone().filter(|u| safe_release_url(u))?;
-    Some(Release { tag, url })
+    let asset = members(json).and_then(|m| {
+        let (_, s, e) = m.into_iter().find(|(k, _, _)| k == "assets")?;
+        parse_setup_asset(json.get(s..e)?)
+    });
+    Some(Release { tag, url, asset })
 }
 
 // ---------- galat dan status ----------
@@ -223,6 +342,12 @@ pub enum CheckError {
     Unexpected,
     /// Token tak bisa disimpan di Credential Manager.
     Storage,
+    /// Unduhan pemasang gagal (jaringan, status, redirect tak sah).
+    Download,
+    /// Berkas unduhan tidak cocok dengan ukuran/SHA-256 rilis.
+    Verify,
+    /// Pemasang tak bisa ditulis/dijalankan atau berhenti dengan galat.
+    Install,
 }
 
 impl CheckError {
@@ -236,6 +361,9 @@ impl CheckError {
             Self::Network => "Couldn't reach GitHub",
             Self::Unexpected => "Unexpected response",
             Self::Storage => "Couldn't save the token",
+            Self::Download => "Download failed",
+            Self::Verify => "Download didn't verify",
+            Self::Install => "Couldn't run the installer",
         }
     }
 }
@@ -256,7 +384,15 @@ pub enum UpdateState {
     NotChecked,
     Checking,
     UpToDate,
-    Available { version: String, url: String },
+    /// `asset` hanya terisi bila wictop ini terpasang lewat pemasang DAN rilis membawa pemasangnya.
+    Available {
+        version: String,
+        url: String,
+        asset: Option<Asset>,
+    },
+    Downloading,
+    /// Pemasang sudah berjalan; wictop akan ditutup dan dibuka lagi olehnya.
+    Installing,
     Failed(CheckError),
 }
 
@@ -267,6 +403,8 @@ impl UpdateState {
             Self::Checking => "Checking…".into(),
             Self::UpToDate => "Up to date".into(),
             Self::Available { version, .. } => format!("Version {version} available"),
+            Self::Downloading => "Downloading…".into(),
+            Self::Installing => "Installing…".into(),
             Self::Failed(e) => e.text().into(),
         }
     }
@@ -281,12 +419,14 @@ impl UpdateState {
 pub enum Click {
     Check,
     OpenRelease(String),
+    Install(Asset),
     SetToken,
     Ignore,
 }
 
 pub fn button_label(s: &UpdateState) -> &'static str {
     match s.click() {
+        Click::Install(_) => "Install Update",
         Click::OpenRelease(_) => "Open Release Page",
         Click::SetToken => "Set Token",
         _ => "Check for Updates",
@@ -296,7 +436,8 @@ pub fn button_label(s: &UpdateState) -> &'static str {
 impl UpdateState {
     pub fn click(&self) -> Click {
         match self {
-            Self::Checking => Click::Ignore,
+            Self::Checking | Self::Downloading | Self::Installing => Click::Ignore,
+            Self::Available { asset: Some(a), .. } => Click::Install(a.clone()),
             Self::Available { url, .. } => Click::OpenRelease(url.clone()),
             Self::Failed(CheckError::NoToken | CheckError::Unauthorized | CheckError::NotFound) => {
                 Click::SetToken
@@ -306,13 +447,18 @@ impl UpdateState {
     }
 }
 
-/// Tombol dimatikan selama "Checking…".
+/// Tombol dimatikan selama "Checking…", "Downloading…" dan "Installing…".
 pub fn button_enabled(s: &UpdateState) -> bool {
-    *s != UpdateState::Checking
+    !matches!(
+        s,
+        UpdateState::Checking | UpdateState::Downloading | UpdateState::Installing
+    )
 }
 
-/// Bandingkan versi lokal dengan rilis: hanya "available" bila remote LEBIH BARU.
-pub fn decide(local: &str, rel: &Release) -> UpdateState {
+/// Bandingkan versi lokal dengan rilis: hanya "available" bila remote LEBIH BARU. `installable` =
+/// wictop ini terpasang oleh pemasang (lihat `update_install::installable`); bila tidak, tombolnya
+/// tetap membuka halaman rilis.
+pub fn decide(local: &str, rel: &Release, installable: bool) -> UpdateState {
     let (Some(l), Some(r)) = (parse_version(local), parse_version(&rel.tag)) else {
         return UpdateState::Failed(CheckError::Unexpected);
     };
@@ -320,6 +466,7 @@ pub fn decide(local: &str, rel: &Release) -> UpdateState {
         UpdateState::Available {
             version: r.text(),
             url: rel.url.clone(),
+            asset: rel.asset.clone().filter(|_| installable),
         }
     } else {
         UpdateState::UpToDate
@@ -353,6 +500,7 @@ pub fn reset() -> u64 {
     if let Ok(mut r) = RESULT.lock() {
         *r = None;
     }
+    crate::update_install::clear();
     next_generation()
 }
 
@@ -365,20 +513,21 @@ pub fn take_result(gen: u64) -> Option<Outcome> {
     }
 }
 
-fn build_headers(token: &Secret) -> Vec<u16> {
+/// Header permintaan beridentitas; `accept` = nilai Accept (JSON API, atau `application/octet-stream`
+/// untuk unduhan aset).
+pub(crate) fn build_headers(token: &Secret, accept: &str) -> Vec<u16> {
     let mut h: Vec<u16> = Vec::with_capacity(256 + token.len());
     h.extend("Authorization: Bearer ".encode_utf16());
     h.extend(token.as_bytes().iter().map(|&b| u16::from(b)));
     h.extend(
-        "\r\nAccept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
-            .encode_utf16(),
+        format!("\r\nAccept: {accept}\r\nX-GitHub-Api-Version: 2022-11-28\r\n").encode_utf16(),
     );
     h
 }
 
 fn run_check() -> Outcome {
     let token = cred::load(cred::GITHUB_TARGET).ok_or(CheckError::NoToken)?;
-    let mut headers = build_headers(&token);
+    let mut headers = build_headers(&token, "application/vnd.github+json");
     drop(token);
     let agent = format!("wictop/{}", env!("CARGO_PKG_VERSION"));
     let path = format!("/repos/{REPO}/releases/latest");
@@ -418,6 +567,7 @@ mod tests {
         Release {
             tag: tag.into(),
             url: "https://github.com/andyhap/wictop/releases/tag/x".into(),
+            asset: None,
         }
     }
 
@@ -447,18 +597,24 @@ mod tests {
 
     #[test]
     fn decide_only_reports_strictly_newer() {
-        assert_eq!(decide("0.1.0", &rel("v0.1.0")), UpdateState::UpToDate);
-        assert_eq!(decide("0.1.1", &rel("v0.1.0")), UpdateState::UpToDate);
+        assert_eq!(
+            decide("0.1.0", &rel("v0.1.0"), false),
+            UpdateState::UpToDate
+        );
+        assert_eq!(
+            decide("0.1.1", &rel("v0.1.0"), false),
+            UpdateState::UpToDate
+        );
         assert!(matches!(
-            decide("0.1.0", &rel("v0.1.1")),
+            decide("0.1.0", &rel("v0.1.1"), false),
             UpdateState::Available { ref version, .. } if version == "0.1.1"
         ));
         assert!(matches!(
-            decide("0.2.0", &rel("v0.10.0")),
+            decide("0.2.0", &rel("v0.10.0"), false),
             UpdateState::Available { .. }
         ));
         assert_eq!(
-            decide("0.1.0", &rel("nightly")),
+            decide("0.1.0", &rel("nightly"), false),
             UpdateState::Failed(CheckError::Unexpected)
         );
     }
@@ -547,6 +703,7 @@ mod tests {
         let avail = UpdateState::Available {
             version: "0.2.0".into(),
             url: "https://github.com/a/b".into(),
+            asset: None,
         };
         assert_eq!(UpdateState::NotChecked.text(), "Not checked");
         assert_eq!(UpdateState::Checking.text(), "Checking…");
@@ -598,7 +755,7 @@ mod tests {
     #[test]
     fn headers_carry_token_only_in_the_authorization_line() {
         let t = Secret::from_bytes(b"tok123").unwrap();
-        let mut h = build_headers(&t);
+        let mut h = build_headers(&t, "application/vnd.github+json");
         let s = String::from_utf16(&h).unwrap();
         assert!(s.starts_with("Authorization: Bearer tok123\r\n"));
         assert!(s.contains("Accept: application/vnd.github+json\r\n"));
@@ -606,5 +763,96 @@ mod tests {
         assert_eq!(s.matches("tok123").count(), 1);
         wipe_u16(&mut h);
         assert!(h.iter().all(|&c| c == 0));
+    }
+
+    const ASSETS: &str = r#"[
+        {"name":"wictop.exe","id":11,"size":5,"state":"uploaded","digest":null},
+        {"url":"u","id":22,"name":"wictop-setup.exe","state":"uploaded","size":4096,
+         "digest":"sha256:ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789"}]"#;
+
+    #[test]
+    fn setup_asset_is_found_by_name() {
+        let a = parse_setup_asset(ASSETS).unwrap();
+        assert_eq!(a.id, 22);
+        assert_eq!(a.size, 4096);
+        assert_eq!(
+            a.sha256.as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        );
+        // Tanpa digest (aset lama): tetap diterima, hanya ukuran yang diperiksa.
+        let no_digest = r#"[{"name":"wictop-setup.exe","id":7,"size":10,"state":"uploaded"}]"#;
+        assert_eq!(
+            parse_setup_asset(no_digest),
+            Some(Asset {
+                id: 7,
+                size: 10,
+                sha256: None
+            })
+        );
+    }
+
+    #[test]
+    fn bad_assets_are_rejected() {
+        for bad in [
+            "[]",
+            "null",
+            "{}",
+            r#"[{"name":"wictop.exe","id":1,"size":1}]"#,
+            r#"[{"name":"wictop-setup.exe","id":0,"size":1}]"#,
+            r#"[{"name":"wictop-setup.exe","id":1,"size":0}]"#,
+            r#"[{"name":"wictop-setup.exe","id":1,"size":99999999999}]"#,
+            r#"[{"name":"wictop-setup.exe","id":-1,"size":1}]"#,
+            r#"[{"name":"wictop-setup.exe","id":1,"size":1,"state":"starter"}]"#,
+            r#"[{"name":"wictop-setup.exe","id":1,"size":1,"digest":"sha1:abc"}]"#,
+            r#"[{"name":"wictop-setup.exe","id":1,"size":1,"digest":"sha256:zz"}]"#,
+            r#"[{"name":"wictop-setup.exe","id":1,"size":1"#,
+        ] {
+            assert_eq!(parse_setup_asset(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn release_json_carries_the_asset_and_install_needs_installable() {
+        let json = format!(
+            r#"{{"tag_name":"v0.3.0","html_url":"https://github.com/andyhap/wictop/releases/tag/v0.3.0","assets":{ASSETS}}}"#
+        );
+        let r = parse_release(&json).unwrap();
+        assert_eq!(r.asset.as_ref().map(|a| a.id), Some(22));
+        // Terpasang lewat pemasang: tombol Install; selain itu (portabel/dev): buka halaman rilis.
+        let st = decide("0.2.2", &r, true);
+        assert!(matches!(st.click(), Click::Install(ref a) if a.id == 22));
+        assert_eq!(button_label(&st), "Install Update");
+        let st = decide("0.2.2", &r, false);
+        assert!(matches!(st.click(), Click::OpenRelease(_)));
+        // Rilis tanpa pemasang: tetap membuka halaman rilis.
+        let no_asset = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/a/b","assets":[]}"#;
+        let st = decide("0.2.2", &parse_release(no_asset).unwrap(), true);
+        assert!(matches!(st.click(), Click::OpenRelease(_)));
+        // `assets` yang cacat tidak menggagalkan cek versi.
+        let bad = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/a/b","assets":"x"}"#;
+        assert_eq!(parse_release(bad).unwrap().asset, None);
+    }
+
+    #[test]
+    fn busy_states_block_the_button() {
+        for s in [
+            UpdateState::Downloading,
+            UpdateState::Installing,
+            UpdateState::Checking,
+        ] {
+            assert!(!button_enabled(&s));
+            assert_eq!(s.click(), Click::Ignore);
+        }
+        assert_eq!(UpdateState::Downloading.text(), "Downloading…");
+        assert_eq!(UpdateState::Installing.text(), "Installing…");
+        for e in [
+            CheckError::Download,
+            CheckError::Verify,
+            CheckError::Install,
+        ] {
+            let st = UpdateState::Failed(e);
+            assert!(st.is_error() && st.click() == Click::Check);
+            assert!(e.text().len() <= 34);
+        }
     }
 }

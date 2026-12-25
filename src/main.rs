@@ -29,6 +29,7 @@ mod theme;
 mod tokens;
 mod ui_util;
 mod update;
+mod update_install;
 mod wallpaper;
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -119,6 +120,8 @@ fn start() {
     };
     // Dijalankan autostart saat login: exe mungkin sudah dipindah, dan shell bisa belum siap.
     autostart::refresh_path();
+    // Sisa pemasang pembaruan sebelumnya (%TEMP%\wictop-update); gagal diabaikan.
+    update_install::cleanup_leftovers();
     wait_for_shell();
 
     // Panic (panic = "abort") tidak menjalankan Drop, jadi AppBar dilepas dari hook.

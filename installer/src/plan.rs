@@ -21,6 +21,8 @@ pub struct InstallArgs {
     pub shortcut: bool,
     /// Boleh memasang di folder yang berisi berkas bukan milik wictop (mode senyap menolak tanpa ini).
     pub allow_existing: bool,
+    /// Mode senyap: jalankan wictop terpasang setelah selesai (dipakai pembaruan dari About).
+    pub run_after: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -44,6 +46,7 @@ pub fn parse_args(args: &[String]) -> Result<Cmd, String> {
         autostart: true,
         shortcut: true,
         allow_existing: false,
+        run_after: false,
     };
     let (mut uninstall, mut purge) = (false, false);
     let mut it = args.iter();
@@ -55,6 +58,7 @@ pub fn parse_args(args: &[String]) -> Result<Cmd, String> {
             "--no-autostart" => install.autostart = false,
             "--no-shortcut" => install.shortcut = false,
             "--allow-existing" => install.allow_existing = true,
+            "--run" => install.run_after = true,
             "--help" | "-h" | "/?" => return Ok(Cmd::Help),
             "--dir" => {
                 let v = it.next().ok_or("--dir needs a path")?;
@@ -70,7 +74,8 @@ pub fn parse_args(args: &[String]) -> Result<Cmd, String> {
         let only_uninstall_flags = install.dir.is_none()
             && install.autostart
             && install.shortcut
-            && !install.allow_existing;
+            && !install.allow_existing
+            && !install.run_after;
         if !only_uninstall_flags {
             return Err("install options cannot be used with --uninstall".into());
         }
@@ -304,6 +309,19 @@ mod tests {
         assert!(i.silent);
         assert_eq!(i.dir.as_deref(), Some(r"D:\x y"));
         assert_eq!(parse_args(&a(&["--help"])), Ok(Cmd::Help));
+    }
+
+    #[test]
+    fn args_run_flag_is_install_only() {
+        let Ok(Cmd::Install(i)) = parse_args(&a(&["/S", "--run"])) else {
+            panic!()
+        };
+        assert!(i.silent && i.run_after);
+        let Ok(Cmd::Install(i)) = parse_args(&a(&["/S"])) else {
+            panic!()
+        };
+        assert!(!i.run_after);
+        assert!(parse_args(&a(&["--uninstall", "--run"])).is_err());
     }
 
     #[test]

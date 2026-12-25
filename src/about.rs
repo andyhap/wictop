@@ -51,6 +51,7 @@ use crate::system::cred;
 use crate::theme;
 use crate::ui_util::{rect, rounded};
 use crate::update::{self, UpdateState};
+use crate::update_install;
 
 const CLASS: PCWSTR = w!("WictopAbout");
 const MOUSELEAVE: u32 = 0x02A3;
@@ -632,6 +633,7 @@ enum Outer {
     Close,
     Open(String),
     Spawn(u64),
+    Install(u64, update::Asset),
 }
 
 thread_local! {
@@ -853,6 +855,13 @@ impl State {
                     self.enter_token();
                     Outer::None
                 }
+                update::Click::Install(asset) => {
+                    self.update = UpdateState::Downloading;
+                    self.gen = update::next_generation();
+                    self.hover = None;
+                    self.paint();
+                    Outer::Install(self.gen, asset)
+                }
                 update::Click::OpenRelease(url) => Outer::Open(url),
                 update::Click::Ignore => Outer::None,
             },
@@ -883,8 +892,32 @@ impl State {
             return;
         }
         self.update = match outcome {
-            Ok(rel) => update::decide(env!("CARGO_PKG_VERSION"), &rel),
+            Ok(rel) => update::decide(
+                env!("CARGO_PKG_VERSION"),
+                &rel,
+                update_install::installable(),
+            ),
             Err(e) => UpdateState::Failed(e),
+        };
+        self.paint();
+    }
+
+    /// Kemajuan pemasangan dari thread latar (dibuang bila bukan untuk unduhan yang ditunggu).
+    fn finish_install_step(&mut self) {
+        let Some(step) = update_install::take_step(self.gen) else {
+            return;
+        };
+        if !matches!(
+            self.update,
+            UpdateState::Downloading | UpdateState::Installing
+        ) {
+            return;
+        }
+        self.update = match step {
+            update_install::Step::Launched | update_install::Step::Done(Ok(())) => {
+                UpdateState::Installing
+            }
+            update_install::Step::Done(Err(e)) => UpdateState::Failed(e),
         };
         self.paint();
     }
@@ -982,6 +1015,7 @@ fn run(hwnd: HWND, b: Btn) {
             }
         }
         Outer::Spawn(gen) => update::spawn_check(hwnd, gen),
+        Outer::Install(gen, asset) => update_install::spawn_install(hwnd, gen, asset),
     }
 }
 
@@ -1125,6 +1159,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             });
             return LRESULT(0);
         }
+        update_install::WM_INSTALL_STEP => {
+            with_state(|st| st.finish_install_step());
+            return LRESULT(0);
+        }
         update::WM_UPDATE_DONE => {
             with_state(|st| st.finish_check());
             return LRESULT(0);
@@ -1246,11 +1284,28 @@ mod tests {
                 Mode::Normal,
                 &UpdateState::Available {
                     version: "1.0.0".into(),
-                    url: String::new()
+                    url: String::new(),
+                    asset: None,
                 }
             ),
             ("Open Release Page", "Close")
         );
+        let with_asset = UpdateState::Available {
+            version: "1.0.0".into(),
+            url: String::new(),
+            asset: Some(update::Asset {
+                id: 1,
+                size: 1,
+                sha256: None,
+            }),
+        };
+        assert_eq!(
+            labels(Mode::Normal, &with_asset),
+            ("Install Update", "Close")
+        );
+        for busy in [UpdateState::Downloading, UpdateState::Installing] {
+            assert!(!action_enabled(Mode::Normal, &busy, 0));
+        }
         assert_eq!(
             labels(Mode::Token { saved: true }, &checking),
             ("Save", "Cancel")
@@ -1271,6 +1326,8 @@ mod tests {
             UpdateState::NotChecked,
             UpdateState::Checking,
             UpdateState::UpToDate,
+            UpdateState::Downloading,
+            UpdateState::Installing,
         ] {
             assert!(!st.text().contains('\\'));
         }
@@ -1286,10 +1343,27 @@ mod tests {
                 UpdateState::Available {
                     version: "0.2.0".into(),
                     url: "https://github.com/andyhap/wictop/releases/tag/v0.2.0".into(),
+                    asset: None,
                 },
                 Mode::Normal,
                 0,
             ),
+            (
+                "install",
+                UpdateState::Available {
+                    version: "0.2.0".into(),
+                    url: "https://github.com/andyhap/wictop/releases/tag/v0.2.0".into(),
+                    asset: Some(update::Asset {
+                        id: 1,
+                        size: 1,
+                        sha256: None,
+                    }),
+                },
+                Mode::Normal,
+                0,
+            ),
+            ("downloading", UpdateState::Downloading, Mode::Normal, 0),
+            ("installing", UpdateState::Installing, Mode::Normal, 0),
             (
                 "error",
                 UpdateState::Failed(CheckError::Unauthorized),

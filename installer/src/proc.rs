@@ -82,3 +82,17 @@ pub fn stop(dir: &Path, timeout: Duration) -> Result<(), String> {
     }
     Err("wictop is still running and did not close. Quit it from its menu and try again.".into())
 }
+
+/// Jalankan `dir\wictop.exe` terlepas dari pemasang (dipakai `--run` setelah pembaruan senyap). Bila
+/// wictop lama masih hidup (pemasangan gagal sebelum menutupnya), salinan baru keluar sendiri karena
+/// kunci instance.
+pub fn launch(dir: &Path) {
+    use windows::Win32::System::Threading::DETACHED_PROCESS;
+    let exe = dir.join(EXE);
+    if exe.is_file() {
+        let _ = std::process::Command::new(&exe)
+            .current_dir(dir)
+            .creation_flags(DETACHED_PROCESS.0)
+            .spawn();
+    }
+}

@@ -25,6 +25,7 @@ const USAGE: &str = "wictop-setup\n\n\
   --no-autostart   don't run wictop at login\n\
   --no-shortcut    no Start Menu shortcut\n\
   --allow-existing install even if the folder has other files\n\
+  --run            with /S: start wictop again afterwards (used by updates)\n\
   --uninstall      remove wictop (add --silent; --purge also deletes settings)";
 
 fn main() {
@@ -94,6 +95,7 @@ fn install(a: InstallArgs) -> i32 {
             }
         };
     }
+    let run_dir = chosen.as_ref().ok().cloned();
     let result = chosen.map_err(|m| engine::Fail::new(engine::E_ARGS, m)).and_then(|dir| {
         let foreign = engine::foreign_in(&dir);
         if !foreign.is_empty() && !a.allow_existing {
@@ -104,6 +106,13 @@ fn install(a: InstallArgs) -> i32 {
         }
         engine::install(&env(), &dir, a.autostart, a.shortcut, &|_| {})
     });
+    // Berhasil atau gagal: wictop tetap dijalankan lagi (yang lama bila pemasangan gagal) supaya
+    // pembaruan dari About tidak meninggalkan pengguna tanpa menu bar.
+    if a.run_after {
+        if let Some(dir) = &run_dir {
+            proc::launch(dir);
+        }
+    }
     match result {
         Ok(()) => 0,
         Err(f) => {
