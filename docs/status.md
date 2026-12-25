@@ -20,6 +20,7 @@ Keadaan saat ini.
 - Log crash di `%LOCALAPPDATA%\wictop\crash.log` (lokasi, pesan, versi tiap panic); Settings melewati frame saat diminimalkan (belum teruji langsung).
 - Pusat Notifikasi: Clear/tutup diingat di RAM dan disaring dari bacaan berikutnya; bila `ClearNotifications` gagal, tiap notifikasi dihapus satu per satu.
 - Pusat Kontrol: ubin muncul berurutan saat dibuka (Tahoe/Golden Gate per ubin, Sequoia per baris); menu dropdown tetap fade. Biaya terukur ±250 ms CPU (satu core) per buka, 0 saat idle. Menu dan panel kartu memakai tepi kaca yang sama.
+- Poles tampilan (26 Des 2026): ikon header pill dan tombol pemutar berupa vektor (`pill/icons.rs`, tab Home berikon rumah), teks bar Medium, tab Calendar lebih besar dan lega, pemutar lebih lega (tinggi isi panel minimum 122 pt) tanpa tombol output, progress bar 6 pt; Settings dan About berikon kotak berwarna; pratinjau tiga gaya di Appearance memakai gambar asli (`assets/look-*.jpg`, [modul/settings.md](modul/settings.md)). Tampilan nyata sudah dilihat pemilik di build dev.
 - Animasi konten dibatasi 60 fps (`MAX_FPS` di `frame.rs`); lihat [pengembangan.md](pengembangan.md).
 
 Tes otomatis (`./build.sh test --release`) mencakup logika murni; lihat tiap berkas di [modul/](modul/).
