@@ -31,8 +31,8 @@ lingkaran biru. Roda mouse di atas panel = ganti bulan (atas = mundur). Klik pad
   gagal atau nilainya tak wajar, Senin (bawaan ISO 8601). Penomoran internal 0 = Minggu.
 - **Batas**: bulan yang dilihat dijepit ke Januari 1601 .. Desember 9999 (rentang `SYSTEMTIME` yang aman untuk
   nama bulan); tombol di batas diredupkan tanpa area klik. Sel redup bisa berupa tanggal 1600/10000, hanya angka.
-- **Ukuran**: panel terbuka untuk tab ini lebih tinggi (`calendar::BODY_H` = 172 pt di bawah header; notch =
-  strip bar + 172, pulau = 28 + 172), diterapkan lewat `Sizes::tall_open` yang diset `refresh()` menurut tab;
+- **Ukuran**: panel terbuka untuk tab ini lebih tinggi (`calendar::BODY_H` = 196 pt di bawah header; notch =
+  strip bar + 196, pulau = 28 + 196), diterapkan lewat `Sizes::tall_open` yang diset `refresh()` menurut tab;
   nilai config yang lebih besar tetap dipakai. Lebar tidak berubah. `Sizes::window` menyiapkan tinggi itu selama
   `[pill] calendar = true` (jendela dipotong region, jadi ruang kosong tidak terlihat). Transisi antar-tab memakai
   pegas bentuk yang sama.
@@ -91,7 +91,7 @@ fullscreen (media, volume, notifikasi) hanya mengubah state; mode dihitung ulang
   Lyrics Online, dan lirik mati tetap pemutar biasa dengan baris status di bawah judul. Latar tetap hitam.
 - **Ukuran**: `Sizes::wide_open` (diset `refresh()` dari `Pill::split_on`, seperti `tall_open` untuk Calendar)
   melebarkan badan panel menjadi `shape::SPLIT_W` = 560 pt (notch: + dua telinga = 598 pt; pulau 560) dan tinggi
-  isinya minimal `SPLIT_H` = 118 pt (normal 106). Nilai config yang lebih besar tetap dipakai; keadaan lain tidak
+  isinya minimal `SPLIT_H` = 118 pt (normal 122). Nilai config yang lebih besar tetap dipakai; keadaan lain tidak
   berubah. Jendela (`Sizes::window`) selalu disiapkan selebar itu (dipotong region, tidak terlihat) supaya tombol
   lirik tidak perlu mengubah ukuran jendela. `sync_split` memanggil `refresh()` hanya saat keputusan berubah
   (lagu ganti, lirik selesai dimuat, tombol lirik, pindah tab).
@@ -128,3 +128,16 @@ fullscreen (media, volume, notifikasi) hanya mengubah state; mode dihitung ulang
 `state.rs` (urutan event, prioritas mode, fullscreen idempoten, event saat fullscreen), `shape.rs` (notch
 tidak pernah meninggalkan tepi layar, pulau tidak menembus layar, hidden naik dan memudar), `media.rs`
 (`Settle`), `timer.rs`, `clipboard.rs`, `lyrics.rs`, `sysmon.rs`.
+
+## Ikon
+
+- Ikon header (tab Home/Timer/Clipboard/Shelf/System/Calendar dan gear) serta tombol pemutar (play, pause,
+  sebelumnya, berikutnya, acak, ulang, ulang satu, lirik) digambar sebagai vektor di `pill/icons.rs`
+  (kotak 24, garis seragam 2,1 dengan ujung/sambungan membulat; bentuk terisi untuk play/pause/rumah) agar
+  tebal dan rapi di ukuran kecil. Desain sendiri, bukan aset pihak lain. Tab Home berikon rumah.
+- Ikon font yang tersisa (panah kalender, ikon bar) ditebalkan sedikit lewat `ui_util::draw_text_bold`
+  (gambar ulang bergeser 0,2-0,4 pt) karena Segoe Fluent Icons hanya punya satu bobot. Teks judul/kecil bar
+  memakai bobot Medium.
+- Tombol output/volume di pemutar dihapus (slider volume HUD tetap); panel Suara tetap bisa dibuka dari ikon
+  volume bar. Progress bar pemutar 6 pt (8 pt saat disorot).
+- Panel terbuka punya tinggi isi minimum `shape::OPEN_BODY_MIN` = 122 pt (nilai config lebih kecil dinaikkan).

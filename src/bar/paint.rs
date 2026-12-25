@@ -136,9 +136,9 @@ impl Fonts {
             let center = DWRITE_TEXT_ALIGNMENT_CENTER;
             Ok(Self {
                 app: format(&text, DWRITE_FONT_WEIGHT_BOLD, size, lead)?,
-                title: format(&text, DWRITE_FONT_WEIGHT_NORMAL, size, lead)?,
+                title: format(&text, DWRITE_FONT_WEIGHT_MEDIUM, size, lead)?,
                 clock: format(&text, DWRITE_FONT_WEIGHT_MEDIUM, size, lead)?,
-                small: format(&text, DWRITE_FONT_WEIGHT_NORMAL, size - 1.5, lead)?,
+                small: format(&text, DWRITE_FONT_WEIGHT_MEDIUM, size - 1.5, lead)?,
                 badge: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.0, center)?,
                 icon: format(&icons, DWRITE_FONT_WEIGHT_NORMAL, ICON_SIZE, lead)?,
                 stat_label: format(&text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 7.5, center)?,
@@ -562,17 +562,26 @@ impl Painter<'_> {
 
     fn draw_text(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32, lift: f32) {
         let wide: Vec<u16> = s.encode_utf16().collect();
+        let area = D2D_RECT_F {
+            left,
+            top: lift,
+            right,
+            bottom: self.height + lift,
+        };
+        // Ikon dipertebal (garis ikon font tipis); teks biasa tidak.
+        if format.as_raw() == self.fonts.icon.as_raw() {
+            // SAFETY: di antara BeginDraw dan EndDraw.
+            unsafe {
+                crate::ui_util::draw_text_bold(self.dc, &wide, format, area, &self.brush, 0.2)
+            };
+            return;
+        }
         // SAFETY: di antara BeginDraw dan EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide,
                 format,
-                &D2D_RECT_F {
-                    left,
-                    top: lift,
-                    right,
-                    bottom: self.height + lift,
-                },
+                &area,
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,

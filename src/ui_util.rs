@@ -5,7 +5,13 @@
 //! terpendek (bar, menu, panel, pill) supaya bentuk kecil tidak menjadi cacat.
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
+use windows::Win32::Graphics::Direct2D::{
+    ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    D2D1_ROUNDED_RECT,
+};
+use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_MEASURING_MODE_NATURAL};
+use windows_numerics::Matrix3x2;
 
 /// Persegi dari pojok kiri-atas dan ukuran.
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
@@ -33,6 +39,81 @@ pub fn rounded_clamped(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
         .min((r.right - r.left) / 2.0)
         .max(0.0);
     rounded(r, radius)
+}
+
+/// Lapisan opasitas yang dibatasi ke `bounds` (ruang gambar saat ini): D2D hanya mengalokasikan dan
+/// menggabungkan area itu, bukan seluruh target. Dipasangkan dengan `PopLayer`.
+///
+/// # Safety
+/// Harus dipanggil di antara BeginDraw dan EndDraw.
+pub unsafe fn push_opacity_in(dc: &ID2D1DeviceContext, alpha: f32, bounds: D2D_RECT_F) {
+    dc.PushLayer(
+        &D2D1_LAYER_PARAMETERS1 {
+            contentBounds: bounds,
+            geometricMask: std::mem::ManuallyDrop::new(None),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: alpha.clamp(0.0, 1.0),
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        },
+        None,
+    );
+}
+
+/// Teks (glyph ikon) dipertebal: digambar di pusat dan digeser `d` ke empat arah (garis ikon tipis
+/// Segoe Fluent Icons jadi lebih tebal secara merata; font ikon tidak punya bobot tebal). Opasitas
+/// kuas dihormati: bila < 1, kelimanya digambar penuh di dalam satu lapisan berbatas supaya
+/// tumpang-tindih tidak menggelapkan hasil.
+///
+/// # Safety
+/// Harus dipanggil di antara BeginDraw dan EndDraw.
+pub unsafe fn draw_text_bold(
+    dc: &ID2D1DeviceContext,
+    wide: &[u16],
+    format: &IDWriteTextFormat,
+    r: D2D_RECT_F,
+    brush: &ID2D1SolidColorBrush,
+    d: f32,
+) {
+    let mut c = brush.GetColor();
+    let alpha = c.a;
+    let layered = alpha < 0.995;
+    if layered {
+        c.a = 1.0;
+        brush.SetColor(&c);
+        push_opacity_in(
+            dc,
+            alpha,
+            D2D_RECT_F {
+                left: r.left - 3.0,
+                top: r.top - 3.0,
+                right: r.right + 3.0,
+                bottom: r.bottom + 3.0,
+            },
+        );
+    }
+    for (dx, dy) in [(0.0, 0.0), (d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d)] {
+        let shifted = D2D_RECT_F {
+            left: r.left + dx,
+            top: r.top + dy,
+            right: r.right + dx,
+            bottom: r.bottom + dy,
+        };
+        dc.DrawText(
+            wide,
+            format,
+            &shifted,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            DWRITE_MEASURING_MODE_NATURAL,
+        );
+    }
+    if layered {
+        dc.PopLayer();
+        c.a = alpha;
+        brush.SetColor(&c);
+    }
 }
 
 #[cfg(test)]

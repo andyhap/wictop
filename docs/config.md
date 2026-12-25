@@ -108,7 +108,7 @@ Gaya `island` dan `notification`. Tiap keadaan berupa tabel inline `{ width, hei
 | `media` | tabel | `{ width = 150, height = 22, radius = 11 }` | | tidak | musik |
 | `hud` | tabel | `{ width = 176, height = 22, radius = 11 }` | | tidak | volume/baterai |
 | `notice` | tabel | `{ width = 320, height = 54, radius = 20 }` | | tidak | notifikasi |
-| `open` | tabel | `{ width = 300, height = 134, radius = 24 }` | | tidak | panel terbuka |
+| `open` | tabel | `{ width = 300, height = 150, radius = 24 }` | | tidak | panel terbuka |
 | `hover_width` | angka | 6 | | tidak | tambahan lebar saat disorot |
 | `hover_height` | angka | 2 | | tidak | tambahan tinggi saat disorot |
 
@@ -123,7 +123,7 @@ di bawah bar, `ear` = lebar lengkung cekung di sudut atas, `bottom` = radius sud
 | `media` | tabel | `{ width = 208, below = 0, ear = 6, bottom = 9 }` | | tidak | musik |
 | `hud` | tabel | `{ width = 220, below = 0, ear = 6, bottom = 9 }` | | tidak | HUD |
 | `notice` | tabel | `{ width = 344, below = 50, ear = 12, bottom = 20 }` | | tidak | notifikasi |
-| `open` | tabel | `{ width = 338, below = 106, ear = 19, bottom = 24 }` | | tidak | panel terbuka |
+| `open` | tabel | `{ width = 338, below = 122, ear = 19, bottom = 24 }` | | tidak | panel terbuka |
 | `hover_width` | angka | 6 | | tidak | |
 | `hover_height` | angka | 2 | | tidak | |
 

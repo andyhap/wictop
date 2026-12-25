@@ -327,7 +327,7 @@ impl Default for Island {
             media: r(150.0, 22.0, 11.0),
             hud: r(176.0, 22.0, 11.0),
             notice: r(320.0, 54.0, 20.0),
-            open: r(300.0, 134.0, 24.0),
+            open: r(300.0, 150.0, 24.0),
             hover_width: 6.0,
             hover_height: 2.0,
         }
@@ -359,7 +359,7 @@ impl Default for Notch {
             media: e(208.0, 0.0, 6.0, 9.0),
             hud: e(220.0, 0.0, 6.0, 9.0),
             notice: e(344.0, 50.0, 12.0, 20.0),
-            open: e(338.0, 106.0, 19.0, 24.0),
+            open: e(338.0, 122.0, 19.0, 24.0),
             hover_width: 6.0,
             hover_height: 2.0,
         }

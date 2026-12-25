@@ -31,6 +31,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use super::calendar::{self, Calendar, Labels};
 use super::clipboard::{self, History};
+use super::icons::{self, Icon};
 use super::lyrics::{self, LyricLine};
 use super::media::{format_time, Repeat, Track, ART};
 use super::notices::Notice;
@@ -51,25 +52,13 @@ const ICON_MUTE: &str = "\u{E74F}";
 const ICON_BRIGHTNESS: &str = "\u{E706}";
 const ICON_CAPS: &str = "\u{E752}";
 const ICON_CHECK: &str = "\u{E73E}";
-const ICON_SHUFFLE: &str = "\u{E8B1}";
-const ICON_LYRICS: &str = "\u{E90A}";
-const ICON_REPEAT: &str = "\u{E8EE}";
-const ICON_REPEAT_ONE: &str = "\u{E8ED}";
-const ICON_PREVIOUS: &str = "\u{E892}";
 const ICON_PLAY: &str = "\u{E768}";
 const ICON_PAUSE: &str = "\u{E769}";
 const ICON_STOP: &str = "\u{E71A}";
-const ICON_NEXT: &str = "\u{E893}";
 const ICON_BELL: &str = "\u{EA8F}";
 const ICON_MUSIC: &str = "\u{E8D6}";
-const ICON_TIMER: &str = "\u{E916}";
-const ICON_CLIPBOARD: &str = "\u{E77F}";
-const ICON_SHELF: &str = "\u{E8B7}";
-const ICON_SYSTEM: &str = "\u{E9D9}";
-const ICON_CALENDAR: &str = "\u{E787}";
 const ICON_CHEVRON_LEFT: &str = "\u{E76B}";
 const ICON_CHEVRON_RIGHT: &str = "\u{E76C}";
-const ICON_GEAR: &str = "\u{E713}";
 const ICON_FILE: &str = "\u{E7C3}";
 const ICON_FOLDER: &str = "\u{E8B7}";
 const WHITE: Rgb = Rgb(255, 255, 255);
@@ -90,8 +79,8 @@ const LYRIC_GAP: f32 = 7.0;
 const LYRIC_MAX_LINES: u32 = 2;
 /// Jarak pudar di tepi atas/bawah kolom lirik.
 const LYRIC_EDGE_FADE: f32 = 26.0;
-/// Tinggi blok isi panel terbuka; diletakkan di tengah area (106 pt).
-const OPEN_BLOCK: f32 = 100.0;
+/// Tinggi blok isi panel terbuka; diletakkan di tengah area (`shape::OPEN_BODY_MIN` = 122 pt).
+const OPEN_BLOCK: f32 = 112.0;
 
 /// Titik yang bisa diklik di panel terbuka.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -105,7 +94,6 @@ pub enum Hit {
     PlayPause,
     Next,
     Repeat,
-    Output,
     Seek,
     Slider,
     TimerPreset(u32),
@@ -136,6 +124,11 @@ pub struct Fonts {
     small: IDWriteTextFormat,
     small_center: IDWriteTextFormat,
     small_right: IDWriteTextFormat,
+    /// Tab Calendar (sedikit lebih besar dari teks pill lain agar enak dibaca).
+    cal_title: IDWriteTextFormat,
+    cal_head: IDWriteTextFormat,
+    cal_day: IDWriteTextFormat,
+    cal_today: IDWriteTextFormat,
     right: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     icon_big: IDWriteTextFormat,
@@ -193,6 +186,10 @@ impl Fonts {
                 small: format(&family, normal, 10.5, leading)?,
                 small_center: format(&family, normal, 10.0, center)?,
                 small_right: format(&family, normal, 10.5, trailing)?,
+                cal_title: format(&family, semi, 14.0, leading)?,
+                cal_head: format(&family, semi, 10.5, center)?,
+                cal_day: format(&family, normal, 12.5, center)?,
+                cal_today: format(&family, semi, 12.5, center)?,
                 right: format(&family, normal, 12.0, trailing)?,
                 icon: format(&icons, normal, 13.0, center)?,
                 icon_big: format(&icons, normal, 17.0, center)?,
@@ -408,9 +405,33 @@ impl Painter<'_> {
         self.text_color(s, format, r, self.fonts.color, alpha);
     }
 
+    /// Ikon vektor header (tab, gear) di tengah `r`, sisi 16 pt.
+    fn shape(&self, icon: Icon, r: D2D_RECT_F, alpha: f32) {
+        self.shape_color(icon, r, 16.0, self.fonts.color, alpha);
+    }
+
+    /// Ikon vektor sisi `size` di tengah `r`, berwarna `c`.
+    fn shape_color(&self, icon: Icon, r: D2D_RECT_F, size: f32, c: Rgb, alpha: f32) {
+        self.ink(c, alpha);
+        let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+        if let Ok(pen) = icons::Pen::new(self.dc, self.brush) {
+            let _ = pen.draw(icon, cx, cy, size);
+        }
+    }
+
     fn text_color(&self, s: &str, format: &IDWriteTextFormat, r: D2D_RECT_F, c: Rgb, alpha: f32) {
         self.ink(c, alpha);
         let wide: Vec<u16> = s.encode_utf16().collect();
+        // Ikon dipertebal (gaya Atoll: garis lebih tebal, rapi); teks biasa tidak.
+        let f = self.fonts;
+        let bold = [(&f.icon, 0.20), (&f.icon_big, 0.28), (&f.icon_xl, 0.38)]
+            .into_iter()
+            .find(|(i, _)| i.as_raw() == format.as_raw());
+        if let Some((_, d)) = bold {
+            // SAFETY: di antara BeginDraw dan EndDraw.
+            unsafe { crate::ui_util::draw_text_bold(self.dc, &wide, format, r, self.brush, d) };
+            return;
+        }
         // SAFETY: di antara BeginDraw dan EndDraw.
         unsafe {
             self.dc.DrawText(
@@ -1095,41 +1116,41 @@ fn content(
     hits
 }
 
-fn tab_icon(tab: Tab) -> &'static str {
+fn tab_icon(tab: Tab) -> Icon {
     match tab {
-        Tab::Home => ICON_MUSIC,
-        Tab::Timer => ICON_TIMER,
-        Tab::Clipboard => ICON_CLIPBOARD,
-        Tab::Shelf => ICON_SHELF,
-        Tab::System => ICON_SYSTEM,
-        Tab::Calendar => ICON_CALENDAR,
+        Tab::Home => Icon::Home,
+        Tab::Timer => Icon::Timer,
+        Tab::Clipboard => Icon::Clipboard,
+        Tab::Shelf => Icon::Shelf,
+        Tab::System => Icon::System,
+        Tab::Calendar => Icon::Calendar,
     }
 }
 
 fn draw_header(p: &Painter, s: &Scene, h: Area, hits: &mut Vec<(Hit, D2D_RECT_F)>) {
     let cy = h.y + h.h / 2.0;
-    let chip_y = cy - 9.0;
+    let chip_y = cy - 10.0;
     for (idx, &tab) in s.tabs.iter().enumerate() {
-        let tx = h.x + 12.0 + idx as f32 * 27.0;
-        let r = rect(tx, chip_y, 24.0, 18.0);
+        let tx = h.x + 12.0 + idx as f32 * 31.0;
+        let r = rect(tx, chip_y, 28.0, 20.0);
         let selected = tab == s.tab;
         let hovered = s.hover_hit == Some(Hit::Tab(tab));
         if selected {
-            p.fill(r, 9.0, WHITE, 0.15);
+            p.fill(r, 10.0, WHITE, 0.15);
         } else if hovered {
-            p.fill(r, 9.0, WHITE, 0.09);
+            p.fill(r, 10.0, WHITE, 0.09);
         }
         let alpha = if selected { 1.0 } else { 0.65 };
-        p.text(tab_icon(tab), &p.fonts.icon, r, alpha);
+        p.shape(tab_icon(tab), r, alpha);
         hits.push((Hit::Tab(tab), r));
     }
 
     // Tombol Gear di kanan (buka config.toml).
-    let gear_r = rect(h.x + h.w - 12.0 - 24.0, chip_y, 24.0, 18.0);
+    let gear_r = rect(h.x + h.w - 12.0 - 28.0, chip_y, 28.0, 20.0);
     if s.hover_hit == Some(Hit::Gear) {
-        p.fill(gear_r, 9.0, WHITE, 0.12);
+        p.fill(gear_r, 10.0, WHITE, 0.12);
     }
-    p.text(ICON_GEAR, &p.fonts.icon, gear_r, 0.70);
+    p.shape(Icon::Gear, gear_r, 0.78);
     hits.push((Hit::Gear, gear_r));
 
     // Tombol "Clear" di sebelah Gear saat di tab Clipboard/Shelf yang tidak kosong.
@@ -1206,7 +1227,7 @@ fn draw_home(
                 p.equalizer(x + w - 29.5, y + 24.0, 14.0, s.bars, s.tint);
             }
 
-            let seek_cy = y + 54.0;
+            let seek_cy = y + 60.0;
             let dur = track.duration_ms;
             let pos = s.position_ms.min(dur);
             let elapsed = format_time(pos);
@@ -1225,9 +1246,9 @@ fn draw_home(
                 0.85,
             );
             let thick = if s.seek_hot && track.can_seek {
-                5.0
+                8.0
             } else {
-                3.0
+                6.0
             };
             let track_r = rect(x + 52.0, seek_cy - thick / 2.0, w - 104.0, thick);
             let ratio = if dur > 0 {
@@ -1240,18 +1261,22 @@ fn draw_home(
                 hits.push((Hit::Seek, rect(x + 52.0, seek_cy - 7.0, w - 104.0, 14.0)));
             }
 
-            let ty = y + 82.0;
-            let play = if track.playing { ICON_PAUSE } else { ICON_PLAY };
-            let rep_icon = if track.repeat == Repeat::Track {
-                ICON_REPEAT_ONE
+            let ty = y + 92.0;
+            let play = if track.playing {
+                Icon::Pause
             } else {
-                ICON_REPEAT
+                Icon::Play
+            };
+            let rep_icon = if track.repeat == Repeat::Track {
+                Icon::RepeatOne
+            } else {
+                Icon::Repeat
             };
             let show_sr = track.can_shuffle || track.can_repeat;
             let cx = x + w / 2.0;
             let draw_btn = |hits: &mut Vec<(Hit, D2D_RECT_F)>,
                             hit: Hit,
-                            icon: &str,
+                            icon: Icon,
                             dx: f32,
                             big: bool,
                             enabled: bool,
@@ -1267,8 +1292,7 @@ fn draw_home(
                 } else {
                     (WHITE, 0.85)
                 };
-                let fmt = if big { &fonts.icon_big } else { &fonts.icon };
-                p.text_color(icon, fmt, r, col, alpha);
+                p.shape_color(icon, r, if big { 30.0 } else { 20.0 }, col, alpha);
                 if active && enabled {
                     p.dot(cx + dx, ty + 11.5, 1.5, s.tint, 1.0);
                 }
@@ -1280,8 +1304,8 @@ fn draw_home(
                 draw_btn(
                     hits,
                     Hit::Lyrics,
-                    ICON_LYRICS,
-                    -122.0,
+                    Icon::Lyrics,
+                    -126.0,
                     false,
                     true,
                     s.lyrics_on,
@@ -1289,7 +1313,7 @@ fn draw_home(
                 draw_btn(
                     hits,
                     Hit::Shuffle,
-                    ICON_SHUFFLE,
+                    Icon::Shuffle,
                     -84.0,
                     false,
                     track.can_shuffle,
@@ -1298,14 +1322,14 @@ fn draw_home(
                 draw_btn(
                     hits,
                     Hit::Previous,
-                    ICON_PREVIOUS,
+                    Icon::Previous,
                     -42.0,
                     false,
                     true,
                     false,
                 );
                 draw_btn(hits, Hit::PlayPause, play, 0.0, true, true, false);
-                draw_btn(hits, Hit::Next, ICON_NEXT, 42.0, false, true, false);
+                draw_btn(hits, Hit::Next, Icon::Next, 42.0, false, true, false);
                 draw_btn(
                     hits,
                     Hit::Repeat,
@@ -1315,12 +1339,11 @@ fn draw_home(
                     track.can_repeat,
                     track.repeat != Repeat::None,
                 );
-                draw_btn(hits, Hit::Output, ICON_VOLUME, 122.0, false, true, false);
             } else {
                 draw_btn(
                     hits,
                     Hit::Lyrics,
-                    ICON_LYRICS,
+                    Icon::Lyrics,
                     -100.0,
                     false,
                     true,
@@ -1329,15 +1352,14 @@ fn draw_home(
                 draw_btn(
                     hits,
                     Hit::Previous,
-                    ICON_PREVIOUS,
+                    Icon::Previous,
                     -50.0,
                     false,
                     true,
                     false,
                 );
                 draw_btn(hits, Hit::PlayPause, play, 0.0, true, true, false);
-                draw_btn(hits, Hit::Next, ICON_NEXT, 50.0, false, true, false);
-                draw_btn(hits, Hit::Output, ICON_VOLUME, 100.0, false, true, false);
+                draw_btn(hits, Hit::Next, Icon::Next, 50.0, false, true, false);
             }
             if split {
                 draw_lyric_column(p, cache, s, full, hits);
@@ -1745,7 +1767,7 @@ fn draw_shelf_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT
 
 /// Tab Calendar: judul bulan + tombol, nama hari, grid 6x7. Tinggi isi = `calendar::BODY_H`.
 fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT_F)>) {
-    const ROW: f32 = 20.0;
+    const ROW: f32 = 23.0;
     let fonts = p.fonts;
     let cal = s.calendar;
     let x = a.x + 12.0;
@@ -1768,7 +1790,7 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
     }
     p.text(
         &s.cal_labels.title,
-        &fonts.title,
+        &fonts.cal_title,
         rect(x + 2.0, top, title_w.max(0.0), ROW),
         0.95,
     );
@@ -1788,7 +1810,7 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
     }
 
     // Nama hari: kolom pertama = awal pekan Windows.
-    let head_y = top + ROW + 4.0;
+    let head_y = top + ROW + 6.0;
     for (i, name) in s.cal_labels.weekdays.iter().enumerate() {
         let weekday = (cal.week_start + i as u32) % 7;
         let (c, alpha) = if calendar::is_weekend(weekday) {
@@ -1798,15 +1820,15 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
         };
         p.text_color(
             name,
-            &fonts.small_center,
-            rect(x + i as f32 * col_w, head_y, col_w, 14.0),
+            &fonts.cal_head,
+            rect(x + i as f32 * col_w, head_y, col_w, 16.0),
             c,
             alpha,
         );
     }
 
     // Grid. Tanggal bulan lain redup, akhir pekan sedikit hangat, hari ini = pil aksen.
-    let grid_y = head_y + 14.0;
+    let grid_y = head_y + 18.0;
     for (i, cell) in cal.grid().iter().enumerate() {
         let r = rect(
             x + (i % 7) as f32 * col_w,
@@ -1819,7 +1841,7 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
             let d = ROW - 2.0;
             let c = rect(r.left + (col_w - d) / 2.0, r.top + 1.0, d, d);
             p.fill(c, d / 2.0, BLUE, 1.0);
-            p.text(&label, &fonts.title_center, r, 1.0);
+            p.text(&label, &fonts.cal_today, r, 1.0);
             continue;
         }
         let (c, alpha) = match (calendar::is_weekend(cell.weekday), cell.other) {
@@ -1828,7 +1850,7 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
             (true, false) => (WEEKEND, 0.88),
             (true, true) => (WEEKEND, 0.28),
         };
-        p.text_color(&label, &fonts.body_center, r, c, alpha);
+        p.text_color(&label, &fonts.cal_day, r, c, alpha);
     }
     hits.push((
         Hit::CalGrid,
@@ -2447,11 +2469,10 @@ mod eq_tests {
                                 | Hit::PlayPause
                                 | Hit::Next
                                 | Hit::Repeat
-                                | Hit::Output
                         )
                     })
                     .collect();
-                assert_eq!(buttons.len(), 7, "{name}");
+                assert_eq!(buttons.len(), 6, "{name}");
                 for (i, (ha, ra)) in buttons.iter().enumerate() {
                     for (hb, rb) in &buttons[i + 1..] {
                         let overlap = ra.left < rb.right

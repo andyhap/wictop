@@ -159,7 +159,7 @@ Sorotan membesarkan pill sedikit. `open_on_hover = true` (bawaan): panel terbuka
 menutup 250 ms setelah kursor pergi; klik membuatnya "lengket" (menutup 3,5 dtk setelah kursor pergi).
 Klik di luar, klik kanan, atau klik kedua di area kosong menutup panel. Di header panel terdapat
 tab **Home** (pemutar musik dengan sampul, judul/artis, seek bar, tombol acak/ulang bila didukung,
-navigasi lagu, dan tombol output ke panel Suara; atau jam/tanggal/baterai/volume bila tanpa musik),
+navigasi lagu; atau jam/tanggal/baterai/volume bila tanpa musik),
 **Timer** (preset 1–30 mnt, cincin progres oranye, -1m/jeda/henti/+1m, tetap berjalan saat pill
 tertutup dan selesai dengan peek 6 dtk + bunyi), **Clipboard** (riwayat hingga 20 entri teks/file
 hanya di RAM, tidak pernah ditulis ke disk, menghormati format pengecualian password manager,

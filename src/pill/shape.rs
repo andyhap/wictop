@@ -164,6 +164,9 @@ fn arc(points: &mut Vec<(f32, f32)>, c: (f32, f32), r: f32, from: f32, to: f32) 
 
 /// Tinggi header tab di dalam kartu pulau (28 pt teratas area Open; lihat `draw.rs`).
 pub const ISLAND_HEADER: f32 = 28.0;
+/// Tinggi isi minimum panel terbuka (di bawah header): pemutar musik butuh jarak antar elemen yang lega.
+/// Nilai config yang lebih kecil dinaikkan ke sini.
+pub const OPEN_BODY_MIN: f32 = 122.0;
 
 /// Lebar badan panel terbuka untuk tampilan lirik split (kiri pemutar 300 pt, kanan kolom lirik) dan
 /// tinggi isinya (di bawah header). Notch menambah dua telinga di luar lebar ini.
@@ -223,7 +226,11 @@ impl Sizes {
                 media: rounded(i.media),
                 hud: rounded(i.hud),
                 notice: rounded(i.notice),
-                open: rounded(i.open),
+                open: {
+                    let o = rounded(i.open);
+                    let height = o.height.max(OPEN_BODY_MIN + ISLAND_HEADER);
+                    Rounded { height, ..o }
+                },
                 hover_width: limit(i.hover_width, 0.0, 40.0),
                 hover_height: limit(i.hover_height, 0.0, 20.0),
             },
@@ -232,7 +239,13 @@ impl Sizes {
                 media: eared(n.media),
                 hud: eared(n.hud),
                 notice: eared(n.notice),
-                open: eared(n.open),
+                open: {
+                    let o = eared(n.open);
+                    Eared {
+                        below: o.below.max(OPEN_BODY_MIN),
+                        ..o
+                    }
+                },
                 hover_width: limit(n.hover_width, 0.0, 40.0),
                 hover_height: limit(n.hover_height, 0.0, 20.0),
             },
@@ -562,7 +575,7 @@ mod tests {
         assert_eq!((idle.width, idle.height, idle.top), (184.0, 24.0, 0.0));
         assert_eq!((idle.ear, idle.bottom, idle.radius), (6.0, 9.0, 0.0));
         let open = n.target(Mode::Open, false, BAR);
-        assert_eq!((open.width, open.height), (338.0, 24.0 + 106.0));
+        assert_eq!((open.width, open.height), (338.0, 24.0 + 122.0));
         assert_eq!((open.ear, open.bottom), (19.0, 24.0));
         let notice = n.target(Mode::Notice, false, BAR);
         assert_eq!(
@@ -579,7 +592,7 @@ mod tests {
         let open = i.target(Mode::Open, false, BAR);
         assert_eq!(
             (open.width, open.height, open.radius, open.top),
-            (300.0, 134.0, 24.0, 1.0)
+            (300.0, 150.0, 24.0, 1.0)
         );
         let seed = i.target(Mode::Hidden, false, BAR);
         assert!((seed.width - 89.6).abs() < 0.01 && seed.top < 0.0);
@@ -825,7 +838,10 @@ mod tests {
         assert_eq!(z.island.idle.width, 24.0);
         assert_eq!(z.island.idle.height, 8.0);
         assert_eq!(z.island.idle.radius, 4.0);
-        assert_eq!((z.notch.open.width, z.notch.open.below), (760.0, 0.0));
+        assert_eq!(
+            (z.notch.open.width, z.notch.open.below),
+            (760.0, OPEN_BODY_MIN)
+        );
         let (w, h) = z.window(BAR);
         assert!(w < 900.0 && h < 450.0, "{w}x{h}");
     }
@@ -1016,7 +1032,7 @@ mod tests {
         let open = n.area(Mode::Open, BAR, CX);
         assert_eq!(
             (open.x, open.y, open.w, open.h),
-            (CX - 150.0, 24.0, 300.0, 106.0)
+            (CX - 150.0, 24.0, 300.0, 122.0)
         );
         let idle = n.area(Mode::Idle, BAR, CX);
         assert_eq!((idle.y, idle.w, idle.h), (0.0, 172.0, 24.0));
@@ -1024,7 +1040,7 @@ mod tests {
         let idle = i.area(Mode::Idle, BAR, CX);
         assert_eq!((idle.y, idle.w, idle.h), (1.0, 112.0, 22.0));
         let open = i.area(Mode::Open, BAR, CX);
-        assert_eq!((open.y, open.w, open.h), (1.0, 300.0, 134.0));
+        assert_eq!((open.y, open.w, open.h), (1.0, 300.0, 150.0));
     }
 
     #[test]

@@ -43,7 +43,7 @@ Bar (`src/bar/mod.rs`). Angka 9 = `WM_MOVED`.
 | `WM_WEATHER_SAVED` | 16 | panel Cuaca (simpan lokasi) | salin hanya `weather`, `weather::clear()`, ambil ulang |
 | `WM_AI_USAGE` | 17 | thread `ai-usage` (snapshot berubah) | segarkan `View.ai_bar` |
 
-Dari pill ke bar: `WM_OPEN_SOUND` (+46), `WM_LYRICS_CHANGED` (+47), `WM_OPEN_SETTINGS` (+48), `WM_OPEN_NC` (+49),
+Dari pill ke bar: `WM_LYRICS_CHANGED` (+47), `WM_OPEN_SETTINGS` (+48), `WM_OPEN_NC` (+49),
 `WM_HELLO_DONE` (+60). Dari bar ke pill (pesan lokal pill di `src/pill/mod.rs`): `WM_HELLO` (+21), `WM_MEDIA`
 (+10), `WM_VOLUME` (+11), `WM_NOTICE` (+13), `WM_LAYOUT` (+14), `WM_FULLSCREEN` (+15), `WM_BATTERY`
 (+16), `WM_BRIGHTNESS` (+17), `WM_PRIVACY` (+18), `WM_LYRICS_READY` (+19), `WM_FOCUS` (+20), `WM_PAUSED` (+22).

@@ -11,7 +11,7 @@ pub const MAX_YEAR: i32 = 9999;
 
 /// Tinggi isi tab di bawah header: judul, nama hari, 6 baris grid, dan sedikit ruang. Panel terbuka
 /// dibesarkan sampai muat ini bila tab Calendar aktif (`Sizes::tall_open`).
-pub const BODY_H: f32 = 172.0;
+pub const BODY_H: f32 = 196.0;
 
 /// Jumlah sel grid: 6 pekan x 7 hari (cukup untuk bulan mana pun).
 pub const CELLS: usize = 42;

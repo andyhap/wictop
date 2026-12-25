@@ -26,7 +26,7 @@ use crate::config::Rgb;
 use crate::render::{color, font_family};
 use crate::theme::{GlassMaterial, PanelLook};
 use crate::tokens;
-use crate::ui_util::{rect, rounded_clamped as rounded};
+use crate::ui_util::{push_opacity_in, rect, rounded_clamped as rounded};
 
 const WHITE_RGB: Rgb = Rgb(255, 255, 255);
 
@@ -1850,23 +1850,6 @@ unsafe fn push_opacity(dc: &ID2D1DeviceContext, alpha: f32) {
             right: 1.0e6,
             bottom: 1.0e6,
         },
-    );
-}
-
-/// Lapisan opasitas yang dibatasi ke `bounds` (ruang gambar saat ini): D2D hanya mengalokasikan dan
-/// menggabungkan area itu, bukan seluruh kartu (jauh lebih murah untuk satu ubin kecil).
-unsafe fn push_opacity_in(dc: &ID2D1DeviceContext, alpha: f32, bounds: D2D_RECT_F) {
-    dc.PushLayer(
-        &windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS1 {
-            contentBounds: bounds,
-            geometricMask: std::mem::ManuallyDrop::new(None),
-            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            maskTransform: Matrix3x2::identity(),
-            opacity: alpha.clamp(0.0, 1.0),
-            opacityBrush: std::mem::ManuallyDrop::new(None),
-            layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS1_NONE,
-        },
-        None,
     );
 }
 

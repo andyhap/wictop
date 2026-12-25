@@ -3051,10 +3051,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.reload();
             LRESULT(0)
         }
-        pill::WM_OPEN_SOUND => {
-            bar.open_panel(Item::Volume);
-            LRESULT(0)
-        }
         menu::WM_MENU_DONE => {
             pill::ensure_above(bar.pill.get(), hwnd);
             bar.menu_done(wparam.0);

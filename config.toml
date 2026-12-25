@@ -59,7 +59,7 @@ idle   = { width = 112, height = 22,  radius = 11 }
 media  = { width = 150, height = 22,  radius = 11 }
 hud    = { width = 176, height = 22,  radius = 11 }  # volume / baterai
 notice = { width = 320, height = 54,  radius = 20 }
-open   = { width = 300, height = 134, radius = 24 }
+open   = { width = 300, height = 150, radius = 24 }
 hover_width = 6       # tambahan ukuran saat disorot
 hover_height = 2
 
@@ -70,7 +70,7 @@ idle   = { width = 184, below = 0,   ear = 6,  bottom = 9 }
 media  = { width = 208, below = 0,   ear = 6,  bottom = 9 }
 hud    = { width = 220, below = 0,   ear = 6,  bottom = 9 }
 notice = { width = 344, below = 50,  ear = 12, bottom = 20 }
-open   = { width = 338, below = 106, ear = 19, bottom = 24 }
+open   = { width = 338, below = 122, ear = 19, bottom = 24 }
 hover_width = 6
 hover_height = 2
 

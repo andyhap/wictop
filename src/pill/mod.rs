@@ -5,6 +5,7 @@
 mod calendar;
 mod clipboard;
 mod draw;
+mod icons;
 mod lyrics;
 mod media;
 pub(crate) mod notices;
@@ -65,8 +66,6 @@ use crate::render::{Canvas, Gpu};
 use crate::system;
 use crate::system::audio::Volume;
 
-/// Pesan dari pill ke bar: buka panel Suara (dari tombol output di pemutar musik).
-pub const WM_OPEN_SOUND: u32 = WM_APP + 46;
 /// Pesan dari pill ke bar: baris lirik aktif berubah.
 pub const WM_LYRICS_CHANGED: u32 = WM_APP + 47;
 /// Pesan dari pill ke bar: buka jendela Settings (dari tombol gear di header pill).
@@ -1724,11 +1723,6 @@ impl Pill {
                 Command::Next
             }
             Some(Hit::Repeat) => Command::CycleRepeat,
-            Some(Hit::Output) => {
-                self.send(Event::OutsideClick);
-                post(self.owner, WM_OPEN_SOUND, 0);
-                return;
-            }
             Some(Hit::Seek) => {
                 if let Some(ms) = self.seek_ms(x) {
                     // SAFETY: capture dilepas saat tombol dilepas.
