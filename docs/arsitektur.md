@@ -118,6 +118,10 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
   terlihat, tidak iconic, tidak DWM-cloaked, masih menutup monitor utama, dan tidak tertutup jendela lain
   (non-overlay) yang menutup ≥ 90% monitor (z-order via `GW_HWNDPREV`). Tidak bergantung pada foreground,
   jadi fokus pindah ke monitor kedua tidak melepas flag.
+- **Bar monitor kedua** memakai bacaan yang sama per monitor (`fullscreen::fullscreen_window_on`,
+  `still_fullscreen_on`): `Bar::sync_secondary_fullscreen` (event foreground, polling 1 dtk, `WM_SEC_FULLSCREEN`
+  dari ABN di bar itu) menurunkan bar sekunder ke `HWND_BOTTOM` selama jendela yang dilacak masih menutup monitornya
+  dan menaikkannya lagi sesudahnya. Flag utama dan notch tidak ikut berubah.
 - **ABN(false)** diabaikan bila jendela yang dilacak masih `still_fullscreen`; selain itu diterima (jendela
   tertutup, minimize, alt-tab ke jendela maximize di monitor yang sama, keluar fullscreen).
 - **Rekonsiliasi** (setiap `WM_FOREGROUND` + `TIMER_FULLSCREEN` 2 dtk, hanya saat flag aktif): bacaan nyata

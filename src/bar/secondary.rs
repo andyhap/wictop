@@ -4,7 +4,7 @@
 //! - `SecondaryBar` (`WictopBarSecondary`): bar tambahan untuk monitor selain utama saat
 //!   `all_monitors = true`, masing-masing dengan AppBar, DPI, dan backdrop sendiri.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -37,6 +37,8 @@ pub const WM_SEC_UP: u32 = WM_APP + 53;
 pub const WM_SEC_CONTEXT: u32 = WM_APP + 54;
 /// AppBar callback di SecondaryBar: wparam = HWND bar sekunder.
 pub const WM_SEC_APPBAR: u32 = WM_APP + 55;
+/// ABN_FULLSCREENAPP di SecondaryBar: minta bar utama membaca ulang fullscreen per monitor.
+pub const WM_SEC_FULLSCREEN: u32 = WM_APP + 56;
 
 fn register_classes() {
     thread_local! { static DONE: OnceCell<()> = const { OnceCell::new() }; }
@@ -139,6 +141,8 @@ pub struct SecondaryBar {
     pub appbar: AppBar,
     canvas: Option<Canvas>,
     pub slots: Vec<Slot>,
+    /// Ada aplikasi fullscreen di monitor ini: bar turun di bawah jendela (z-order), tidak dihapus.
+    covered: Cell<Option<HWND>>,
 }
 
 impl SecondaryBar {
@@ -172,6 +176,7 @@ impl SecondaryBar {
                 appbar,
                 canvas,
                 slots: Vec::new(),
+                covered: Cell::new(None),
             })
         }
     }
@@ -179,6 +184,38 @@ impl SecondaryBar {
     pub fn scale(&self) -> f32 {
         // SAFETY: hwnd milik kita.
         unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
+    }
+
+    /// Jendela fullscreen yang sedang dilacak di monitor ini (None = tidak ada).
+    pub fn covered_by(&self) -> Option<HWND> {
+        self.covered.get()
+    }
+
+    /// Nyalakan/matikan mode "ada aplikasi fullscreen di monitor ini": bar mundur ke dasar urutan z
+    /// (tertutup aplikasi) atau kembali di atas. Mengembalikan true bila keadaan berubah.
+    pub fn set_covered(&self, window: Option<HWND>) -> bool {
+        let was = self.covered.replace(window);
+        if was.is_some() == window.is_some() {
+            return false;
+        }
+        let z = if window.is_some() {
+            HWND_BOTTOM
+        } else {
+            HWND_TOPMOST
+        };
+        // SAFETY: hwnd milik kita; hanya urutan z.
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                Some(z),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        true
     }
 
     pub fn restyle(&self, look: &BarLook, rounded: bool) {
@@ -216,11 +253,16 @@ impl SecondaryBar {
             top,
             side,
         );
+        let z = if self.covered.get().is_some() {
+            HWND_BOTTOM
+        } else {
+            HWND_TOPMOST
+        };
         // SAFETY: hwnd milik kita.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
-                Some(HWND_TOPMOST),
+                Some(z),
                 r.left,
                 r.top,
                 (r.right - r.left).max(1),
@@ -361,14 +403,11 @@ unsafe extern "system" fn sec_wndproc(
         }
         WM_SEC_APPBAR => {
             if wparam.0 as u32 == ABN_FULLSCREENAPP {
-                // Mundur di bawah aplikasi fullscreen di monitor ini, lalu naik lagi.
-                let z = if lparam.0 != 0 {
-                    HWND_BOTTOM
-                } else {
-                    HWND_TOPMOST
-                };
-                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-                let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, flags);
+                // Pemberitahuan bisa terlambat atau palsu: bar utama membaca keadaan nyata
+                // (`sync_secondary_fullscreen`) dan menaikkan/menurunkan bar ini.
+                if !owner.is_invalid() {
+                    let _ = PostMessageW(Some(owner), WM_SEC_FULLSCREEN, WPARAM(0), LPARAM(0));
+                }
             } else if wparam.0 as u32 == ABN_POSCHANGED && !owner.is_invalid() {
                 let _ = PostMessageW(Some(owner), WM_SEC_APPBAR, WPARAM(hwnd.0 as usize), lparam);
             }

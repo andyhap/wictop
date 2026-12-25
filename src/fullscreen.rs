@@ -134,6 +134,19 @@ fn primary_rect() -> Option<RECT> {
 
 /// Jendela depan bila ia menutup monitor utama (dan layak dihitung).
 fn foreground(own: &[HWND]) -> (Foreground, Option<HWND>) {
+    match primary_rect() {
+        Some(mon) => foreground_on(mon, own),
+        None => (
+            Foreground {
+                covers_monitor: false,
+            },
+            None,
+        ),
+    }
+}
+
+/// Jendela depan bila ia menutup monitor `mon` (dan layak dihitung).
+fn foreground_on(mon: RECT, own: &[HWND]) -> (Foreground, Option<HWND>) {
     let none = (
         Foreground {
             covers_monitor: false,
@@ -143,9 +156,6 @@ fn foreground(own: &[HWND]) -> (Foreground, Option<HWND>) {
     // SAFETY: hanya membaca jendela latar depan dan monitor utama.
     unsafe {
         let hwnd = GetForegroundWindow();
-        let Some(mon) = primary_rect() else {
-            return none;
-        };
         let mut win = RECT::default();
         if hwnd.is_invalid() || own.contains(&hwnd) || GetWindowRect(hwnd, &mut win).is_err() {
             return none;
@@ -227,9 +237,14 @@ fn rect_of(hwnd: HWND) -> RECT {
 
 /// Bacaan nyata untuk jendela fullscreen yang dilacak. `own` = jendela wictop.
 pub fn still_fullscreen_now(hwnd: HWND, own: &[HWND]) -> bool {
-    let Some(mon) = primary_rect() else {
-        return false;
-    };
+    match primary_rect() {
+        Some(mon) => still_fullscreen_on(hwnd, mon, own),
+        None => false,
+    }
+}
+
+/// Bacaan nyata untuk jendela fullscreen yang dilacak di monitor `mon`.
+pub fn still_fullscreen_on(hwnd: HWND, mon: RECT, own: &[HWND]) -> bool {
     // SAFETY: hanya membaca jendela dan z-order.
     unsafe {
         let facts = WindowFacts {
@@ -349,6 +364,18 @@ pub fn probe(own: &[HWND]) -> Probe {
     Probe {
         fullscreen: decide(query(), fg),
         window,
+    }
+}
+
+/// Jendela fullscreen di monitor `mon` (monitor selain utama) sekarang? Aturan sama dengan
+/// monitor utama (`decide`): jendela depan menutup penuh monitor itu dan shell tidak menyatakan
+/// "Accepts". Bacaan murah: query shell hanya dilakukan bila jendela depan menutup monitor.
+pub fn fullscreen_window_on(mon: RECT, own: &[HWND]) -> Option<HWND> {
+    let (fg, window) = foreground_on(mon, own);
+    if fg.covers_monitor && decide(query(), fg) {
+        window
+    } else {
+        None
     }
 }
 

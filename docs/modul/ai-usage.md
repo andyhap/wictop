@@ -89,5 +89,5 @@ memindahkan ikon dengan Ctrl+drag atau menghapus berkas itu lalu Restart wictop.
 Pure: parser tiap format, dedupe, blok 5 jam, agregasi jendela, posisi berkas inkremental dan pemotongan,
 baris rusak, aturan "WSL mati = lewati" (tanpa menyentuh berkas), spesifikasi panel. Render offscreen:
 `./build.sh test --release -- --ignored render_ai_panel` (data sintetis; PNG `ai2-*.png` di %TEMP%, tiga gaya, terang/gelap, plus DPI 150%).
-Belum teruji langsung di desktop nyata: klik/klik kanan ikon, panel hidup, angka di bar, pembacaan log sungguhan
-selama dipakai, perilaku WSL hidup/mati.
+Sudah diuji pemilik di desktop nyata (26 Des 2026): klik/klik kanan ikon, panel hidup, angka di bar, pembacaan log
+sungguhan, perilaku WSL hidup/mati.

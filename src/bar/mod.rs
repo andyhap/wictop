@@ -2324,6 +2324,36 @@ impl Bar {
         }
     }
 
+    /// Bar monitor selain utama: turun di bawah aplikasi fullscreen di monitornya sendiri dan naik
+    /// lagi saat selesai. Berdasarkan bacaan nyata (jendela depan menutup monitor itu + status shell),
+    /// bukan pemberitahuan AppBar saja. Tidak menyentuh bar/notch utama.
+    fn sync_secondary_fullscreen(&self) {
+        let Ok(secs) = self.secondaries.try_borrow() else {
+            return;
+        };
+        if secs.is_empty() {
+            return;
+        }
+        let own = [self.hwnd, self.pill.get()];
+        let own_fg = fullscreen::foreground_is_own(&own);
+        for sec in secs.iter() {
+            // Jendela yang sudah dilacak tetap menutup selama keadaan nyata mendukung, walau fokus
+            // pindah ke jendela lain (mis. video fullscreen di monitor kedua, klik di monitor utama).
+            if let Some(w) = sec.covered_by() {
+                if fullscreen::still_fullscreen_on(w, sec.monitor, &own) {
+                    continue;
+                }
+                sec.set_covered(None);
+            }
+            if own_fg {
+                continue;
+            }
+            if let Some(w) = fullscreen::fullscreen_window_on(sec.monitor, &own) {
+                sec.set_covered(Some(w));
+            }
+        }
+    }
+
     fn apply_enter(&self, window: Option<HWND>) {
         self.fullscreen_gate.borrow_mut().cancel();
         self.kill(TIMER_FS_PENDING);
@@ -2335,6 +2365,7 @@ impl Bar {
     /// (`decide`), hanya dipicu timer. Murah: satu bacaan jendela depan, dan query shell hanya
     /// bila jendela depan menutup monitor. Tidak memulai gerbang cek ulang (itu urusan event).
     fn poll_fullscreen_entry(&self) {
+        self.sync_secondary_fullscreen();
         if self.fullscreen.get() {
             return;
         }
@@ -2855,6 +2886,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_FOREGROUND => {
             bar.reconcile_fullscreen();
             bar.enter_fullscreen_on_foreground();
+            bar.sync_secondary_fullscreen();
             bar.sync_start_peek();
             if bar.config.borrow().bar.keep_windows_below {
                 // Setel ulang timer sekali pakai: rentetan event digabung.
@@ -3133,6 +3165,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         secondary::WM_SEC_APPBAR => {
             bar.sync_monitors();
+            LRESULT(0)
+        }
+        secondary::WM_SEC_FULLSCREEN => {
+            bar.sync_secondary_fullscreen();
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
