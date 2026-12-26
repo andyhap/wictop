@@ -3,7 +3,7 @@ name = "wictop"
 version = "0.4.0"
 edition = "2021"
 publish = false
-description = "Menu bar + pill ringan untuk Windows 11"
+description = "A lightweight menu bar and notch/island for Windows 11"
 license = "MIT"
 repository = "https://github.com/andyhap/wictop"
 

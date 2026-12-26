@@ -88,4 +88,4 @@ The technical docs are in Indonesian. Index: [docs/README.md](docs/README.md). F
 
 MIT, see [LICENSE](LICENSE).
 
-Not affiliated with Apple Inc. macOS is a trademark of Apple Inc.
+wictop is an independent project and is not affiliated with or endorsed by Apple or Microsoft. macOS and Windows are trademarks of their respective owners.

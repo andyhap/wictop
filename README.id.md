@@ -88,4 +88,4 @@ Indeks: [docs/README.md](docs/README.md). Panduan fitur: [docs/fitur.md](docs/fi
 
 MIT, lihat [LICENSE](LICENSE).
 
-Tidak berafiliasi dengan Apple Inc. macOS adalah merek dagang Apple Inc.
+wictop adalah proyek independen dan tidak berafiliasi dengan atau didukung oleh Apple maupun Microsoft. macOS dan Windows adalah merek dagang milik pemiliknya masing-masing.

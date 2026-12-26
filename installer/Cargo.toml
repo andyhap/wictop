@@ -3,7 +3,7 @@ name = "wictop-setup"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Installer wictop untuk pengguna saat ini"
+description = "Per-user installer for wictop"
 license = "MIT"
 repository = "https://github.com/andyhap/wictop"
 
