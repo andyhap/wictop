@@ -1,7 +1,7 @@
-//! Radio Wi-Fi & Bluetooth (Windows.Devices.Radios), info Wi-Fi tanpa izin lokasi
-//! (NetworkInformation), dan perangkat Bluetooth terpasang.
-//! Dipakai bersama panel Wi-Fi, panel Bluetooth, dan Control Center; hanya dipanggil saat
-//! panel dibuka (0% CPU saat tertutup).
+//! Wi-Fi and Bluetooth radios (Windows.Devices.Radios), Wi-Fi info without location permission
+//! (NetworkInformation), and paired Bluetooth devices.
+//! Shared by the Wi-Fi panel, the Bluetooth panel and Control Center; called only when a panel opens
+//! (0% CPU while closed).
 
 use windows::Devices::Radios::{Radio, RadioKind, RadioState};
 use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
@@ -27,7 +27,7 @@ pub enum RadioPower {
 pub struct WifiState {
     pub radio: RadioPower,
     pub ethernet: bool,
-    /// (nama profil/SSID, jumlah busur 1..=3) dari NetworkInformation (jalan tanpa izin lokasi).
+    /// (profile name/SSID, arc count 1..=3) from NetworkInformation (works without location permission).
     pub connected: Option<(String, u8)>,
 }
 
@@ -44,7 +44,7 @@ pub struct BtState {
     pub devices: Vec<BtDevice>,
 }
 
-/// Baca status radio Wi-Fi / Bluetooth via WinRT (tanpa izin lokasi).
+/// Reads Wi-Fi / Bluetooth radio state through WinRT (no location permission).
 pub fn radio_power(kind: RadioKind) -> RadioPower {
     let Ok(op) = Radio::GetRadiosAsync() else {
         return RadioPower::Unavailable;
@@ -72,10 +72,10 @@ pub fn bluetooth_radio() -> RadioPower {
     radio_power(RadioKind::Bluetooth)
 }
 
-/// Nyalakan/matikan radio di thread sekali pakai agar thread UI tidak macet; kirim `done` saat selesai.
+/// Toggles a radio on a one-off thread so the UI thread does not stall; posts `done` when finished.
 pub fn set_radio(kind: RadioKind, on: bool, done: Notify, tag: usize) {
     std::thread::spawn(move || {
-        // SAFETY: inisialisasi COM untuk thread pekerja ini.
+        // SAFETY: COM initialization for this worker thread.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -92,7 +92,7 @@ pub fn set_radio(kind: RadioKind, on: bool, done: Notify, tag: usize) {
     });
 }
 
-/// Baca keadaan Wi-Fi saat ini (aman dipanggil walau izin lokasi Windows dimatikan).
+/// Reads the current Wi-Fi state (safe even when Windows location permission is off).
 pub fn read_wifi() -> WifiState {
     let radio = wifi_radio();
     let ethernet = network::wired();
@@ -104,7 +104,7 @@ pub fn read_wifi() -> WifiState {
     }
 }
 
-/// Profil Wi-Fi yang sedang tersambung via NetworkInformation (tidak butuh izin lokasi).
+/// Currently connected Wi-Fi profile via NetworkInformation (needs no location permission).
 fn connected_wifi_profile() -> Option<(String, u8)> {
     let profiles = NetworkInformation::GetConnectionProfiles().ok()?;
     let mut best: Option<(String, u8)> = None;
@@ -131,7 +131,7 @@ fn connected_wifi_profile() -> Option<(String, u8)> {
     best
 }
 
-/// Baca status radio Bluetooth dan daftar perangkat yang dipasangkan (tanpa inquiry scan lambat).
+/// Reads Bluetooth radio state and paired devices (without the slow inquiry scan).
 pub fn read_bluetooth() -> BtState {
     let radio = bluetooth_radio();
     let devices = if radio == RadioPower::On {
@@ -158,7 +158,7 @@ fn paired_bluetooth_devices() -> Vec<BtDevice> {
         dwSize: size_of::<BLUETOOTH_DEVICE_INFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: dwSize sudah diisi; handle pencarian selalu ditutup dengan BluetoothFindDeviceClose.
+    // SAFETY: dwSize is set; the search handle is always closed with BluetoothFindDeviceClose.
     unsafe {
         let Ok(find) = BluetoothFindFirstDevice(&params, &mut info) else {
             return out;
@@ -178,7 +178,7 @@ fn paired_bluetooth_devices() -> Vec<BtDevice> {
         }
         let _ = BluetoothFindDeviceClose(find);
     }
-    // Perangkat yang tersambung ditaruh di atas.
+    // Connected devices go first.
     out.sort_by(|a, b| {
         b.connected
             .cmp(&a.connected)
@@ -188,7 +188,7 @@ fn paired_bluetooth_devices() -> Vec<BtDevice> {
     out
 }
 
-/// Pilih ikon Segoe Fluent Icons dari Major Device Class Bluetooth (bit 8..12).
+/// Segoe Fluent Icons glyph for a Bluetooth Major Device Class (bits 8..12).
 pub fn bt_icon(class_of_device: u32) -> &'static str {
     let major = (class_of_device >> 8) & 0x1F;
     match major {

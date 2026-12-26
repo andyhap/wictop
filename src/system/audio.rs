@@ -1,5 +1,5 @@
-//! Volume perangkat output bawaan lewat Core Audio, digerakkan callback (tanpa polling).
-//! Satu objek dipakai bersama bar dan pill di thread UI.
+//! Default output device volume through Core Audio, driven by callbacks (no polling).
+//! One object is shared by the bar and the pill on the UI thread.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -40,7 +40,7 @@ const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af
 /// IID_IPolicyConfig (Windows 7/10/11).
 const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
 
-/// Satu perangkat output audio aktif.
+/// One active audio output device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputDevice {
     pub id: String,
@@ -49,7 +49,7 @@ pub struct OutputDevice {
     pub headphones: bool,
 }
 
-/// Satu aplikasi di mixer volume per aplikasi (bisa mewakili beberapa sesi proses yang sama).
+/// One app in the per-app volume mixer (may stand for several sessions of the same process).
 #[derive(Clone)]
 pub struct AppSession {
     pub name: String,
@@ -64,7 +64,7 @@ impl AppSession {
         self.level = level;
         self.muted = false;
         for h in &self.handles {
-            // SAFETY: handle ISimpleAudioVolume valid; nilai dijepit 0..1.
+            // SAFETY: valid ISimpleAudioVolume handle; the value is clamped to 0..1.
             unsafe {
                 let _ = h.SetMasterVolume(level, std::ptr::null());
                 let _ = h.SetMute(false, std::ptr::null());
@@ -75,7 +75,7 @@ impl AppSession {
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
         for h in &self.handles {
-            // SAFETY: handle ISimpleAudioVolume valid.
+            // SAFETY: valid ISimpleAudioVolume handle.
             unsafe {
                 let _ = h.SetMute(muted, std::ptr::null());
             }
@@ -123,17 +123,17 @@ impl IMMNotificationClient_Impl for OnDevice_Impl {
 pub struct Volume {
     enumerator: IMMDeviceEnumerator,
     endpoint: RefCell<Option<IAudioEndpointVolume>>,
-    /// Puncak keluaran (untuk equalizer pill); hanya dibaca saat musik tampil.
+    /// Output peak (for the pill equalizer); read only while music is shown.
     meter: RefCell<Option<IAudioMeterInformation>>,
     on_volume: IAudioEndpointVolumeCallback,
     on_device: IMMNotificationClient,
 }
 
 impl Volume {
-    /// `changed` dikirim saat level/bisu berubah, `device` saat perangkat bawaan berganti
-    /// (penerima lalu memanggil `rebind`). Thread pemanggil harus sudah menginisialisasi COM.
+    /// `changed` is posted when level or mute changes, `device` when the default device changes
+    /// (the receiver then calls `rebind`). The calling thread must already have initialized COM.
     pub fn new(changed: Notify, device: Notify) -> Result<Self> {
-        // SAFETY: antarmuka COM dipakai di thread UI.
+        // SAFETY: COM interfaces used on the UI thread.
         unsafe {
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -151,10 +151,10 @@ impl Volume {
         }
     }
 
-    /// Pindah ke perangkat output yang sekarang jadi bawaan.
+    /// Switches to whichever output device is now the default.
     pub fn rebind(&self) {
         self.release();
-        // SAFETY: seperti di atas.
+        // SAFETY: as above.
         unsafe {
             let device = self
                 .enumerator
@@ -177,10 +177,10 @@ impl Volume {
         self.endpoint.borrow().clone()
     }
 
-    /// (tingkat 0..1, bisu)
+    /// (level 0..1, muted)
     pub fn read(&self) -> Option<(f32, bool)> {
         let endpoint = self.endpoint()?;
-        // SAFETY: endpoint valid.
+        // SAFETY: valid endpoint.
         unsafe {
             Some((
                 endpoint.GetMasterVolumeLevelScalar().ok()?,
@@ -189,19 +189,19 @@ impl Volume {
         }
     }
 
-    /// Puncak keluaran saat ini 0..1 (sudah termasuk volume master).
+    /// Current output peak 0..1 (master volume already applied).
     pub fn peak(&self) -> f32 {
         let meter = self.meter.borrow().clone();
-        // SAFETY: meter valid.
+        // SAFETY: valid meter.
         meter
             .and_then(|m| unsafe { m.GetPeakValue() }.ok())
             .unwrap_or(0.0)
     }
 
-    /// Atur tingkat (0..1) dan lepas bisu.
+    /// Sets the level (0..1) and unmutes.
     pub fn set(&self, level: f32) {
         if let Some(endpoint) = self.endpoint() {
-            // SAFETY: nilai dijepit ke rentang yang sah.
+            // SAFETY: the value is clamped to the legal range.
             unsafe {
                 let _ =
                     endpoint.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
@@ -210,7 +210,7 @@ impl Volume {
         }
     }
 
-    /// Naik/turun `delta` (0..1), dibulatkan ke persen terdekat.
+    /// Steps by `delta` (0..1), rounded to the nearest percent.
     pub fn step(&self, delta: f32) {
         if let Some((level, _)) = self.read() {
             self.set(((level + delta) * 100.0).round() / 100.0);
@@ -219,17 +219,17 @@ impl Volume {
 
     pub fn set_muted(&self, muted: bool) {
         if let Some(endpoint) = self.endpoint() {
-            // SAFETY: endpoint valid.
+            // SAFETY: valid endpoint.
             unsafe {
                 let _ = endpoint.SetMute(muted, std::ptr::null());
             }
         }
     }
 
-    /// Daftar perangkat output audio aktif (diurutkan: bawaan tidak harus pertama, sesuai Windows).
+    /// Active audio output devices, in Windows order (the default is not necessarily first).
     pub fn outputs(&self) -> Vec<OutputDevice> {
         let mut out = Vec::new();
-        // SAFETY: antarmuka COM valid di thread UI; string hasil GetId/PropVariant dibebaskan.
+        // SAFETY: valid COM interfaces on the UI thread; GetId/PropVariant result strings are freed.
         unsafe {
             let default_id = self
                 .enumerator
@@ -261,19 +261,19 @@ impl Volume {
         out
     }
 
-    /// Ganti perangkat output bawaan Windows (Console, Multimedia, Communications).
+    /// Changes the Windows default output device (Console, Multimedia, Communications).
     pub fn set_default_output(&self, id: &str) -> Result<()> {
         set_default_endpoint(id)
     }
 
-    /// Daftar sesi audio per aplikasi pada perangkat output bawaan (maks `max`).
+    /// Per-app audio sessions on the default output device (at most `max`).
     pub fn sessions(
         &self,
         max: usize,
         resolve_pid: impl Fn(u32) -> Option<String>,
     ) -> Vec<AppSession> {
         let mut out: Vec<AppSession> = Vec::new();
-        // SAFETY: antarmuka COM valid di thread UI.
+        // SAFETY: valid COM interfaces on the UI thread.
         unsafe {
             let Ok(device) = self.enumerator.GetDefaultAudioEndpoint(eRender, eConsole) else {
                 return out;
@@ -332,7 +332,7 @@ impl Volume {
     fn release(&self) {
         self.meter.borrow_mut().take();
         if let Some(endpoint) = self.endpoint.borrow_mut().take() {
-            // SAFETY: callback yang sama dengan saat mendaftar.
+            // SAFETY: the same callback that was registered.
             unsafe {
                 let _ = endpoint.UnregisterControlChangeNotify(&self.on_volume);
             }
@@ -343,7 +343,7 @@ impl Volume {
 impl Drop for Volume {
     fn drop(&mut self) {
         self.release();
-        // SAFETY: seperti di atas.
+        // SAFETY: as above.
         unsafe {
             let _ = self
                 .enumerator
@@ -352,7 +352,7 @@ impl Drop for Volume {
     }
 }
 
-/// Baca PWSTR hasil alokasi CoTaskMem lalu bebaskan.
+/// Reads a CoTaskMem-allocated PWSTR, then frees it.
 unsafe fn take_pwstr(p: PWSTR) -> Option<String> {
     if p.is_null() {
         return None;
@@ -393,7 +393,7 @@ unsafe fn device_info(device: &IMMDevice) -> (String, bool) {
     (name, form == 3 || form == 5)
 }
 
-/// Panggil IPolicyConfig::SetDefaultEndpoint (vtable slot 13) untuk Console/Multimedia/Communications.
+/// Calls IPolicyConfig::SetDefaultEndpoint (vtable slot 13) for Console/Multimedia/Communications.
 fn set_default_endpoint(id: &str) -> Result<()> {
     use windows::Win32::System::Com::CoCreateInstance as Create;
     #[repr(C)]
@@ -409,10 +409,10 @@ fn set_default_endpoint(id: &str) -> Result<()> {
         vtbl: *const PolicyConfigVtbl,
     }
     let wide = HSTRING::from(id);
-    // SAFETY: CoCreateInstance dengan CLSID/IID IPolicyConfig; Release selalu dipanggil sebelum keluar.
+    // SAFETY: CoCreateInstance with the IPolicyConfig CLSID/IID; Release is always called before returning.
     unsafe {
         let mut raw: *mut c_void = std::ptr::null_mut();
-        // Gunakan IUnknown dari windows-core lewat CoCreateInstance<IUnknown>, lalu QueryInterface.
+        // Create an IUnknown with windows-core's CoCreateInstance<IUnknown>, then QueryInterface.
         let unk: windows::core::IUnknown = Create(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)?;
         let hr = (unk.vtable().QueryInterface)(unk.as_raw(), &IID_POLICY_CONFIG, &mut raw);
         hr.ok()?;

@@ -1,5 +1,5 @@
-//! Dialog "Pilih gambar" (IFileOpenDialog) di thread sendiri supaya bar tidak terblokir. Hasil
-//! disimpan di memori lalu diberitahukan lewat `Notify`; path tidak pernah dicatat di log.
+//! "Choose picture" dialog (IFileOpenDialog) on its own thread so the bar is not blocked. The result is
+//! kept in memory and announced through `Notify`; the path is never logged.
 
 use std::sync::Mutex;
 
@@ -19,12 +19,12 @@ use super::Notify;
 
 static PICKED: Mutex<Option<String>> = Mutex::new(None);
 
-/// Hasil pilihan terakhir (diambil sekali).
+/// Last picked path (taken once).
 pub fn take() -> Option<String> {
     PICKED.lock().ok().and_then(|mut p| p.take())
 }
 
-/// Tulis `s` sebagai string TOML dasar ("..."), dengan `\` dan `"` di-escape.
+/// Writes `s` as a basic TOML string ("..."), escaping `\` and `"`.
 pub fn toml_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -40,16 +40,16 @@ pub fn toml_string(s: &str) -> String {
     out
 }
 
-/// Nama berkas (tanpa folder) untuk ditampilkan; kosong bila path kosong.
+/// File name (no folder) for display; empty if the path is empty.
 pub fn file_name(path: &str) -> String {
     path.rsplit(['\\', '/']).next().unwrap_or("").to_string()
 }
 
-/// Buka dialog di thread pekerja; `done` dikirim hanya bila pengguna memilih berkas.
+/// Opens the dialog on a worker thread; `done` is posted only if the user picks a file.
 pub fn pick_image(owner: HWND, done: Notify) {
     let owner = owner.0 as isize;
     std::thread::spawn(move || {
-        // SAFETY: COM apartemen sendiri; objek dialog lokal; string dibebaskan setelah disalin.
+        // SAFETY: COM in its own apartment; local dialog object; the string is freed after copying.
         unsafe {
             if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
                 return;

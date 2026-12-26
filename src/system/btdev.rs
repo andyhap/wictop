@@ -1,8 +1,8 @@
-//! Bluetooth sungguhan: DeviceWatcher (klasik + LE, terpasang + belum), sambung/putus, pairing
-//! kustom dengan upacara PIN, dan lupakan. Semua panggilan WinRT/Win32 di thread pekerja (MTA);
-//! hasil masuk antrean lalu `Notify` membangunkan thread UI (pola `radios::set_radio`).
-//! Watcher hanya hidup selama sesi (panel terbuka); `Drop` mencabut handler dan menghentikannya.
-//! Nama, alamat, dan PIN perangkat tidak pernah dicatat.
+//! Real Bluetooth: DeviceWatcher (classic + LE, paired and unpaired), connect/disconnect, custom pairing
+//! with PIN ceremonies, and forget. All WinRT/Win32 calls run on worker threads (MTA); results are queued
+//! and `Notify` wakes the UI thread (the `radios::set_radio` pattern). Watchers live only for the session
+//! (panel open); `Drop` removes the handlers and stops them.
+//! Device names, addresses and PINs are never logged.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,13 +32,13 @@ const PROP_PAIRED: &str = "System.Devices.Aep.IsPaired";
 const PROP_SIGNAL: &str = "System.Devices.Aep.SignalStrength";
 const PROP_ADDRESS: &str = "System.Devices.Aep.DeviceAddress";
 const PROP_MAJOR: &str = "System.Devices.Aep.Bluetooth.Cod.Major";
-/// Persen baterai perangkat Bluetooth (kunci properti yang dikenal komunitas; tak terdokumentasi resmi).
+/// Bluetooth battery percent (community-known property key, not officially documented).
 const PROP_BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
 
-/// Layanan yang di-toggle untuk menyambung/memutus perangkat klasik: A2DP sink, HFP, HSP, HID.
+/// Services toggled to connect/disconnect a classic device: A2DP sink, HFP, HSP, HID.
 const SERVICES: [u16; 4] = [0x110B, 0x111E, 0x1108, 0x1124];
 
-/// Kejadian untuk thread UI.
+/// Events for the UI thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Evt {
     Upsert(Dev),
@@ -49,14 +49,14 @@ pub enum Evt {
         signal: Option<i32>,
         battery: Option<u8>,
     },
-    /// Perangkat hilang dari watcher; `paired_watcher` = berasal dari watcher perangkat terpasang.
+    /// Device removed by a watcher; `paired_watcher` = it came from the paired-device watcher.
     Remove {
         id: String,
         paired_watcher: bool,
     },
-    /// Satu watcher selesai enumerasi awal.
+    /// One watcher finished its initial enumeration.
     Enumerated,
-    /// Gagal membuat/menjalankan pencarian.
+    /// Creating or starting the search failed.
     SearchFailed,
     PairRequest {
         kind: PairKind,
@@ -75,7 +75,7 @@ struct PairReq {
     deferral: Deferral,
 }
 
-// SAFETY: objek WinRT ini agile (boleh dipakai lintas thread).
+// SAFETY: these WinRT objects are agile (usable across threads).
 unsafe impl Send for PairReq {}
 
 struct Shared {
@@ -86,7 +86,7 @@ struct Shared {
     pending: Mutex<Option<PairReq>>,
     op: Mutex<Option<IAsyncOperation<windows::Devices::Enumeration::DevicePairingResult>>>,
     cancelled: AtomicBool,
-    /// Perangkat LE yang dibuka agar koneksi terjaga selama panel terbuka.
+    /// LE devices held open to keep the connection while the panel is open.
     keep: Mutex<Vec<(String, BluetoothLEDevice)>>,
 }
 
@@ -114,8 +114,8 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        // Batalkan pairing yang masih jalan, hentikan watcher, dan lepas perangkat LE di thread lain
-        // supaya thread UI tidak menunggu.
+        // Cancel any pending pairing, stop the watchers and release LE devices on another thread
+        // so the UI thread does not wait.
         self.shared.closed.store(true, Ordering::Relaxed);
         self.shared.cancelled.store(true, Ordering::Relaxed);
         let shared = self.shared.clone();
@@ -154,12 +154,11 @@ fn cancel_op(shared: &Shared) {
     }
 }
 
-/// Sesi pencarian + operasi perangkat. Dibuang = semua dihentikan.
+/// Search session + device operations. Dropping it stops everything.
 #[derive(Clone)]
 pub struct BtSession(Arc<Inner>);
 
-// ---------------------------------------------------------------------------------------------
-// Properti
+// Properties
 
 type Props = IMapView<HSTRING, IInspectable>;
 
@@ -203,7 +202,7 @@ fn dev_from(info: &DeviceInformation, le: bool) -> Option<Dev> {
         .and_then(|p| prop_str(p, PROP_ADDRESS))
         .and_then(|s| parse_address(&s));
     let mut name = info.Name().map(|n| n.to_string()).unwrap_or_default();
-    // Windows memakai alamat sebagai nama bila perangkat tak punya nama.
+    // Windows uses the address as the name when a device has none.
     if parse_address(&name).is_some() {
         name.clear();
     }
@@ -237,7 +236,6 @@ fn patch_from(u: &DeviceInformationUpdate) -> Option<Evt> {
     })
 }
 
-// ---------------------------------------------------------------------------------------------
 // Watcher
 
 fn start_watcher(shared: &Arc<Shared>, le: bool, paired: bool) -> windows::core::Result<Watch> {
@@ -306,14 +304,14 @@ fn start_watcher(shared: &Arc<Shared>, le: bool, paired: bool) -> windows::core:
 }
 
 fn mta() {
-    // SAFETY: inisialisasi COM untuk thread pekerja ini.
+    // SAFETY: COM initialization for this worker thread.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
 }
 
 impl BtSession {
-    /// Mulai pencarian (empat watcher) di thread pekerja.
+    /// Starts the search (four watchers) on a worker thread.
     pub fn open(notify: Notify, tag: usize) -> BtSession {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Vec::new()),
@@ -361,7 +359,7 @@ impl BtSession {
             .unwrap_or_default()
     }
 
-    /// Sambung (`connect`) atau putus perangkat terpasang. Hasil: `Evt::LinkResult`.
+    /// Connects (`connect`) or disconnects a paired device. Result: `Evt::LinkResult`.
     pub fn link(&self, dev: &Dev, connect: bool) {
         let (s, id, le, addr) = (self.0.shared.clone(), dev.id.clone(), dev.le, dev.address);
         std::thread::spawn(move || {
@@ -375,7 +373,7 @@ impl BtSession {
         });
     }
 
-    /// Pasangkan perangkat baru dengan semua upacara; permintaan datang sebagai `Evt::PairRequest`.
+    /// Pairs a new device with every ceremony; requests arrive as `Evt::PairRequest`.
     pub fn pair(&self, id: String) {
         let s = self.0.shared.clone();
         s.cancelled.store(false, Ordering::Relaxed);
@@ -386,7 +384,7 @@ impl BtSession {
         });
     }
 
-    /// Pengguna menerima upacara (`pin` untuk ProvidePin).
+    /// User accepted the ceremony (`pin` is for ProvidePin).
     pub fn accept_pair(&self, mut pin: Option<String>) {
         let req = self.0.shared.pending.lock().ok().and_then(|mut p| p.take());
         if let Some(req) = req {
@@ -401,7 +399,7 @@ impl BtSession {
         }
     }
 
-    /// Batalkan pairing: operasi dibatalkan dan permintaan tertunda dilepas.
+    /// Cancels pairing: aborts the operation and releases the pending request.
     pub fn cancel_pair(&self) {
         self.0.shared.cancelled.store(true, Ordering::Relaxed);
         if let Some(req) = self.0.shared.pending.lock().ok().and_then(|mut p| p.take()) {
@@ -463,7 +461,7 @@ fn run_pairing(s: &Arc<Shared>, id: &str) -> Result<(), PairFail> {
                 });
                 zeroize(&mut pin);
                 if kind == PairKind::DisplayPin {
-                    // Tidak ada yang diterima pengguna: kode ditampilkan, Windows lanjut.
+                    // Nothing for the user to accept: the code is shown and Windows proceeds.
                     let _ = args.Accept();
                 } else if let Ok(deferral) = args.GetDeferral() {
                     if let Ok(mut p) = sh.pending.lock() {
@@ -513,8 +511,8 @@ fn guid_of(short: u16) -> windows::core::GUID {
     )
 }
 
-/// Menyambung/memutus perangkat klasik lewat layanan: Windows tidak punya API publik "connect"
-/// universal, jadi layanan audio/HID dimatikan lalu dinyalakan (sambung) atau dimatikan (putus).
+/// Connects/disconnects a classic device through its services: Windows has no public universal "connect"
+/// API, so the audio/HID services are turned off then on (connect) or just off (disconnect).
 fn classic_link(id: &str, address: Option<u64>, connect: bool) -> bool {
     let addr = BluetoothDevice::FromIdAsync(&HSTRING::from(id))
         .and_then(|o| o.get())
@@ -533,7 +531,7 @@ fn classic_link(id: &str, address: Option<u64>, connect: bool) -> bool {
     };
     let set = |svc: u16, flag: u32| {
         let g = guid_of(svc);
-        // SAFETY: struct dan guid hidup selama panggilan; radio None = semua radio.
+        // SAFETY: structs and guids live for the call; radio None = all radios.
         unsafe { BluetoothSetServiceState(None, &info, &g, flag) == 0 }
     };
     let mut ok = false;
@@ -548,8 +546,8 @@ fn classic_link(id: &str, address: Option<u64>, connect: bool) -> bool {
     ok
 }
 
-/// LE/HID: membuka perangkat dan meminta layanan GATT memicu koneksi; objek dijaga selama sesi.
-/// Memutus hanya melepas objek (Windows tidak bisa memaksa putus perangkat LE).
+/// LE/HID: opening the device and asking for GATT services triggers a connection; the object is held for
+/// the session. Disconnecting only releases it (Windows cannot force an LE device to disconnect).
 fn le_link(s: &Arc<Shared>, id: &str, connect: bool) -> bool {
     if !connect {
         if let Ok(mut k) = s.keep.lock() {

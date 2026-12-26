@@ -1,4 +1,4 @@
-//! Hal yang dipakai bersama bar dan pill: pesan antarthread, membuka URI, tombol pintas Windows.
+//! Things shared by the bar and the pill: cross-thread messages, opening URIs, Windows hotkeys.
 
 pub mod airplane;
 pub mod audio;
@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_OKCANCEL, MB_SETFOREGROUND, MB_TOPMOST, SW_SHOWNORMAL,
 };
 
-/// Alamat pesan yang aman dikirim dari thread mana pun.
+/// A message address that is safe to post to from any thread.
 #[derive(Clone, Copy)]
 pub struct Notify {
     hwnd: isize,
@@ -48,7 +48,7 @@ impl Notify {
     }
 
     pub fn post(self, value: usize) {
-        // SAFETY: PostMessageW aman dari thread mana pun; jendela yang sudah hilang hanya gagal.
+        // SAFETY: PostMessageW is safe from any thread; a window that is already gone just fails.
         unsafe {
             let _ = PostMessageW(
                 Some(HWND(self.hwnd as *mut _)),
@@ -60,10 +60,10 @@ impl Notify {
     }
 }
 
-/// Membuka URI atau program lewat shell (ms-settings:, notepad.exe, ...).
+/// Opens a URI or program through the shell (ms-settings:, notepad.exe, ...).
 pub fn open(target: &str, args: Option<&str>) {
     let args = args.map(HSTRING::from);
-    // SAFETY: string hidup selama panggilan.
+    // SAFETY: the strings live for the call.
     unsafe {
         ShellExecuteW(
             None,
@@ -76,13 +76,13 @@ pub fn open(target: &str, args: Option<&str>) {
     }
 }
 
-/// Buka Windows Quick Settings (Win+A). Jalur tunggal: menu klik kanan Control Center dan tombol
-/// "Windows Controls" memakai fungsi ini.
+/// Opens Windows Quick Settings (Win+A). The single path for the Control Center right-click menu and the
+/// "Windows Controls" button.
 pub fn open_quick_settings() {
     press_windows(b'A' as u16);
 }
 
-/// Tombol Windows + `key` (mis. Win+A untuk Quick Settings).
+/// Windows key + `key` (e.g. Win+A for Quick Settings).
 pub fn press_windows(key: u16) {
     let input = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -105,14 +105,14 @@ pub fn press_windows(key: u16) {
         input(key, true),
         input(VK_LWIN, true),
     ];
-    // SAFETY: array hidup selama panggilan; ukuran struct benar.
+    // SAFETY: the array lives for the call; the struct size is correct.
     unsafe {
         SendInput(&inputs, size_of::<INPUT>() as i32);
     }
 }
 
 pub fn error_box(text: &str) {
-    // SAFETY: string hidup selama panggilan.
+    // SAFETY: the strings live for the call.
     unsafe {
         MessageBoxW(
             None,
@@ -124,7 +124,7 @@ pub fn error_box(text: &str) {
 }
 
 pub fn info_box(text: &str) {
-    // SAFETY: seperti di atas.
+    // SAFETY: as above.
     unsafe {
         MessageBoxW(
             None,
@@ -135,9 +135,9 @@ pub fn info_box(text: &str) {
     }
 }
 
-/// OK/Cancel dengan Cancel sebagai pilihan bawaan.
+/// OK/Cancel with Cancel as the default button.
 pub fn confirm(text: &str) -> bool {
-    // SAFETY: seperti di atas.
+    // SAFETY: as above.
     unsafe {
         MessageBoxW(
             None,
@@ -148,7 +148,7 @@ pub fn confirm(text: &str) -> bool {
     }
 }
 
-/// Keyboard sentuh Windows: munculkan lewat antarmuka TabTip; kalau TabTip belum jalan, jalankan.
+/// Windows touch keyboard: shows it through the TabTip interface; if TabTip is not running, starts it.
 pub fn touch_keyboard() {
     use windows::core::{IUnknown, IUnknown_Vtbl, GUID, HRESULT};
     use windows::Win32::System::Com::{
@@ -162,7 +162,7 @@ pub fn touch_keyboard() {
     }
     const UI_HOST_NO_LAUNCH: GUID = GUID::from_u128(0x4ce576fa_83dc_4f88_951c_9d0782b4e376);
 
-    // SAFETY: COM sudah diinisialisasi di thread UI.
+    // SAFETY: COM is already initialized on the UI thread.
     let toggled = unsafe {
         CoCreateInstance::<_, ITipInvocation>(
             &UI_HOST_NO_LAUNCH,
@@ -179,7 +179,7 @@ pub fn touch_keyboard() {
     }
 }
 
-/// String UTF-16 dari buffer yang diakhiri NUL (atau sepanjang buffer).
+/// String from a NUL-terminated UTF-16 buffer (or the whole buffer).
 pub fn from_wide(buffer: &[u16]) -> String {
     let end = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
     String::from_utf16_lossy(&buffer[..end])

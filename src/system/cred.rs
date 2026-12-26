@@ -1,5 +1,5 @@
-//! Token di Windows Credential Manager (CRED_TYPE_GENERIC, per-pengguna di mesin ini). Token tidak
-//! pernah ditulis ke config.toml, log, atau crash.log; buffer dari sistem dinolkan sebelum dilepas.
+//! Tokens in Windows Credential Manager (CRED_TYPE_GENERIC, per user on this machine). Tokens are never
+//! written to config.toml, logs or crash.log; system buffers are zeroed before being freed.
 
 use windows::core::{HSTRING, PWSTR};
 use windows::Win32::Security::Credentials::{
@@ -9,10 +9,10 @@ use windows::Win32::Security::Credentials::{
 
 use crate::secret::{wipe, Secret};
 
-/// Nama entri token GitHub.
+/// Entry name of the GitHub token.
 pub const GITHUB_TARGET: &str = "wictop/github-token";
 
-/// Simpan (timpa bila sudah ada). True bila berhasil.
+/// Saves (overwrites if present). True on success.
 pub fn save(target: &str, secret: &Secret) -> bool {
     if secret.is_empty() {
         return false;
@@ -26,15 +26,15 @@ pub fn save(target: &str, secret: &Secret) -> bool {
         Persist: CRED_PERSIST_LOCAL_MACHINE,
         ..Default::default()
     };
-    // SAFETY: struktur dan nama hidup selama panggilan; CredWriteW hanya membaca blob.
+    // SAFETY: the struct and name live for the call; CredWriteW only reads the blob.
     unsafe { CredWriteW(&cred, 0).is_ok() }
 }
 
-/// Baca token; None bila belum ada atau tak terbaca.
+/// Reads a token; None if missing or unreadable.
 pub fn load(target: &str) -> Option<Secret> {
     let name = HSTRING::from(target);
     let mut p: *mut CREDENTIALW = std::ptr::null_mut();
-    // SAFETY: CredReadW mengisi `p` dengan buffer milik sistem; dinolkan lalu dilepas CredFree.
+    // SAFETY: CredReadW fills `p` with a system-owned buffer; it is zeroed, then freed with CredFree.
     unsafe {
         CredReadW(&name, CRED_TYPE_GENERIC, None, &mut p).ok()?;
         if p.is_null() {
@@ -55,15 +55,15 @@ pub fn load(target: &str) -> Option<Secret> {
     }
 }
 
-/// Apakah token tersimpan (isi tidak dibawa keluar).
+/// Whether a token is stored (the value is not returned).
 pub fn exists(target: &str) -> bool {
     load(target).is_some()
 }
 
-/// Hapus token. True bila hilang (juga bila memang tidak ada).
+/// Deletes a token. True if it is gone (including when it never existed).
 pub fn delete(target: &str) -> bool {
     let name = HSTRING::from(target);
-    // SAFETY: nama hidup selama panggilan.
+    // SAFETY: the name lives for the call.
     unsafe { CredDeleteW(&name, CRED_TYPE_GENERIC, None).is_ok() || !exists(target) }
 }
 
@@ -71,7 +71,7 @@ pub fn delete(target: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Memakai target uji TERPISAH dan membersihkannya sendiri; jangan dijalankan otomatis.
+    /// Uses a SEPARATE test target and cleans it up; do not run automatically.
     /// `./build.sh test --release -- --ignored credential_manager_roundtrip`
     #[test]
     #[ignore]

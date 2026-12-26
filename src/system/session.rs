@@ -1,4 +1,4 @@
-//! Kunci, tidur, keluar, mulai ulang, matikan. Konfirmasi diurus pemanggil.
+//! Lock, sleep, sign out, restart, shut down. Confirmation is up to the caller.
 
 use windows::core::w;
 use windows::core::Owned;
@@ -17,7 +17,7 @@ use windows::Win32::System::Shutdown::{
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// Aksi daya yang meminta konfirmasi.
+/// A power action that asks for confirmation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PowerKind {
     Restart,
@@ -25,12 +25,12 @@ pub enum PowerKind {
     SignOut,
 }
 
-/// Pelaksana aksi daya; tes memakai yang palsu supaya tidak pernah memanggil Windows sungguhan.
+/// Power action executor; tests use a fake so real Windows is never called.
 pub trait PowerBackend {
     fn run(&self, kind: PowerKind);
 }
 
-/// Pelaksana sungguhan (menghormati `WICTOP_POWER_DRYRUN=1`).
+/// Real executor (honors `WICTOP_POWER_DRYRUN=1`).
 pub struct SystemPower;
 
 impl PowerBackend for SystemPower {
@@ -43,8 +43,8 @@ impl PowerBackend for SystemPower {
     }
 }
 
-/// `WICTOP_POWER_DRYRUN=1`: semua aksi daya (kunci, tidur, keluar, mulai ulang, matikan) hanya
-/// ditulis ke `%TEMP%\wictop-power-dryrun.log`, tidak dijalankan. Untuk pengujian.
+/// `WICTOP_POWER_DRYRUN=1`: all power actions (lock, sleep, sign out, restart, shut down) are only
+/// written to `%TEMP%\wictop-power-dryrun.log`, not performed. For testing.
 fn dry_run(action: &str) -> bool {
     if std::env::var("WICTOP_POWER_DRYRUN").as_deref() != Ok("1") {
         return false;
@@ -65,7 +65,7 @@ pub fn lock() {
     if dry_run("lock") {
         return;
     }
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     unsafe {
         let _ = LockWorkStation();
     }
@@ -76,7 +76,7 @@ pub fn sleep() {
         return;
     }
     allow_shutdown();
-    // SAFETY: tidur biasa (bukan hibernasi), aplikasi boleh menolak.
+    // SAFETY: ordinary sleep (not hibernate); apps may veto.
     unsafe {
         SetSuspendState(false, false, false);
     }
@@ -86,27 +86,27 @@ pub fn sign_out() {
     if dry_run("sign_out") {
         return;
     }
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     unsafe {
         let _ = ExitWindowsEx(EWX_LOGOFF, REASON);
     }
 }
 
-/// Alasan yang dicatat di log System (event 1074): "Other (Planned)". Dokumentasi ExitWindowsEx melarang 0
-/// (tercatat sebagai alasan tak dikenal), jadi bendera PLANNED dipakai untuk aksi yang dipilih pengguna.
+/// Reason recorded in the System log (event 1074): "Other (Planned)". The ExitWindowsEx docs forbid 0
+/// (logged as an unknown reason), so the PLANNED flag is used for actions the user chose.
 const REASON: windows::Win32::System::Shutdown::SHUTDOWN_REASON =
     windows::Win32::System::Shutdown::SHUTDOWN_REASON(
         SHTDN_REASON_MAJOR_OTHER.0 | SHTDN_REASON_MINOR_OTHER.0 | SHTDN_REASON_FLAG_PLANNED.0,
     );
 
-/// Bendera ExitWindowsEx untuk restart/matikan: (utama, cadangan bila Windows menolak yang utama).
+/// ExitWindowsEx flags for restart/shutdown: (primary, fallback if Windows rejects the primary).
 ///
-/// - Restart: `EWX_REBOOT | EWX_ARSO`. ARSO (Automatic Restart Sign-On) = Windows masuk otomatis lalu mengunci
-///   sesi seperti restart dari menu Start, sehingga layar kunci yang tampil milik pengguna. Windows tetap
-///   menerapkan kebijakan ARSO-nya sendiri (bila dimatikan/tidak aman, restart biasa).
-/// - Matikan: `EWX_SHUTDOWN | EWX_POWEROFF`, ditambah `EWX_HYBRID_SHUTDOWN` bila Fast Startup aktif (atau
-///   tidak terbaca; sama dengan perilaku lama), dan `EWX_ARSO` (padanan `shutdown /sg`).
-/// - Cadangan: bendera yang sama tanpa ARSO.
+/// - Restart: `EWX_REBOOT | EWX_ARSO`. ARSO (Automatic Restart Sign-On) = Windows signs in automatically
+///   and locks the session like a Start menu restart, so the lock screen shown is the user's. Windows still
+///   applies its own ARSO policy (if disabled or unsafe, a plain restart).
+/// - Shutdown: `EWX_SHUTDOWN | EWX_POWEROFF`, plus `EWX_HYBRID_SHUTDOWN` if Fast Startup is on (or cannot
+///   be read, matching the earlier behavior), and `EWX_ARSO` (the equivalent of `shutdown /sg`).
+/// - Fallback: the same flags without ARSO.
 pub fn exit_flags(kind: PowerKind, fast_startup: Option<bool>) -> Option<(u32, u32)> {
     let base = match kind {
         PowerKind::Restart => EWX_REBOOT.0,
@@ -123,11 +123,11 @@ pub fn exit_flags(kind: PowerKind, fast_startup: Option<bool>) -> Option<(u32, u
     Some((base | EWX_ARSO.0, base))
 }
 
-/// Pengaturan Fast Startup Windows (`HiberbootEnabled`, hanya dibaca). None bila tak terbaca.
+/// Windows Fast Startup setting (`HiberbootEnabled`, read only). None if unreadable.
 fn fast_startup() -> Option<bool> {
     let mut value = 0u32;
     let mut size = std::mem::size_of::<u32>() as u32;
-    // SAFETY: buffer DWORD lokal dengan ukuran yang benar.
+    // SAFETY: local DWORD buffer with the correct size.
     let st = unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
@@ -153,7 +153,8 @@ fn exit_windows(kind: PowerKind, action: &str) {
         return;
     }
     allow_shutdown();
-    // SAFETY: hak shutdown sudah diminta; ExitWindowsEx asinkron dan hanya memulai prosesnya.
+    // SAFETY: the shutdown privilege was requested;
+    // ExitWindowsEx is asynchronous and only starts the process.
     unsafe {
         if ExitWindowsEx(EXIT_WINDOWS_FLAGS(main), REASON).is_err() {
             let _ = ExitWindowsEx(EXIT_WINDOWS_FLAGS(fallback), REASON);
@@ -169,9 +170,9 @@ pub fn shut_down() {
     exit_windows(PowerKind::ShutDown, "shut_down");
 }
 
-/// Hak SeShutdownPrivilege dimiliki setiap pengguna, tapi harus diaktifkan dulu.
+/// Every user holds SeShutdownPrivilege, but it must be enabled first.
 fn allow_shutdown() {
-    // SAFETY: token proses sendiri; struct diisi lengkap.
+    // SAFETY: our own process token; the struct is fully initialized.
     unsafe {
         let mut token = HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).is_err() {
@@ -218,7 +219,7 @@ mod tests {
             0,
             "tak terbaca = hybrid seperti sebelumnya"
         );
-        // Restart tidak pernah hybrid.
+        // Restart is never hybrid.
         assert_eq!(
             exit_flags(PowerKind::Restart, Some(true)).unwrap().0 & 0x0040_0000,
             0

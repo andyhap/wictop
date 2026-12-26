@@ -1,10 +1,10 @@
-//! Menyembunyikan popup bawaan Windows (OSD Volume/Kecerahan & banner notifikasi toast) secara
-//! event-driven selama wictop berjalan, sehingga semuanya ditangani langsung oleh wictop.
+//! Hides the built-in Windows popups (volume/brightness OSD and toast notification banners), event-driven,
+//! while wictop runs, so wictop handles all of them itself.
 //!
-//! Menggunakan 3 `SetWinEventHook` out-of-context (`SHOW`, `LOCATIONCHANGE`, `UNCLOAKED`) dan
-//! memindahkan popup ke luar layar (`-32000, -32000`) + `SW_HIDE` agar Windows tidak bisa
-//! membuatnya berkedip saat menganimasikan ulang posisinya. 0% CPU saat diam, tanpa mengubah
-//! registry, tanpa menyentuh taskbar bawah, dan otomatis pulih saat wictop ditutup.
+//! Uses 3 out-of-context `SetWinEventHook`s (`SHOW`, `LOCATIONCHANGE`, `UNCLOAKED`) and moves the popup
+//! off screen (`-32000, -32000`) + `SW_HIDE` so Windows cannot make it flicker while re-animating its
+//! position. 0% CPU while idle, no registry changes, the bottom taskbar is left alone, and everything is
+//! restored when wictop closes.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,19 +41,19 @@ const EVENTS: [u32; 3] = [
     EVENT_OBJECT_UNCLOAKED,
 ];
 
-/// Jendela Windows yang kita pindah ke luar layar + posisi aslinya, untuk dikembalikan saat
-/// penyembunyian dimatikan, wictop keluar, atau panic (global agar hook panic bisa memakainya).
+/// Windows windows we moved off screen + their original positions, restored when hiding is turned off,
+/// wictop exits, or on panic (global so the panic hook can reach it).
 const MOVED_MAX: usize = 128;
 static MOVED: Mutex<Vec<(isize, RECT)>> = Mutex::new(Vec::new());
 
 static HIDE_OSD: AtomicBool = AtomicBool::new(false);
 static HIDE_TOASTS: AtomicBool = AtomicBool::new(false);
-/// Thread hook khusus: (id thread, handle). Hook out-of-context dikirim lewat antrean pesan thread
-/// pemasangnya; di thread UI, callback bisa tertunda satu frame saat pill/menu sedang beranimasi
-/// (cukup untuk membuat flyout Windows sempat tampil sekejap saat volume diubah cepat).
+/// Dedicated hook thread: (thread id, handle). Out-of-context hooks are delivered through the installing
+/// thread's message queue; on the UI thread the callback can lag a frame while the pill or a menu animates
+/// (enough for the Windows flyout to flash when the volume is changed quickly).
 static WORKER: Mutex<Option<(u32, std::thread::JoinHandle<()>)>> = Mutex::new(None);
 
-/// Aktifkan atau nonaktifkan penyembunyian popup bawaan Windows secara langsung.
+/// Turns hiding of the built-in Windows popups on or off immediately.
 pub fn configure(hide_osd: bool, hide_toasts: bool) {
     HIDE_OSD.store(hide_osd, Ordering::Release);
     HIDE_TOASTS.store(hide_toasts, Ordering::Release);
@@ -72,14 +72,14 @@ pub fn configure(hide_osd: bool, hide_toasts: bool) {
     } else if !want && active {
         stop();
     } else if !hide_osd || !hide_toasts {
-        // Salah satu dimatikan: kembalikan yang sempat dipindah (yang masih dipakai akan
-        // disembunyikan lagi saat muncul berikutnya).
+        // One was turned off: restore what was moved (the ones still in use are
+        // hidden again the next time they appear).
         restore_moved();
     }
 }
 
 fn hook_thread(tx: &std::sync::mpsc::Sender<u32>) {
-    // SAFETY: hook dipasang, dipompa, dan dilepas di thread ini saja.
+    // SAFETY: the hooks are installed, pumped and removed on this thread only.
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let hooks = EVENTS.map(|ev| {
@@ -93,7 +93,7 @@ fn hook_thread(tx: &std::sync::mpsc::Sender<u32>) {
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             )
         });
-        // Pastikan antrean pesan ada sebelum id thread diumumkan (PostThreadMessage butuh itu).
+        // Ensure the message queue exists before announcing the thread id (PostThreadMessage needs it).
         let mut msg = MSG::default();
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         let _ = tx.send(GetCurrentThreadId());
@@ -108,14 +108,14 @@ fn hook_thread(tx: &std::sync::mpsc::Sender<u32>) {
     }
 }
 
-/// Lepas semua hook dan kembalikan jendela Windows yang kita pindahkan (dipanggil saat wictop
-/// keluar, saat logoff, dan saat penyembunyian dimatikan dari Settings).
+/// Removes all hooks and restores the Windows windows we moved (called on wictop exit, at sign-out,
+/// and when hiding is turned off in Settings).
 pub fn stop() {
     HIDE_OSD.store(false, Ordering::Release);
     HIDE_TOASTS.store(false, Ordering::Release);
     let worker = WORKER.lock().ok().and_then(|mut w| w.take());
     if let Some((tid, handle)) = worker {
-        // SAFETY: WM_QUIT ke thread hook kita sendiri.
+        // SAFETY: WM_QUIT to our own hook thread.
         unsafe {
             let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
         }
@@ -124,8 +124,8 @@ pub fn stop() {
     restore_moved();
 }
 
-/// Kembalikan jendela yang masih berada di posisi luar layar kita ke posisi aslinya, tanpa
-/// menampilkannya (Windows sendiri yang menampilkan saat popup berikutnya muncul).
+/// Moves windows still at our off-screen position back to their original position without showing
+/// them (Windows shows them itself at the next popup).
 pub fn restore_moved() {
     let moved = MOVED
         .lock()
@@ -133,8 +133,8 @@ pub fn restore_moved() {
         .unwrap_or_default();
     for (raw, orig) in moved {
         let hwnd = HWND(raw as *mut core::ffi::c_void);
-        // SAFETY: jendela milik proses lain; IsWindow/GetWindowRect/SetWindowPos aman untuk HWND
-        // yang mungkin sudah tidak ada.
+        // SAFETY: windows of other processes; IsWindow/GetWindowRect/SetWindowPos are safe for an HWND
+        // that may no longer exist.
         unsafe {
             if !IsWindow(Some(hwnd)).as_bool() {
                 continue;
@@ -155,14 +155,14 @@ pub fn restore_moved() {
     }
 }
 
-/// Ingat posisi asli jendela sebelum dipindah (sekali per jendela; diperbarui bila Windows
-/// memindahkannya ke posisi baru di layar).
+/// Remembers a window's original position before moving it (once per window; updated if Windows
+/// moves it to a new on-screen position).
 fn remember(hwnd: HWND, r: RECT) {
     if let Ok(mut v) = MOVED.lock() {
         let raw = hwnd.0 as isize;
-        // Buang jendela yang sudah tidak ada (HWND bisa dipakai ulang) dan batasi ukuran.
+        // Drop windows that no longer exist (HWNDs can be reused) and bound the size.
         v.retain(|(h, _)| {
-            // SAFETY: IsWindow aman untuk HWND apa pun.
+            // SAFETY: IsWindow is safe for any HWND.
             unsafe { IsWindow(Some(HWND(*h as *mut core::ffi::c_void))).as_bool() }
         });
         if v.len() >= MOVED_MAX {
@@ -175,8 +175,8 @@ fn remember(hwnd: HWND, r: RECT) {
     }
 }
 
-/// Klasifikasi murni (dipakai juga oleh unit test) apakah jendela ini adalah toast banner atau
-/// OSD volume/kecerahan bawaan Windows. Tidak pernah cocok dengan taskbar, Alt+Tab, atau Start.
+/// Pure classification (also used by unit tests): is this window the built-in Windows toast banner or
+/// volume/brightness OSD? Never matches the taskbar, Alt+Tab or Start.
 pub fn classify(
     class: &str,
     title: &str,
@@ -236,7 +236,7 @@ unsafe extern "system" fn on_event(
         return;
     }
 
-    // Jalur cepat: hanya cek 3 kelas jendela milik OSD/toast Windows.
+    // Fast path: check only the 3 window classes used by the Windows OSD/toast.
     let mut cls_buf = [0u16; 64];
     let cls_len = GetClassNameW(hwnd, &mut cls_buf) as usize;
     if cls_len == 0 {
@@ -249,7 +249,7 @@ unsafe extern "system" fn on_event(
         return;
     }
 
-    // Sudah di luar layar: hentikan agar tidak memicu LOCATIONCHANGE berulang.
+    // Already off screen: stop, to avoid triggering LOCATIONCHANGE repeatedly.
     let mut r = RECT::default();
     if GetWindowRect(hwnd, &mut r).is_err() || r.left <= -30_000 {
         return;

@@ -1,6 +1,6 @@
-//! Pemakaian AI dari log lokal (hanya baca, tanpa jaringan). Satu thread pembaca hidup hanya saat
-//! fitur menyala; mati (dan memorinya dilepas) saat fitur dimatikan. Memindai hanya selama panel
-//! terbuka atau angka di bar aktif; selain itu thread tidur tanpa timer (CPU idle ~0).
+//! AI usage from local logs (read-only, no network). One reader thread exists only while the feature is
+//! on; turning it off stops the thread and frees its memory. It scans only while the panel is open or the
+//! bar number is enabled; otherwise it sleeps without a timer (idle CPU ~0).
 
 pub mod json;
 pub mod model;
@@ -37,14 +37,14 @@ struct Shared {
     snapshot: Mutex<Arc<Snapshot>>,
 }
 
-/// Pemilik thread pembaca. Dipakai dari thread UI saja.
+/// Owner of the reader thread. Used from the UI thread only.
 #[derive(Default)]
 pub struct Service {
     shared: Option<Arc<Shared>>,
 }
 
 impl Service {
-    /// Sesuaikan dengan konfigurasi: nyalakan, perbarui, atau matikan thread.
+    /// Starts, updates or stops the thread to match the configuration.
     pub fn apply(&mut self, cfg: &config::Ai, notify: Notify) {
         if !cfg.enabled {
             self.stop();
@@ -81,7 +81,7 @@ impl Service {
         }
     }
 
-    /// Hentikan thread; ia berhenti sendiri di titik cek berikutnya dan melepas memorinya.
+    /// Asks the thread to stop; it exits at its next checkpoint and frees its memory.
     pub fn stop(&mut self) {
         if let Some(sh) = self.shared.take() {
             sh.stop.store(true, Ordering::SeqCst);
@@ -90,7 +90,7 @@ impl Service {
         }
     }
 
-    /// Panel terbuka/tertutup: memulai atau menghentikan pemindaian berkala.
+    /// Panel opened or closed: starts or stops periodic scanning.
     pub fn set_viewing(&self, on: bool) {
         if let Some(sh) = &self.shared {
             let mut c = lock(&sh.ctl);
@@ -102,7 +102,7 @@ impl Service {
         }
     }
 
-    /// Pindai sekarang (menu "Refresh").
+    /// Scans now (the "Refresh" menu item).
     pub fn refresh(&self) {
         if let Some(sh) = &self.shared {
             lock(&sh.ctl).kick = true;
@@ -117,7 +117,7 @@ impl Service {
     }
 }
 
-/// Pegangan baca-saja ke snapshot terbaru (dipegang panel yang terbuka).
+/// Read-only handle to the latest snapshot (held by an open panel).
 pub struct Reader(Arc<Shared>);
 
 impl Reader {
@@ -132,7 +132,6 @@ impl Service {
     }
 }
 
-/// Milidetik Unix sekarang.
 pub fn now_ms() -> i64 {
     clock().0
 }
@@ -147,7 +146,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Profil Windows (selalu, bila ada) + akar tambahan dari konfigurasi.
+/// Windows profile (always, if present) plus extra roots from the configuration.
 fn roots_for(cfg: &config::Ai) -> Vec<String> {
     let mut v = Vec::new();
     if let Some(p) = std::env::var_os("USERPROFILE") {
@@ -166,7 +165,7 @@ fn worker(sh: &Shared, notify: Notify) {
     let mut scanner = scan::Scanner::default();
     let mut guard = lock(&sh.ctl);
     loop {
-        // Tidur tanpa timer sampai ada yang perlu dipindai.
+        // Sleep without a timer until there is something to scan.
         while !sh.stop.load(Ordering::SeqCst) && !(guard.viewing || guard.show_in_bar) {
             guard = sh.cv.wait(guard).unwrap_or_else(|e| e.into_inner());
         }
@@ -214,12 +213,12 @@ fn worker(sh: &Shared, notify: Notify) {
     }
 }
 
-/// (sekarang dalam ms Unix, awal hari lokal dalam ms Unix).
+/// (now in Unix ms, start of the local day in Unix ms).
 fn clock() -> (i64, i64) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     let t = unsafe { GetLocalTime() };
     let since_midnight =
         (i64::from(t.wHour) * 3600 + i64::from(t.wMinute) * 60 + i64::from(t.wSecond)) * 1000
@@ -229,15 +228,15 @@ fn clock() -> (i64, i64) {
 
 fn on_battery() -> bool {
     let mut p = SYSTEM_POWER_STATUS::default();
-    // SAFETY: struct keluaran.
+    // SAFETY: out struct.
     unsafe { GetSystemPowerStatus(&mut p) }.is_ok() && p.ACLineStatus == 0
 }
 
-/// Pasif: apakah VM WSL (`vmmemWSL`) sedang berjalan? Hanya membaca daftar proses; tidak menyentuh
-/// `\\wsl.localhost`, tidak memanggil wsl.exe. Nama `vmmem` polos tidak dipercaya.
+/// Passive: is the WSL VM (`vmmemWSL`) running? Only reads the process list; never touches
+/// `\\wsl.localhost` or runs wsl.exe. A bare `vmmem` name is not trusted.
 fn wsl_awake() -> bool {
     let mut found = false;
-    // SAFETY: snapshot proses Win32 standar; handle ditutup sebelum kembali.
+    // SAFETY: standard Win32 process snapshot; the handle is closed before returning.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return false;

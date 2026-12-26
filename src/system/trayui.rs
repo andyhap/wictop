@@ -1,11 +1,11 @@
-//! Aksi asli ikon tray (klik kiri = Invoke, klik kanan = menu konteks milik aplikasi) lewat
-//! UI Automation pada area notifikasi Windows 11, tanpa injeksi dan tanpa mengubah taskbar.
+//! Native tray icon actions (left click = Invoke, right click = the app's own context menu) through UI
+//! Automation on the Windows 11 notification area, without injection and without changing the taskbar.
 //!
-//! Di Windows 11 ikon yang tersembunyi hanya ada di flyout overflow ("Show hidden icons") dan
-//! jendela flyout itu baru dibuat saat dibuka. Karena itu, hanya saat pengguna memilih item di
-//! dropdown wictop, flyout dibuka sesaat, dipindah ke luar layar begitu muncul, aksi dijalankan,
-//! lalu flyout ditutup lagi. Posisi asli flyout dikembalikan di semua jalur (sukses, gagal,
-//! batas waktu); salinannya juga dicatat di `MOVED` agar ikut dipulihkan saat wictop keluar.
+//! On Windows 11 hidden icons exist only in the overflow flyout ("Show hidden icons"), and that flyout
+//! window is created only when opened. So, only when the user picks an item in the wictop dropdown, the
+//! flyout is opened briefly, moved off screen as soon as it appears, the action runs, and the flyout is
+//! closed again. Its original position is restored on every path (success, failure, timeout); a copy is
+//! also kept in `MOVED` so it is restored when wictop exits.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -40,28 +40,28 @@ const OFFSCREEN: i32 = -32_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
-    /// Klik kiri: pola Invoke pada tombol ikon (Windows meneruskannya ke aplikasi).
+    /// Left click: the Invoke pattern on the icon button (Windows forwards it to the app).
     Left,
-    /// Klik kanan: `ShowContextMenu` (Windows meminta aplikasi menampilkan menunya sendiri).
+    /// Right click: `ShowContextMenu` (Windows asks the app to show its own menu).
     Right,
 }
 
-/// Hasil aksi, untuk ditampilkan jujur bila ikon tidak terjangkau.
+/// Action outcome, so an unreachable icon can be reported honestly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Ikon ditemukan di area tray yang terlihat.
+    /// Icon found in the visible tray area.
     DoneVisible(String),
-    /// Ikon ditemukan di flyout overflow yang dibuka sesaat.
+    /// Icon found in the briefly opened overflow flyout.
     DoneOverflow(String),
     NotFound,
     Failed(String),
 }
 
-/// Flyout overflow yang sedang kita pindahkan + posisi aslinya (dipulihkan juga saat keluar).
+/// The overflow flyout we are moving + its original position (also restored on exit).
 static MOVED: Mutex<Option<(isize, RECT)>> = Mutex::new(None);
 
-/// Nama tombol UIA cocok dengan salah satu petunjuk (nama tampilan, tooltip, nama exe)?
-/// Perbandingan tanpa huruf besar, hanya baris pertama nama, petunjuk minimal 3 huruf.
+/// Does the UIA button name match one of the hints (display name, tooltip, exe name)?
+/// Case-insensitive, first line of the name only, hints of at least 3 characters.
 pub fn matches(uia_name: &str, hints: &[String]) -> bool {
     let name = normalize(uia_name.lines().next().unwrap_or(""));
     if name.is_empty() {
@@ -69,12 +69,12 @@ pub fn matches(uia_name: &str, hints: &[String]) -> bool {
     }
     hints.iter().any(|h| {
         let h = normalize(h);
-        // Deskripsi exe sering berakhiran " Tray" ("Vanguard Tray") sedangkan tombolnya tidak
-        // ("Riot Vanguard"): coba juga tanpa akhiran itu.
+        // Exe descriptions often end in " Tray" ("Vanguard Tray") while the button does not
+        // ("Riot Vanguard"): also try without the suffix.
         let short = h.strip_suffix(" tray").unwrap_or(&h).trim().to_string();
         let hit = [h.as_str(), short.as_str()].into_iter().any(|h| {
-            // Nama tombol memuat petunjuk ("Tailscale: Connected…" ⊇ "tailscale"), atau petunjuk
-            // yang lebih panjang memuat nama tombol (deskripsi exe ⊇ nama tombol).
+            // The button name contains the hint ("Tailscale: Connected…" ⊇ "tailscale"), or a longer
+            // hint contains the button name (exe description ⊇ button name).
             h.chars().count() >= 3
                 && (name.contains(h) || (name.chars().count() >= 5 && h.contains(name.as_str())))
         });
@@ -82,8 +82,8 @@ pub fn matches(uia_name: &str, hints: &[String]) -> bool {
     })
 }
 
-/// Huruf kecil, tanpa simbol merek (®, ™, ©) dan spasi ganda: nama tombol "Intel® Driver …"
-/// harus cocok dengan ProductName "Intel Driver …".
+/// Lowercase, without trademark symbols (®, ™, ©) or double spaces: the button name "Intel® Driver …"
+/// must match ProductName "Intel Driver …".
 fn normalize(s: &str) -> String {
     let cleaned: String = s
         .chars()
@@ -93,35 +93,35 @@ fn normalize(s: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Jalankan aksi pada ikon tray yang cocok dengan `hints`. Memblokir hingga ~1,5 s; panggil di
-/// thread pekerja (bukan thread UI).
+/// Runs the action on the tray icon matching `hints`. Blocks for up to ~1.5 s; call on a worker
+/// thread (not the UI thread).
 pub fn perform(hints: &[String], action: Action) -> Outcome {
-    // SAFETY: COM MTA di thread pekerja ini; dilepas di akhir.
+    // SAFETY: MTA COM on this worker thread; released at the end.
     let init = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
     let prev = focus_before_action();
     let out = run(hints, action, prev).unwrap_or_else(|e| Outcome::Failed(e.message()));
     restore_overflow();
     give_back_focus(prev, action);
     if init {
-        // SAFETY: pasangan CoInitializeEx di atas.
+        // SAFETY: pairs with CoInitializeEx above.
         unsafe { CoUninitialize() };
     }
     out
 }
 
 fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Outcome> {
-    // SAFETY: panggilan COM/Win32 standar; elemen UIA dipakai di thread ini saja.
+    // SAFETY: standard COM/Win32 calls; UIA elements stay on this thread.
     unsafe {
         let uia: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
         let tray = FindWindowW(w!("Shell_TrayWnd"), None)?;
         let tray_el = uia.ElementFromHandle(tray)?;
         let mut explorer = 0u32;
         GetWindowThreadProcessId(tray, Some(&mut explorer));
-        // Pengguna baru saja mengklik dropdown wictop, jadi wictop yang memegang hak foreground.
-        // Teruskan ke explorer supaya ia (dan aplikasi tray lewat explorer) boleh menampilkan menu
-        // di depan; tanpa ini, saat foreground terkunci menu bisa tertunda beberapa detik.
+        // The user just clicked the wictop dropdown, so wictop holds the foreground right.
+        // Pass it to explorer so it (and tray apps through it) may show menus in front; without
+        // this, a menu can be delayed by several seconds while the foreground is locked.
         let _ = AllowSetForegroundWindow(explorer);
-        // Klik kanan: pantau menu popup Win32 yang muncul (milik aplikasi) selama aksi ini saja.
+        // Right click: watch for the app's Win32 popup menu during this action only.
         MENU.set(MenuWatch::default());
         let _menu_hook = (action == Action::Right).then(|| {
             Unhook1(SetWinEventHook(
@@ -135,14 +135,14 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
             ))
         });
 
-        // 1) Ikon yang sudah terlihat di taskbar: langsung.
+        // An icon already visible on the taskbar: act directly.
         let visible = find_item(&uia, &tray_el, hints)?;
         if let Some((el, name)) = visible {
             act(&el, action)?;
             return Ok(Outcome::DoneVisible(name));
         }
 
-        // 2) Flyout overflow sudah dibuka pengguna: pakai apa adanya, jangan dipindah.
+        // Overflow flyout already opened by the user: use it as is, don't move it.
         if let Ok(h) = FindWindowW(OVERFLOW_CLASS, None) {
             if IsWindowVisible(h).as_bool() {
                 if let Some((el, name)) = find_item(&uia, &uia.ElementFromHandle(h)?, hints)? {
@@ -153,7 +153,7 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
             }
         }
 
-        // 3) Buka flyout sesaat di luar layar.
+        // Open the flyout briefly off screen.
         let Some(chevron) = find_chevron(&uia, &tray_el)? else {
             return Ok(Outcome::NotFound);
         };
@@ -169,8 +169,8 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
             )
         });
         let _unhook = Unhook(hooks);
-        // Penjaga terpisah: bila wictop dimatikan paksa selagi flyout tersembunyi di luar layar,
-        // ia menutup flyout itu supaya chevron Windows tetap sekali klik.
+        // Separate guard: if wictop is killed while the flyout is hidden off screen, it closes
+        // the flyout so the Windows chevron still needs only one click.
         spawn_guard(prev);
         invoke(&chevron)?;
 
@@ -190,8 +190,8 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
             close_overflow(&chevron);
             return Ok(Outcome::NotFound);
         };
-        // Klik kanan: pantau jendela popup aplikasi (menu WinForms/XAML, bukan milik explorer) yang
-        // muncul sesudah aksi; begitu semuanya hilang, menu selesai dan flyout bisa ditutup.
+        // Right click: watch for the app's popup window (WinForms/XAML menu, not explorer's) that
+        // appears after the action; once all are gone the menu is done and the flyout can close.
         POPUPS.with_borrow_mut(|p| {
             *p = PopupWatch {
                 explorer,
@@ -211,13 +211,13 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
         });
         let acted = act(&el, action);
         if action == Action::Right {
-            // Menu konteks aplikasi sedang terbuka: menutup flyout lewat chevron akan memindah fokus
-            // dan menutup menu itu. Biarkan flyout (tetap di luar layar) tertutup sendiri saat menu
-            // selesai dipakai; batas 15 s, setelah itu ditutup paksa lewat chevron.
-            // Bila menunya menu Win32 (#32768), flyout ditutup begitu menu selesai, supaya chevron
-            // Windows tidak perlu diklik dua kali.
-            // Menu non-Win32 (WinForms, XAML) tidak memicu event menu, tetapi aplikasinya memegang
-            // foreground selama menu terbuka; begitu foreground kembali ke taskbar, menu sudah selesai.
+            // The app's context menu is open: closing the flyout with the chevron would move focus
+            // and close the menu. Let the flyout (still off screen) close by itself once the menu
+            // is done; after 15 s, force it closed with the chevron.
+            // For a Win32 menu (#32768) the flyout is closed as soon as the menu ends, so the Windows
+            // chevron does not need two clicks.
+            // Non-Win32 menus (WinForms, XAML) raise no menu events, but the app holds the foreground
+            // while the menu is open; once the foreground returns to the taskbar, the menu is done.
             let end = Instant::now() + Duration::from_secs(15);
             let mut app_focused = false;
             while Instant::now() < end && overflow_open() {
@@ -237,7 +237,7 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
                 pump(Duration::from_millis(50));
             }
         } else {
-            // Beri waktu aplikasi menerima pesan dari Windows sebelum flyout ditutup.
+            // Give the app time to receive the message from Windows before the flyout closes.
             pump(Duration::from_millis(120));
         }
         close_overflow(&chevron);
@@ -246,12 +246,12 @@ fn run(hints: &[String], action: Action, prev: HWND) -> windows::core::Result<Ou
     }
 }
 
-/// Invoke lewat UI Automation menjadikan taskbar jendela foreground dan memberi chevron fokus
-/// keyboard (tooltip "Show hidden icons" lalu tertinggal di layar). Bila sesudah aksi fokus masih
-/// di taskbar, kembalikan ke jendela sebelumnya. Klik kiri diberi waktu dulu, karena aplikasi
-/// biasanya membuka jendelanya sendiri sesaat kemudian dan jendela itu harus tetap di depan.
+/// Invoke through UI Automation makes the taskbar the foreground window and gives the chevron keyboard
+/// focus (leaving a "Show hidden icons" tooltip on screen). If focus is still on the taskbar after the
+/// action, hand it back to the previous window. Left clicks get a delay first, because apps usually open
+/// their own window a moment later and that window must stay in front.
 fn give_back_focus(prev: HWND, action: Action) {
-    // SAFETY: hanya membaca kelas jendela dan memanggil SetForegroundWindow pada jendela yang ada.
+    // SAFETY: only reads the window class and calls SetForegroundWindow on an existing window.
     unsafe {
         if prev.is_invalid() || !IsWindow(Some(prev)).as_bool() || is_shell_tray(prev) {
             return;
@@ -274,14 +274,14 @@ fn give_back_focus(prev: HWND, action: Action) {
     }
 }
 
-/// Jendela foreground milik pengguna sebelum aksi. Dropdown wictop yang baru diklik masih aktif
-/// sesaat lalu mengembalikan fokus ke jendela sebelumnya saat ditutup; tunggu sebentar agar yang
-/// dicatat jendela itu, bukan dropdown yang akan hilang.
+/// The user's foreground window before the action. The just-clicked wictop dropdown stays active for a
+/// moment, then returns focus to the previous window as it closes; wait briefly so that window is
+/// recorded, not the dropdown that is about to vanish.
 fn focus_before_action() -> HWND {
     let own = std::process::id();
     let end = Instant::now() + Duration::from_millis(300);
     loop {
-        // SAFETY: hanya membaca handle jendela foreground dan pid pemiliknya.
+        // SAFETY: only reads the foreground window handle and its owner pid.
         let (fg, pid) = unsafe {
             let fg = GetForegroundWindow();
             let mut pid = 0u32;
@@ -308,12 +308,12 @@ fn spawn_guard(prev: HWND) {
         .spawn();
 }
 
-/// Proses penjaga (`wictop --tray-guard <pid> <hwnd-fokus>`): menunggu proses wictop `pid`. Bila
-/// proses itu berakhir sementara flyout overflow masih terbuka di luar layar, flyout ditutup lewat
-/// chevron dan fokus dikembalikan ke jendela pengguna. Keluar sendiri begitu flyout sudah tidak
-/// tersembunyi (aksi selesai normal), bila flyout tidak pernah muncul dalam 3 s, atau setelah 30 s.
+/// Guard process (`wictop --tray-guard <pid> <focus-hwnd>`): waits on wictop process `pid`. If it ends
+/// while the overflow flyout is still open off screen, closes the flyout with the chevron and returns
+/// focus to the user's window. Exits once the flyout is no longer hidden (action finished normally), if
+/// the flyout never appears within 3 s, or after 30 s.
 pub fn guard(pid: u32, prev: HWND) {
-    // SAFETY: handle proses hanya untuk menunggu; ditutup sebelum keluar.
+    // SAFETY: the process handle is only used to wait; closed before exiting.
     unsafe {
         let Ok(proc) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
             return;
@@ -359,9 +359,9 @@ pub fn guard(pid: u32, prev: HWND) {
     }
 }
 
-/// Flyout overflow terlihat tetapi berada di luar layar (dipindah oleh wictop).
+/// The overflow flyout is visible but off screen (moved by wictop).
 fn hidden_overflow() -> bool {
-    // SAFETY: FindWindowW/IsWindowVisible/GetWindowRect tanpa prasyarat.
+    // SAFETY: FindWindowW/IsWindowVisible/GetWindowRect have no preconditions.
     unsafe {
         let Ok(h) = FindWindowW(OVERFLOW_CLASS, None) else {
             return false;
@@ -373,13 +373,13 @@ fn hidden_overflow() -> bool {
     }
 }
 
-/// Jendela taskbar/flyout milik shell (bukan jendela aplikasi).
+/// A shell taskbar or flyout window (not an app window).
 fn is_shell_tray(hwnd: HWND) -> bool {
     if hwnd.is_invalid() {
         return false;
     }
     let mut buf = [0u16; 64];
-    // SAFETY: buffer lokal.
+    // SAFETY: local buffer.
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
     let class = String::from_utf16_lossy(&buf[..n]);
     matches!(
@@ -388,7 +388,7 @@ fn is_shell_tray(hwnd: HWND) -> bool {
     )
 }
 
-/// Status menu popup aplikasi selama satu aksi klik kanan.
+/// App popup menu status during one right-click action.
 #[derive(Clone, Copy, Default)]
 struct MenuWatch {
     seen: bool,
@@ -399,7 +399,7 @@ thread_local! {
     static MENU: std::cell::Cell<MenuWatch> = const { std::cell::Cell::new(MenuWatch { seen: false, open: 0 }) };
 }
 
-/// Jendela popup tingkat atas milik aplikasi (bukan explorer) yang tampil selama aksi klik kanan.
+/// Top-level popup windows of apps (not explorer) shown during the right-click action.
 #[derive(Default)]
 struct PopupWatch {
     explorer: u32,
@@ -450,7 +450,7 @@ struct Unhook1(HWINEVENTHOOK);
 impl Drop for Unhook1 {
     fn drop(&mut self) {
         if !self.0.is_invalid() {
-            // SAFETY: hook dibuat di thread ini.
+            // SAFETY: the hook is created on this thread.
             unsafe {
                 let _ = UnhookWinEvent(self.0);
             }
@@ -458,9 +458,9 @@ impl Drop for Unhook1 {
     }
 }
 
-/// Menu konteks aplikasi muncul/selesai. Sebagian aplikasi (mis. Tailscale) menaruh menunya di
-/// posisi ikon tray; ikon overflow sedang di luar layar sehingga menu jatuh ke pojok layar. Menu
-/// yang muncul jauh dari kursor dipindah ke posisi kursor (di dalam area kerja monitornya).
+/// App context menu opened or closed. Some apps (e.g. Tailscale) place their menu at the tray icon's
+/// position; an overflow icon is off screen, so the menu lands in a screen corner. A menu that appears
+/// far from the cursor is moved to the cursor (inside that monitor's work area).
 unsafe extern "system" fn on_menu(
     _hook: HWINEVENTHOOK,
     event: u32,
@@ -532,7 +532,7 @@ impl Drop for Unhook {
     fn drop(&mut self) {
         for h in self.0 {
             if !h.is_invalid() {
-                // SAFETY: hook dibuat di thread ini.
+                // SAFETY: the hook is created on this thread.
                 unsafe {
                     let _ = UnhookWinEvent(h);
                 }
@@ -560,9 +560,9 @@ unsafe extern "system" fn on_event(
     }
 }
 
-/// Pindahkan flyout ke luar layar dan ingat posisi aslinya (sekali per pembukaan).
+/// Moves the flyout off screen and remembers its original position (once per opening).
 fn hide_overflow(h: HWND) {
-    // SAFETY: jendela milik explorer; GetWindowRect/SetWindowPos aman untuk HWND apa pun.
+    // SAFETY: explorer's window; GetWindowRect/SetWindowPos are safe for any HWND.
     unsafe {
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_err() || r.left <= OFFSCREEN + 2_000 {
@@ -584,11 +584,11 @@ fn hide_overflow(h: HWND) {
 }
 
 fn overflow_open() -> bool {
-    // SAFETY: FindWindowW/IsWindowVisible tanpa prasyarat.
+    // SAFETY: FindWindowW/IsWindowVisible have no preconditions.
     unsafe { FindWindowW(OVERFLOW_CLASS, None).is_ok_and(|h| IsWindowVisible(h).as_bool()) }
 }
 
-/// Tutup flyout lewat chevron bila masih terlihat, lalu pulihkan posisinya.
+/// Closes the flyout with the chevron if still visible, then restores its position.
 fn close_overflow(chevron: &IUIAutomationElement) {
     if overflow_open() {
         let _ = invoke(chevron);
@@ -600,14 +600,14 @@ fn close_overflow(chevron: &IUIAutomationElement) {
     restore_overflow();
 }
 
-/// Kembalikan flyout yang kita pindahkan ke posisi aslinya (bila jendelanya masih ada dan masih
-/// di luar layar). Aman dipanggil berkali-kali dan dari thread mana pun (juga saat wictop keluar).
+/// Puts the flyout we moved back where it was (if the window still exists and is still off screen).
+/// Safe to call repeatedly and from any thread (also when wictop exits).
 pub fn restore_overflow() {
     let Some((raw, orig)) = MOVED.lock().ok().and_then(|mut s| s.take()) else {
         return;
     };
     let h = HWND(raw as *mut core::ffi::c_void);
-    // SAFETY: lihat hide_overflow.
+    // SAFETY: see hide_overflow.
     unsafe {
         if !IsWindow(Some(h)).as_bool() {
             return;
@@ -627,10 +627,10 @@ pub fn restore_overflow() {
     }
 }
 
-/// Proses pesan (hook WinEvent out-of-context dikirim lewat antrean thread ini).
+/// Pumps messages (out-of-context WinEvent hooks are delivered through this thread's queue).
 fn pump(d: Duration) {
     let end = Instant::now() + d;
-    // SAFETY: loop pesan biasa milik thread ini.
+    // SAFETY: ordinary message loop owned by this thread.
     unsafe {
         loop {
             let mut msg = MSG::default();
@@ -658,8 +658,8 @@ unsafe fn find_item(
         &VARIANT::from(BSTR::from("NotifyItemIcon")),
     )?;
     let all = root.FindAll(TreeScope_Descendants, &cond)?;
-    // Ambil kecocokan terakhir: ikon yang ditinggalkan proses yang mati (belum dibersihkan explorer)
-    // berada sebelum ikon baru aplikasi yang sama, dan aksi pada ikon hantu tidak sampai ke mana pun.
+    // Take the last match: an icon left by a dead process (not yet cleaned up by explorer) sits before
+    // the same app's new icon, and an action on the ghost icon reaches nothing.
     let mut found = None;
     for i in 0..all.Length()? {
         let el = all.GetElement(i)?;
@@ -671,9 +671,9 @@ unsafe fn find_item(
     Ok(found)
 }
 
-/// Daftar nama tombol ikon tray yang saat ini terjangkau tanpa membuka flyout (untuk diagnosis).
+/// Names of the tray icon buttons reachable without opening the flyout (for diagnostics).
 pub fn visible_names() -> Vec<String> {
-    // SAFETY: lihat run().
+    // SAFETY: see run().
     unsafe {
         let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let names = (|| -> windows::core::Result<Vec<String>> {
@@ -698,8 +698,8 @@ pub fn visible_names() -> Vec<String> {
     }
 }
 
-/// Chevron "Show hidden icons": tombol SystemTray.NormalButton ber-AutomationId SystemTrayIcon
-/// (nama tombol dilokalkan, jadi tidak dipakai).
+/// "Show hidden icons" chevron: the SystemTray.NormalButton with AutomationId SystemTrayIcon
+/// (the button name is localized, so it is not used).
 unsafe fn find_chevron(
     uia: &IUIAutomation,
     tray: &IUIAutomationElement,
@@ -720,7 +720,7 @@ unsafe fn find_chevron(
 }
 
 fn invoke(el: &IUIAutomationElement) -> windows::core::Result<()> {
-    // SAFETY: pola Invoke milik elemen ini.
+    // SAFETY: this element's Invoke pattern.
     unsafe {
         el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?
             .Invoke()
@@ -730,7 +730,7 @@ fn invoke(el: &IUIAutomationElement) -> windows::core::Result<()> {
 fn act(el: &IUIAutomationElement, action: Action) -> windows::core::Result<()> {
     match action {
         Action::Left => invoke(el),
-        // SAFETY: IUIAutomationElement3 tersedia sejak Windows 8.1.
+        // SAFETY: IUIAutomationElement3 is available since Windows 8.1.
         Action::Right => unsafe { el.cast::<IUIAutomationElement3>()?.ShowContextMenu() },
     }
 }
@@ -754,7 +754,7 @@ mod tests {
             "Intel® Driver & Support Assistant",
             &h(&["DSATray", "Intel® Driver & Support Assistant Tray"])
         ));
-        // Nilai nyata dari info versi exe (tanpa "®", berakhiran " Tray").
+        // Real value from the exe version info (no "®", ending in " Tray").
         assert!(matches(
             "Intel® Driver & Support Assistant",
             &h(&["DSATray", "Intel Driver & Support Assistant"])

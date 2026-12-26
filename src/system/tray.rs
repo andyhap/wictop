@@ -1,7 +1,7 @@
-//! Daftar aplikasi tray latar belakang secara aman (read-only) untuk Windows 11.
-//! Membaca `HKCU\Control Panel\NotifyIconSettings` dan mencocokkannya dengan proses yang sedang
-//! berjalan lewat `CreateToolhelp32Snapshot`. Tidak pernah menyentuh taskbar bawah atau
-//! menyuntikkan kode ke `explorer.exe`, dan hanya dijalankan saat menu tray dibuka.
+//! Safe, read-only list of background tray apps for Windows 11.
+//! Reads `HKCU\Control Panel\NotifyIconSettings` and matches it against the running processes via
+//! `CreateToolhelp32Snapshot`. Never touches the bottom taskbar or injects code into `explorer.exe`,
+//! and runs only when the tray menu is opened.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -51,27 +51,27 @@ pub struct TrayApp {
     pub exe_name: String,
     pub exe_path: String,
     pub pid: u32,
-    /// Tooltip awal dari registry (bisa kosong).
+    /// Initial tooltip from the registry (may be empty).
     pub tooltip: String,
-    /// ProductName dan FileDescription dari info versi exe (bisa kosong).
+    /// ProductName and FileDescription from the exe version info (may be empty).
     pub product: String,
     pub description: String,
-    /// Ikon terakhir yang dicatat Windows (`IconSnapshot`), sudah di-decode.
+    /// Last icon Windows recorded (`IconSnapshot`), decoded.
     pub icon: Option<TrayIcon>,
 }
 
-/// Piksel ikon tray 32bpp PBGRA berukuran `size`×`size`.
+/// Tray icon pixels, 32bpp PBGRA, `size`×`size`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayIcon {
     pub size: u32,
     pub pixels: std::sync::Arc<[u8]>,
 }
 
-/// Ukuran ikon hasil decode (cukup tajam untuk 18 pt hingga skala 175%).
+/// Decoded icon size (sharp enough for 18 pt up to 175% scaling).
 pub const ICON_PX: u32 = 32;
 
 impl TrayApp {
-    /// Petunjuk untuk mencocokkan tombol ikon di area notifikasi (nama tombol = tooltip saat ini).
+    /// Hints for matching the icon button in the notification area (button name = current tooltip).
     pub fn hints(&self) -> Vec<String> {
         let stem = Path::new(&self.exe_path)
             .file_stem()
@@ -97,7 +97,7 @@ impl TrayApp {
     }
 }
 
-/// True bila proses sistem yang tidak boleh ditampilkan atau ditutup dari menu tray.
+/// True for system processes that must not be listed or closed from the tray menu.
 pub fn is_excluded(exe_lower: &str) -> bool {
     matches!(
         exe_lower,
@@ -117,7 +117,7 @@ pub fn is_excluded(exe_lower: &str) -> bool {
     )
 }
 
-/// Ambil nama ramah aplikasi dari tooltip atau nama file exe.
+/// Friendly app name from the tooltip or the exe file name.
 pub fn display_name(tooltip: &str, exe_path: &str) -> String {
     let tip = tooltip.lines().next().unwrap_or("").trim();
     if !tip.is_empty() {
@@ -130,9 +130,9 @@ pub fn display_name(tooltip: &str, exe_path: &str) -> String {
         .to_string()
 }
 
-/// Nama tampilan: tooltip yang dirapikan (tanpa status " - …"/": …" dan nomor versi di ujung, yang
-/// di registry bisa basi), lalu nama produk exe (kecuali nama generik OS), lalu deskripsi exe tanpa
-/// akhiran " Tray", lalu nama file.
+/// Display name: the tidied tooltip (without the " - …"/": …" status and trailing version number, which
+/// can be stale in the registry), else the exe product name (unless it is a generic OS name), else the exe
+/// description without a " Tray" suffix, else the file name.
 pub fn friendly_name(tooltip: &str, description: &str, product: &str, exe_path: &str) -> String {
     let tooltip = strip_marks(tooltip);
     let tip = tooltip.lines().next().unwrap_or("").trim();
@@ -161,7 +161,7 @@ pub fn friendly_name(tooltip: &str, description: &str, product: &str, exe_path: 
     }
 }
 
-/// "Vanguard Tray" → "Vanguard": akhiran itu menamai prosesnya, bukan aplikasinya.
+/// "Vanguard Tray" → "Vanguard": the suffix names the process, not the app.
 fn strip_tray(s: &str) -> &str {
     match s.len().checked_sub(5) {
         Some(cut) if s.is_char_boundary(cut) && s[cut..].eq_ignore_ascii_case(" tray") => {
@@ -171,16 +171,16 @@ fn strip_tray(s: &str) -> &str {
     }
 }
 
-/// Buang tanda arah teks (U+200E/U+200F, U+202A–U+202E) yang kadang ada di tooltip registry.
+/// Strips text direction marks (U+200E/U+200F, U+202A–U+202E) sometimes found in registry tooltips.
 fn strip_marks(s: &str) -> String {
     s.chars()
         .filter(|c| !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'))
         .collect()
 }
 
-/// Path exe yang bisa dibuka. Registry menyimpan sebagian path dengan awalan GUID known folder
-/// (`{6D809377-…}\\Riot Vanguard\\vgtray.exe`) yang tidak dipahami API berkas; pakai path citra
-/// proses yang sedang berjalan sebagai gantinya.
+/// An openable exe path. The registry stores some paths with a known folder GUID prefix
+/// (`{6D809377-…}\\Riot Vanguard\\vgtray.exe`) that file APIs don't understand; use the running
+/// process's image path instead.
 fn resolve_exe(raw: &str, pid: u32) -> String {
     if Path::new(raw).is_file() {
         return raw.to_string();
@@ -190,14 +190,14 @@ fn resolve_exe(raw: &str, pid: u32) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
-/// `{GUID}\\sisa\\path` → path known folder + sisa (proses sistem yang tidak bisa dibuka citranya).
+/// `{GUID}\\rest\\of\\path` → known folder path + rest (system processes whose image cannot be opened).
 fn expand_known_folder(raw: &str) -> Option<String> {
     let close = raw.find('}')?;
     if !raw.starts_with('{') {
         return None;
     }
     let id = windows::core::GUID::try_from(&raw[1..close]).ok()?;
-    // SAFETY: string hasil dibebaskan dengan CoTaskMemFree.
+    // SAFETY: the result string is freed with CoTaskMemFree.
     let base = unsafe {
         let p = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
         let s = p.to_string().ok();
@@ -209,7 +209,7 @@ fn expand_known_folder(raw: &str) -> Option<String> {
 }
 
 fn process_image(pid: u32) -> Option<String> {
-    // SAFETY: handle proses ditutup sebelum kembali; buffer lokal.
+    // SAFETY: the process handle is closed before returning; local buffer.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
@@ -226,10 +226,10 @@ fn process_image(pid: u32) -> Option<String> {
     }
 }
 
-/// ProductName dan FileDescription dari resource versi exe (hanya dibaca).
+/// ProductName and FileDescription from the exe version resource (read only).
 fn version_strings(exe: &str) -> (String, String) {
     let path = HSTRING::from(exe);
-    // SAFETY: buffer seukuran yang diminta; pointer hasil VerQueryValueW menunjuk ke dalam buffer.
+    // SAFETY: buffer of the requested size; the VerQueryValueW result points into it.
     unsafe {
         let size = GetFileVersionInfoSizeW(&path, None);
         if size == 0 {
@@ -274,14 +274,14 @@ fn version_strings(exe: &str) -> (String, String) {
     }
 }
 
-/// Kembalikan daftar aplikasi tray yang sedang berjalan saat ini (diurutkan alfabetis).
+/// Currently running tray apps, sorted alphabetically.
 pub fn running_tray_apps() -> Vec<TrayApp> {
     let running = running_processes();
     if running.is_empty() {
         return Vec::new();
     }
     let mut by_exe: HashMap<String, TrayApp> = HashMap::new();
-    // SAFETY: baca registry HKCU read-only.
+    // SAFETY: read-only HKCU registry read.
     unsafe {
         let mut root = HKEY::default();
         if RegOpenKeyExW(
@@ -358,15 +358,15 @@ pub fn running_tray_apps() -> Vec<TrayApp> {
 
     let mut out: Vec<TrayApp> = by_exe.into_values().collect();
     out.sort_by_key(|a| a.name.to_lowercase());
-    // Beberapa exe berbagi satu ikon bernama sama (mis. dua proses NVIDIA): tampilkan sekali.
+    // Several exes sharing one same-named icon (e.g. two NVIDIA processes): show it once.
     out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
     out
 }
 
-/// Fokuskan jendela utama aplikasi tray bila ada; jika tersembunyi di tray, luncurkan exe-nya.
+/// Focuses the tray app's main window if it has one; if it is hidden in the tray, launches its exe.
 pub fn activate(app: &TrayApp) {
     if let Some(hwnd) = find_app_window(app.pid) {
-        // SAFETY: jendela milik proses lain; ShowWindow/SetForegroundWindow aman dipanggil.
+        // SAFETY: another process's window; ShowWindow/SetForegroundWindow are safe to call.
         unsafe {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -378,10 +378,10 @@ pub fn activate(app: &TrayApp) {
     }
 }
 
-/// Kirim `WM_CLOSE` ke jendela atas milik proses ini (penutupan sopan, bukan paksa).
+/// Posts `WM_CLOSE` to this process's top-level windows (a polite close, not a kill).
 pub fn quit(pid: u32) {
     if let Some(hwnd) = find_app_window(pid) {
-        // SAFETY: kirim WM_CLOSE standar.
+        // SAFETY: standard WM_CLOSE post.
         unsafe {
             let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
@@ -407,19 +407,19 @@ fn find_app_window(target_pid: u32) -> Option<HWND> {
         pid: target_pid,
         found: None,
     };
-    // SAFETY: pointer ke struct lokal hidup selama EnumWindows.
+    // SAFETY: the pointer to the local struct lives for the EnumWindows call.
     unsafe {
         let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
     }
     ctx.found
 }
 
-/// Proses yang berjalan di session login pengguna ini (nama exe huruf kecil → pid).
-/// Service Windows (session 0, mis. `OfficeClickToRun.exe`) sengaja diabaikan: ia selalu jalan
-/// walau ikon trayinya sudah lama tidak ada, dan entri registry lamanya akan tampak "aktif".
+/// Processes running in this user's login session (lowercase exe name → pid).
+/// Windows services (session 0, e.g. `OfficeClickToRun.exe`) are deliberately ignored: they keep running
+/// long after their tray icon is gone, so their old registry entries would look "active".
 fn running_processes() -> HashMap<String, u32> {
     let mut procs: Vec<(String, u32, Option<u32>)> = Vec::new();
-    // SAFETY: snapshot proses Win32 standar; handle ditutup sebelum kembali.
+    // SAFETY: standard Win32 process snapshot; the handle is closed before returning.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return HashMap::new();
@@ -448,10 +448,10 @@ fn running_processes() -> HashMap<String, u32> {
     pick_session_processes(procs, mine)
 }
 
-/// Session id sebuah proses, atau `None` bila tidak bisa dibaca.
+/// Session id of a process, or `None` if it cannot be read.
 fn session_of(pid: u32) -> Option<u32> {
     let mut session = 0u32;
-    // SAFETY: hanya membaca session id dari pid; tidak memerlukan handle proses.
+    // SAFETY: only reads the session id from the pid; no process handle needed.
     unsafe {
         ProcessIdToSessionId(pid, &mut session)
             .ok()
@@ -459,8 +459,8 @@ fn session_of(pid: u32) -> Option<u32> {
     }
 }
 
-/// Ambil proses yang berada di session `mine`. Bila session sendiri tidak diketahui, filter
-/// dilewati (perilaku lama) agar daftar tidak kosong total. Pid pertama per nama yang dipakai.
+/// Takes the processes in session `mine`. If our own session is unknown, the filter is skipped so the
+/// list is not completely empty. The first pid per name wins.
 fn pick_session_processes(
     procs: impl IntoIterator<Item = (String, u32, Option<u32>)>,
     mine: Option<u32>,
@@ -477,7 +477,7 @@ fn pick_session_processes(
 
 fn read_reg_binary(hkey: HKEY, value: PCWSTR) -> Option<Vec<u8>> {
     let mut bytes = 0u32;
-    // SAFETY: query ukuran lalu baca nilai biner dari registry (read-only).
+    // SAFETY: queries the size, then reads the binary registry value (read-only).
     unsafe {
         if RegGetValueW(
             hkey,
@@ -511,9 +511,9 @@ fn read_reg_binary(hkey: HKEY, value: PCWSTR) -> Option<Vec<u8>> {
     }
 }
 
-/// Decode `IconSnapshot` (PNG) ke PBGRA `ICON_PX`×`ICON_PX` dengan WIC.
+/// Decodes `IconSnapshot` (PNG) to `ICON_PX`×`ICON_PX` PBGRA with WIC.
 fn decode_icon(png: &[u8]) -> Option<TrayIcon> {
-    // SAFETY: objek WIC lokal; buffer `png` hidup selama decode; COM sudah aktif di thread UI.
+    // SAFETY: local WIC objects; the `png` buffer lives during decoding; COM is active on the UI thread.
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -523,10 +523,10 @@ fn decode_icon(png: &[u8]) -> Option<TrayIcon> {
     }
 }
 
-/// Decode gambar apa pun dari `IStream` ke PBGRA `px`×`px` (dipakai juga untuk logo aplikasi
-/// pengirim notifikasi). Panggil di thread yang COM-nya sudah aktif.
+/// Decodes any image from an `IStream` to `px`×`px` PBGRA (also used for notification sender app logos).
+/// Call on a thread where COM is active.
 pub fn decode_istream(stream: &IStream, px: u32) -> Option<TrayIcon> {
-    // SAFETY: objek WIC lokal.
+    // SAFETY: local WIC objects.
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -542,11 +542,11 @@ unsafe fn decode_with(wic: &IWICImagingFactory, stream: &IStream, px: u32) -> Op
     scale_source(wic, &frame, px)
 }
 
-/// Ikon aplikasi dari shell (`shell:AppsFolder\<AppUserModelId>`), untuk aplikasi Win32 maupun
-/// paket. Ikon saja (tanpa pelat), sehingga logo paket tidak tampak kecil di tengah bingkai kosong.
+/// App icon from the shell (`shell:AppsFolder\<AppUserModelId>`), for Win32 and packaged apps. Icon only
+/// (no plate), so a package logo does not look tiny inside an empty frame.
 pub fn shell_app_icon(aumid: &str, px: u32) -> Option<TrayIcon> {
     let path = HSTRING::from(format!("shell:AppsFolder\\{aumid}"));
-    // SAFETY: COM sudah aktif di thread pemanggil; HBITMAP dihapus setelah disalin oleh WIC.
+    // SAFETY: COM is active on the calling thread; the HBITMAP is deleted after WIC copies it.
     unsafe {
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&path, None).ok()?;
         let hbm = factory
@@ -603,7 +603,7 @@ unsafe fn scale_source(
 
 fn read_reg_sz(hkey: HKEY, value: PCWSTR) -> Option<String> {
     let mut bytes = 0u32;
-    // SAFETY: query ukuran lalu baca string UTF-16 dari registry.
+    // SAFETY: queries the size, then reads a UTF-16 string from the registry.
     unsafe {
         if RegGetValueW(
             hkey,

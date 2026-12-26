@@ -1,5 +1,5 @@
-//! Pengurai JSON minimal untuk satu baris log (tanpa crate tambahan). Hanya yang dibutuhkan pembaca
-//! log: objek, larik, string (dengan escape), angka, bool, null. Kedalaman dibatasi.
+//! Minimal JSON parser for one log line, with no extra crate. Covers only what the log reader needs:
+//! objects, arrays, strings (with escapes), numbers, booleans and null. Depth is limited.
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -39,7 +39,7 @@ impl Json {
         }
     }
 
-    /// Bilangan bulat tak negatif (pecahan dibuang).
+    /// Non-negative integer (fraction dropped).
     pub fn as_u64(&self) -> Option<u64> {
         self.as_f64()
             .filter(|n| *n >= 0.0 && n.is_finite())
@@ -51,7 +51,7 @@ impl Json {
     }
 }
 
-/// Urai satu dokumen JSON utuh; None bila rusak atau ada sisa selain spasi.
+/// Parses one whole JSON document; None if it is malformed or has anything but whitespace left over.
 pub fn parse(text: &str) -> Option<Json> {
     let mut p = Parser {
         b: text.as_bytes(),

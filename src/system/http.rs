@@ -1,5 +1,5 @@
-//! Klien HTTPS GET sangat ringan di atas WinHTTP bawaan Windows (tanpa dependensi eksternal).
-//! Hanya dipanggil dari thread pekerja saat fitur daring (Cuaca / lirik daring) diaktifkan.
+//! Very light HTTPS GET client over the WinHTTP built into Windows (no external dependency).
+//! Called only from worker threads while an online feature (Weather / online lyrics) is enabled.
 
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Networking::WinHttp::{
@@ -13,13 +13,13 @@ use windows::Win32::Networking::WinHttp::{
 
 const MAX_BODY: usize = 256 * 1024;
 
-/// Kirim permintaan HTTPS GET ke `host` dan `path` (mis. `"/v1/forecast?..."`).
-/// Mengembalikan `Some(body)` hanya untuk status HTTP 200.
+/// Sends an HTTPS GET to `host` and `path` (e.g. `"/v1/forecast?..."`).
+/// Returns `Some(body)` only for HTTP status 200.
 pub fn https_get(host: &str, path: &str) -> Option<String> {
     get(host, path, true, (5000, 5000, 8000, 8000))
 }
 
-/// GET HTTP polos (port 80) dengan timeout pendek (ms): hanya untuk pemeriksaan portal tawanan.
+/// Plain HTTP GET (port 80) with a short timeout (ms): only for the captive portal check.
 pub fn http_get_short(host: &str, path: &str, timeout_ms: i32) -> Option<String> {
     get(
         host,
@@ -38,16 +38,16 @@ fn get(host: &str, path: &str, secure: bool, timeouts: (i32, i32, i32, i32)) -> 
     }
 }
 
-/// Hasil GET HTTPS dengan kode status: `body` hanya terisi untuk status 200.
+/// HTTPS GET result with status code: `body` is filled only for status 200.
 pub struct Reply {
     pub status: u32,
     pub body: Option<String>,
 }
 
-/// GET HTTPS dengan `User-Agent` dan header tambahan (UTF-16, "Nama: nilai\r\n..."; boleh membawa
-/// rahasia, jadi pemanggil yang menolkannya). Sertifikat server SELALU divalidasi (bendera
-/// keamanan WinHTTP tidak pernah dilonggarkan) dan pengalihan (redirect) tidak diikuti, supaya
-/// header tidak ikut terkirim ke host lain. Timeout 5/5/10/10 dtk, isi maksimal 256 KB.
+/// HTTPS GET with `User-Agent` and extra headers (UTF-16, "Name: value\r\n..."; may carry secrets, so
+/// the caller zeroes them). The server certificate is ALWAYS validated (WinHTTP security flags are never
+/// relaxed) and redirects are not followed, so headers never reach another host.
+/// Timeouts 5/5/10/10 s, body capped at 256 KB.
 pub fn https_get_with_headers(
     host: &str,
     path: &str,
@@ -71,16 +71,16 @@ pub fn https_get_with_headers(
     })
 }
 
-/// Hasil GET unduhan: status, alamat `Location` (untuk 301/302/303/307/308) dan isi biner (hanya 200).
+/// Download GET result: status, `Location` (for 301/302/303/307/308) and binary body (200 only).
 pub struct Download {
     pub status: u32,
     pub location: Option<String>,
     pub body: Vec<u8>,
 }
 
-/// GET HTTPS untuk berkas besar (sampai `max_body` byte, timeout terima 30 dtk per bacaan). Seperti
-/// `https_get_with_headers`: sertifikat selalu divalidasi dan redirect TIDAK diikuti; pemanggil membaca
-/// `location`, memeriksa host-nya, lalu meminta lagi TANPA header rahasia. `headers` kosong boleh.
+/// HTTPS GET for large files (up to `max_body` bytes, 30 s receive timeout per read). Like
+/// `https_get_with_headers`: the certificate is always validated and redirects are NOT followed; the caller
+/// reads `location`, checks its host, then requests again WITHOUT secret headers. `headers` may be empty.
 pub fn https_download(
     host: &str,
     path: &str,
@@ -110,8 +110,8 @@ struct Raw {
     body: Vec<u8>,
 }
 
-/// Inti permintaan: `None` = tak ada respons (jaringan/TLS gagal); selain itu (status, isi) dengan isi
-/// hanya dibaca untuk status 200. `headers` = Some berarti permintaan beridentitas: redirect dimatikan.
+/// Core request: `None` = no response (network/TLS failure); otherwise (status, body), the body read only
+/// for status 200. `headers` = Some means a request carrying identity: redirects are disabled.
 fn fetch(
     host: &str,
     path: &str,
@@ -124,7 +124,7 @@ fn fetch(
     let host_w = HSTRING::from(host);
     let path_w = HSTRING::from(path);
     let agent = HSTRING::from(user_agent);
-    // SAFETY: semua handle WinHTTP ditutup sebelum fungsi kembali.
+    // SAFETY: all WinHTTP handles are closed before the function returns.
     unsafe {
         let session = WinHttpOpen(
             &agent,
@@ -248,7 +248,7 @@ fn fetch(
     }
 }
 
-/// Encode komponen query URL sederhana (UTF-8 percent-encoding).
+/// Simple URL query component encoding (UTF-8 percent-encoding).
 pub fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {

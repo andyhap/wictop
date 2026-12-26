@@ -1,8 +1,8 @@
-//! Model Wi-Fi murni (tanpa Windows): keamanan jaringan, daftar (dedupe + urutan), sinyal ke bar,
-//! pembuat profil XML, validasi password, pemetaan reason code, dan mesin keadaan koneksi.
-//! Semua diuji tanpa desktop. Password/SSID tidak pernah dicatat ke log.
+//! Pure Wi-Fi model (no Windows): network security, the list (dedupe + order), signal to bars, profile
+//! XML builder, password validation, reason code mapping and the connection state machine.
+//! All testable without a desktop. Passwords and SSIDs are never logged.
 
-/// Jenis keamanan jaringan yang dikenali UI.
+/// Security types the UI recognizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Security {
     Open,
@@ -10,30 +10,30 @@ pub enum Security {
     Wpa2Psk,
     /// WPA3-Personal (SAE).
     Wpa3Sae,
-    /// 802.1X (WPA/WPA2/WPA3-Enterprise): diserahkan ke Pengaturan Windows.
+    /// 802.1X (WPA/WPA2/WPA3-Enterprise): handed off to Windows Settings.
     Enterprise,
-    /// WEP, WPA-PSK lama, OWE, dll.: diserahkan ke Pengaturan Windows.
+    /// WEP, legacy WPA-PSK, OWE, etc.: handed off to Windows Settings.
     Unsupported,
 }
 
 impl Security {
-    /// Pakai gembok.
+    /// Shows a lock.
     pub fn locked(self) -> bool {
         self != Security::Open
     }
 
-    /// Bisa disambung sendiri oleh aplikasi ini (profil dibuat di sini).
+    /// This app can connect to it itself (the profile is created here).
     pub fn supported(self) -> bool {
         matches!(self, Security::Open | Security::Wpa2Psk | Security::Wpa3Sae)
     }
 
-    /// Butuh password.
+    /// Needs a password.
     pub fn needs_password(self) -> bool {
         matches!(self, Security::Wpa2Psk | Security::Wpa3Sae)
     }
 }
 
-/// Dari nilai DOT11_AUTH_ALGORITHM dan DOT11_CIPHER_ALGORITHM bawaan jaringan.
+/// From the network's default DOT11_AUTH_ALGORITHM and DOT11_CIPHER_ALGORITHM values.
 pub fn security_of(auth: i32, cipher: i32) -> Security {
     const WEP: [i32; 3] = [0x01, 0x05, 0x101];
     match auth {
@@ -47,28 +47,28 @@ pub fn security_of(auth: i32, cipher: i32) -> Security {
     }
 }
 
-/// Satu jaringan hasil WlanGetAvailableNetworkList (sebelum digabung per SSID).
+/// One network from WlanGetAvailableNetworkList (before merging by SSID).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetEntry {
-    /// Byte SSID mentah (maks 32).
+    /// Raw SSID bytes (max 32).
     pub ssid_raw: Vec<u8>,
     pub signal: u32,
     pub security: Security,
-    /// Punya profil tersimpan.
+    /// Has a saved profile.
     pub known: bool,
     pub connected: bool,
-    /// Nama profil tersimpan (bila ada).
+    /// Saved profile name (if any).
     pub profile: Option<String>,
 }
 
 impl NetEntry {
-    /// Nama tampilan (UTF-8, ganti byte tak valid).
+    /// Display name (UTF-8, invalid bytes replaced).
     pub fn name(&self) -> String {
         String::from_utf8_lossy(&self.ssid_raw).trim().to_string()
     }
 }
 
-/// Jumlah bar sinyal 1..=4 dari kualitas 0..=100.
+/// Signal bars 1..=4 from quality 0..=100.
 pub fn bars(signal: u32) -> u8 {
     match signal {
         0..=25 => 1,
@@ -78,8 +78,8 @@ pub fn bars(signal: u32) -> u8 {
     }
 }
 
-/// Preferensi saat satu SSID punya beberapa entri keamanan: jaringan transisi WPA2/WPA3 memakai
-/// WPA2-PSK; SAE hanya bila itulah satu-satunya yang diiklankan.
+/// Preference when one SSID has several security entries: WPA2/WPA3 transition networks use
+/// WPA2-PSK; SAE only when it is the sole one advertised.
 fn security_rank(s: Security) -> u8 {
     match s {
         Security::Wpa2Psk => 5,
@@ -90,8 +90,8 @@ fn security_rank(s: Security) -> u8 {
     }
 }
 
-/// Satukan per SSID (sinyal terkuat), buang SSID kosong, lalu urutkan: tersambung, dikenal, lainnya
-/// menurut sinyal (lalu nama).
+/// Merges by SSID (strongest signal), drops empty SSIDs, then sorts: connected, known, others
+/// by signal (then name).
 pub fn dedupe_sort(list: Vec<NetEntry>) -> Vec<NetEntry> {
     let mut out: Vec<NetEntry> = Vec::new();
     for e in list {
@@ -122,10 +122,9 @@ pub fn dedupe_sort(list: Vec<NetEntry>) -> Vec<NetEntry> {
     out
 }
 
-/// Berapa baris "Other Networks" terlihat sebelum "More Networks".
+/// Number of "Other Networks" rows shown before "More Networks".
 pub const MAX_VISIBLE_OTHER: usize = 8;
 
-// ---------------------------------------------------------------------------------------------
 // Password
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +146,7 @@ impl PwError {
     }
 }
 
-/// WPA2: 8-63 karakter ASCII cetak, atau tepat 64 heksadesimal. SAE: 1-128 karakter.
+/// WPA2: 8-63 printable ASCII characters, or exactly 64 hex digits. SAE: 1-128 characters.
 pub fn validate_password(security: Security, pw: &str) -> Result<(), PwError> {
     if pw.is_empty() {
         return Err(PwError::Empty);
@@ -183,8 +182,7 @@ pub fn validate_password(security: Security, pw: &str) -> Result<(), PwError> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Profil XML
+// Profile XML
 
 fn escape_xml(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
@@ -195,7 +193,7 @@ fn escape_xml(s: &str) -> String {
             '>' => o.push_str("&gt;"),
             '"' => o.push_str("&quot;"),
             '\'' => o.push_str("&apos;"),
-            // Karakter kontrol tidak sah di XML 1.0.
+            // Control characters are not legal in XML 1.0.
             c if (c as u32) < 0x20 => {}
             c => o.push(c),
         }
@@ -207,7 +205,7 @@ fn hex_upper(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02X}")).collect()
 }
 
-/// Nama profil: SSID apa adanya bila ASCII cetak, selain itu heksadesimal.
+/// Profile name: the SSID as is if printable ASCII, otherwise hex.
 pub fn profile_name(ssid_raw: &[u8]) -> String {
     if ssid_raw.iter().all(|&b| (0x20..=0x7E).contains(&b)) {
         String::from_utf8_lossy(ssid_raw).into_owned()
@@ -216,8 +214,8 @@ pub fn profile_name(ssid_raw: &[u8]) -> String {
     }
 }
 
-/// Profil WLAN per-pengguna. `None` untuk keamanan yang tak dibuat di sini. Hasil mengandung
-/// passphrase: timpa dengan `zeroize` setelah dipakai.
+/// Per-user WLAN profile. `None` for security types not built here. The result contains the
+/// passphrase: overwrite it with `zeroize` after use.
 pub fn profile_xml(
     ssid_raw: &[u8],
     security: Security,
@@ -257,9 +255,9 @@ pub fn profile_xml(
     Some(x)
 }
 
-/// Timpa isi string dengan nol (volatile, tidak dibuang optimizer) lalu kosongkan.
+/// Overwrites the string with zeros (volatile, not optimized away), then clears it.
 pub fn zeroize(s: &mut String) {
-    // SAFETY: menulis byte 0 (UTF-8 sah) ke buffer milik sendiri.
+    // SAFETY: writes 0 bytes (valid UTF-8) into our own buffer.
     unsafe {
         for b in s.as_bytes_mut() {
             std::ptr::write_volatile(b, 0);
@@ -270,17 +268,16 @@ pub fn zeroize(s: &mut String) {
 
 pub fn zeroize_wide(v: &mut [u16]) {
     for w in v {
-        // SAFETY: referensi valid.
+        // SAFETY: valid reference.
         unsafe { std::ptr::write_volatile(w, 0) };
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Reason code dan koneksi
+// Reason codes and connecting
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// Password salah / autentikasi gagal.
+    /// Wrong password / authentication failed.
     Auth,
     OutOfRange,
     Other,
@@ -297,9 +294,9 @@ impl Failure {
     }
 }
 
-/// Pemetaan reason code WLAN (WLAN_REASON_CODE_*).
+/// Maps WLAN reason codes (WLAN_REASON_CODE_*).
 pub fn failure_of(reason: u32) -> Failure {
-    // Nilai dari wlanapi.h (sama dengan konstanta crate windows).
+    // Values from wlanapi.h (same as the windows crate constants).
     const PSK_MISMATCH: u32 = 294_932;
     const NETWORK_NOT_AVAILABLE: u32 = 163_851;
     const NO_AUTO_CONNECTION: u32 = 163_841;
@@ -318,13 +315,13 @@ pub fn failure_of(reason: u32) -> Failure {
     }
 }
 
-/// Hapus profil bila koneksi gagal karena autentikasi DAN profil itu baru dibuat oleh percobaan ini,
-/// supaya password salah tidak menempel.
+/// Delete the profile if the connection failed on authentication AND this attempt created it,
+/// so a wrong password does not stick.
 pub fn delete_profile_after(fresh_profile: bool, failure: Failure) -> bool {
     fresh_profile && failure == Failure::Auth
 }
 
-/// Batas waktu koneksi.
+/// Connection timeout.
 pub const CONNECT_TIMEOUT_MS: u64 = 20_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -336,11 +333,11 @@ pub enum Phase {
     Cancelled,
 }
 
-/// Aksi yang diminta mesin keadaan setelah suatu masukan.
+/// Action the state machine asks for after an input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     None,
-    /// Hapus profil yang baru dibuat percobaan ini.
+    /// Delete the profile this attempt just created.
     DeleteProfile,
 }
 
@@ -377,8 +374,8 @@ impl Conn {
         self.phase == Phase::Connecting
     }
 
-    /// Notifikasi connection_complete (reason 0 = sukses) atau connection_attempt_fail.
-    /// Diabaikan bila tidak sedang menyambung atau SSID-nya lain.
+    /// connection_complete (reason 0 = success) or connection_attempt_fail notification.
+    /// Ignored when not connecting or when the SSID differs.
     pub fn on_result(&mut self, ssid_raw: &[u8], reason: u32, attempt_failed: bool) -> Act {
         if !self.connecting() || (!ssid_raw.is_empty() && ssid_raw != self.ssid_raw.as_slice()) {
             return Act::None;
@@ -401,10 +398,10 @@ impl Conn {
         }
     }
 
-    /// Periksa batas waktu.
+    /// Checks the timeout.
     pub fn tick(&mut self, now: u64) -> Act {
         if self.connecting() && now.saturating_sub(self.started) >= CONNECT_TIMEOUT_MS {
-            // Timeout tanpa kejelasan penyebab: untuk profil baru, hapus supaya tidak menempel.
+            // Timeout with no clear cause: delete a new profile so it does not stick.
             self.phase = Phase::Failed(Failure::Timeout);
             if self.fresh_profile {
                 self.fresh_profile = false;
@@ -414,7 +411,7 @@ impl Conn {
         Act::None
     }
 
-    /// Dibatalkan pengguna (panel/mode ditutup): hasil berikutnya diabaikan.
+    /// Cancelled by the user (panel or mode closed): later results are ignored.
     pub fn cancel(&mut self) {
         if self.connecting() {
             self.phase = Phase::Cancelled;
@@ -422,12 +419,12 @@ impl Conn {
     }
 }
 
-/// Jeda sebelum panel Wi-Fi menutup sendiri setelah tersambung (supaya status "Connected" sempat terlihat).
+/// Delay before the Wi-Fi panel closes itself after connecting (so "Connected" is visible).
 pub const AUTO_CLOSE_MS: u64 = 700;
 
-/// Jadwalkan tutup otomatis? Hanya pada transisi menyambung -> tersambung (SSID yang sama sudah
-/// dijamin `Conn::on_result`), bukan bila pengguna sedang mengisi form lain (`busy`) atau jaringan
-/// terbuka (hasil cek captive portal mungkin perlu dibaca).
+/// Schedule the auto-close? Only on the connecting -> connected transition (the same SSID is already
+/// guaranteed by `Conn::on_result`), not when the user is filling another form (`busy`) or the network is
+/// open (the captive portal check result may need reading).
 pub fn should_schedule_close(
     before: &Phase,
     after: &Phase,
@@ -437,13 +434,13 @@ pub fn should_schedule_close(
     *before == Phase::Connecting && *after == Phase::Success && !busy && !open_network
 }
 
-/// Langkah saat jadwal tutup diperiksa.
+/// Outcome of checking the close schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AutoClose {
-    /// Belum waktunya (atau tidak ada jadwal).
+    /// Not yet time (or nothing scheduled).
     Wait,
     Close,
-    /// Pengguna mulai berinteraksi: batalkan.
+    /// The user started interacting: cancel.
     Cancel,
 }
 
@@ -456,12 +453,12 @@ pub fn auto_close(due: Option<u64>, now: u64, busy: bool) -> AutoClose {
     }
 }
 
-/// Tahap awal profil yang gagal karena password: tawarkan memasukkan password baru.
+/// A profile's first stage failed on the password: offer to enter a new one.
 pub fn offer_new_password(had_profile: bool, failure: Failure) -> bool {
     had_profile && failure == Failure::Auth
 }
 
-/// Isi captive-portal check yang menandakan internet bebas.
+/// Captive portal check body that means the internet is open.
 pub fn captive_ok(body: &str) -> bool {
     body.trim() == "Microsoft Connect Test"
 }
@@ -569,7 +566,7 @@ mod tests {
         assert_eq!(names, ["Mine", "Home", "Office", "Cafe"]);
         let home = &out[1];
         assert_eq!(home.signal, 80);
-        // Transisi WPA2/WPA3: pakai WPA2-PSK.
+        // WPA2/WPA3 transition: use WPA2-PSK.
         assert_eq!(home.security, Security::Wpa2Psk);
         assert_eq!(out[3].signal, 70);
     }
@@ -664,7 +661,7 @@ mod tests {
         let cap = s.capacity();
         zeroize(&mut s);
         assert!(s.is_empty());
-        // SAFETY: buffer belum dibebaskan (string masih hidup); hanya membaca byte yang ditimpa.
+        // SAFETY: the buffer is not freed yet (the string is alive); only reads the overwritten bytes.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, cap.min(14)) };
         assert!(bytes.iter().all(|&b| b == 0));
         let mut w = [1u16, 2, 3];
@@ -706,19 +703,19 @@ mod tests {
         assert_eq!(c.phase, Phase::Idle);
         c.start(b"Home".to_vec(), true, 100);
         assert!(c.connecting());
-        // SSID lain diabaikan.
+        // Another SSID is ignored.
         assert_eq!(c.on_result(b"Other", 0, false), Act::None);
         assert!(c.connecting());
         assert_eq!(c.on_result(b"Home", 0, false), Act::None);
         assert_eq!(c.phase, Phase::Success);
-        // Hasil setelah selesai diabaikan.
+        // Results after completion are ignored.
         assert_eq!(c.on_result(b"Home", 294_932, true), Act::None);
         assert_eq!(c.phase, Phase::Success);
 
         c.start(b"Home".to_vec(), true, 0);
         assert_eq!(c.on_result(b"Home", 294_932, true), Act::DeleteProfile);
         assert_eq!(c.phase, Phase::Failed(Failure::Auth));
-        // Hanya sekali.
+        // Only once.
         assert!(!c.fresh_profile);
 
         c.start(b"Home".to_vec(), false, 0);
@@ -749,7 +746,7 @@ mod tests {
         assert_eq!(c.phase, Phase::Cancelled);
         assert_eq!(c.on_result(b"Home", 0, false), Act::None);
         assert_eq!(c.phase, Phase::Cancelled);
-        // Idle tak berubah oleh cancel.
+        // Idle is unaffected by cancel.
         let mut i = Conn::default();
         i.cancel();
         assert_eq!(i.phase, Phase::Idle);

@@ -1,5 +1,5 @@
-//! Mode Pesawat: matikan semua radio (Windows.Devices.Radios) dan nyalakan kembali yang tadinya
-//! menyala. Keputusan murni ada di `plan`/`is_on`; pekerja WinRT berjalan di thread sendiri.
+//! Airplane Mode: turns off all radios (Windows.Devices.Radios) and turns back on the ones that were
+//! on. The pure decisions are in `plan`/`is_on`; the WinRT worker runs on its own thread.
 
 use std::sync::Mutex;
 
@@ -8,24 +8,24 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 use super::Notify;
 
-/// Kunci jenis radio (nilai `RadioKind`): Wi-Fi dan Bluetooth dinyalakan bila tak ada ingatan.
+/// Radio kind keys (`RadioKind` values): Wi-Fi and Bluetooth are turned on when nothing is remembered.
 const WIFI: i32 = 1;
 const BLUETOOTH: i32 = 3;
 
-/// Jenis radio yang menyala sebelum Mode Pesawat dinyalakan (hanya di memori proses).
+/// Radio kinds that were on before Airplane Mode was enabled (process memory only).
 static REMEMBERED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
-/// (jenis, menyala) satu radio.
+/// (kind, on) for one radio.
 pub type RadioFlag = (i32, bool);
 
-/// Mode Pesawat aktif = ada radio dan tak satu pun menyala. Tanpa radio: None (tidak tersedia).
+/// Airplane Mode is active = there are radios and none is on. No radios: None (unavailable).
 pub fn is_on(radios: &[RadioFlag]) -> Option<bool> {
     (!radios.is_empty()).then(|| radios.iter().all(|(_, on)| !on))
 }
 
-/// Target keadaan tiap radio: (indeks, menyala). `on` = nyalakan Mode Pesawat (matikan semua).
-/// Mematikan: hanya radio yang menyala. Menyalakan kembali: yang diingat; tanpa ingatan atau tak
-/// satu pun yang cocok, Wi-Fi dan Bluetooth.
+/// Target state per radio: (index, on). `on` = enable Airplane Mode (turn everything off).
+/// Enabling: only radios that are on. Disabling: the remembered ones; with no memory or no match,
+/// Wi-Fi and Bluetooth.
 pub fn plan(airplane: bool, radios: &[RadioFlag], remembered: &[i32]) -> Vec<(usize, bool)> {
     if airplane {
         return radios
@@ -48,7 +48,7 @@ pub fn plan(airplane: bool, radios: &[RadioFlag], remembered: &[i32]) -> Vec<(us
         .collect()
 }
 
-/// Ingat jenis radio yang menyala (dipanggil sebelum mematikan).
+/// Remembers which radio kinds are on (call before turning them off).
 pub fn remember(radios: &[RadioFlag]) -> Vec<i32> {
     let mut kinds: Vec<i32> = Vec::new();
     for (k, on) in radios {
@@ -70,7 +70,7 @@ fn flags(list: &[Radio]) -> Vec<RadioFlag> {
         .collect()
 }
 
-/// Baca status Mode Pesawat dari keadaan radio (None = tak ada radio).
+/// Reads Airplane Mode state from the radios (None = no radios).
 pub fn read() -> Option<bool> {
     let list: Vec<Radio> = Radio::GetRadiosAsync()
         .ok()?
@@ -81,10 +81,10 @@ pub fn read() -> Option<bool> {
     is_on(&flags(&list))
 }
 
-/// Nyalakan/matikan Mode Pesawat di thread sekali pakai; `done` dikirim setelah selesai.
+/// Toggles Airplane Mode on a one-off thread; `done` is posted when it finishes.
 pub fn set(on: bool, done: Notify, tag: usize) {
     std::thread::spawn(move || {
-        // SAFETY: inisialisasi COM untuk thread pekerja ini.
+        // SAFETY: COM initialization for this worker thread.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -118,7 +118,7 @@ pub fn set(on: bool, done: Notify, tag: usize) {
     });
 }
 
-/// Tipe `RadioKind` dipakai agar impor tidak dianggap sia-sia dan konstanta terjaga.
+/// Uses the `RadioKind` type so the import is not flagged unused and the constants are kept.
 const _: () = {
     assert!(RadioKind::WiFi.0 == WIFI);
     assert!(RadioKind::Bluetooth.0 == BLUETOOTH);
@@ -148,11 +148,11 @@ mod tests {
     fn turning_off_restores_remembered_or_wifi_and_bluetooth() {
         let off = [(1, false), (3, false), (0, false)];
         assert_eq!(plan(false, &off, &[1, 0]), vec![(0, true), (2, true)]);
-        // Tanpa ingatan: Wi-Fi dan Bluetooth.
+        // Nothing remembered: Wi-Fi and Bluetooth.
         assert_eq!(plan(false, &off, &[]), vec![(0, true), (1, true)]);
-        // Ingatan yang tak cocok dengan radio mana pun: bawaan.
+        // Memory that matches no radio: the default.
         assert_eq!(plan(false, &off, &[9]), vec![(0, true), (1, true)]);
-        // Yang sudah menyala tidak disentuh.
+        // Radios already on are left alone.
         assert_eq!(plan(false, &[(1, true), (3, false)], &[]), vec![(1, true)]);
     }
 }

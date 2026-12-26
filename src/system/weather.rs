@@ -1,5 +1,5 @@
-//! Data cuaca dari Open-Meteo (tanpa izin lokasi, tanpa kunci API).
-//! Hanya berjalan saat `[items] weather = true`; hasil disimpan di cache memori.
+//! Weather data from Open-Meteo (no location permission, no API key).
+//! Runs only while `[items] weather = true`; results are cached in memory.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -57,7 +57,7 @@ pub fn convert_temp(c: f32, unit: TempUnit) -> f32 {
     }
 }
 
-/// Informasi tampilan untuk kode WMO Open-Meteo (semua glyph terverifikasi di Segoe Fluent Icons).
+/// Display info for Open-Meteo WMO codes (all glyphs verified in Segoe Fluent Icons).
 pub fn wmo_info(code: u8) -> (&'static str, &'static str, Rgb) {
     match code {
         0 => ("Clear", "\u{E706}", Rgb(255, 200, 60)),
@@ -74,14 +74,14 @@ pub fn wmo_info(code: u8) -> (&'static str, &'static str, Rgb) {
 
 static CACHED: Mutex<Option<WeatherData>> = Mutex::new(None);
 
-/// Naik tiap lokasi diganti: hasil unduhan lokasi lama yang datang terlambat dibuang.
+/// Bumped on each location change: late downloads for the old location are discarded.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn cached() -> Option<WeatherData> {
     CACHED.lock().ok().and_then(|g| g.clone())
 }
 
-/// Kosongkan cache (lokasi berganti) dan batalkan unduhan yang sedang berjalan.
+/// Clears the cache (location changed) and invalidates the download in progress.
 pub fn clear() {
     GENERATION.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut g) = CACHED.lock() {
@@ -89,7 +89,7 @@ pub fn clear() {
     }
 }
 
-/// Ambil data cuaca terbaru di thread sekali pakai, simpan di cache, lalu kirim `msg` ke `notify`.
+/// Fetches the latest weather on a one-off thread, caches it, then posts `msg` to `notify`.
 pub fn fetch_async(cfg: WeatherCfg, notify: HWND, msg: u32) {
     let target = notify.0 as usize;
     let generation = GENERATION.load(Ordering::SeqCst);
@@ -103,13 +103,13 @@ pub fn fetch_async(cfg: WeatherCfg, notify: HWND, msg: u32) {
             if let Some(body) = http::https_get("api.open-meteo.com", &path) {
                 if let Some(data) = parse_open_meteo(&body, &cfg.city) {
                     if let Ok(mut g) = CACHED.lock() {
-                        // Lokasi sudah berganti selama unduhan: jangan menimpa cache baru.
+                        // The location changed during the download: don't overwrite the new cache.
                         if GENERATION.load(Ordering::SeqCst) != generation {
                             return;
                         }
                         *g = Some(data);
                     }
-                    // SAFETY: HWND valid untuk PostMessageW.
+                    // SAFETY: valid HWND for PostMessageW.
                     unsafe {
                         let _ = PostMessageW(
                             Some(HWND(target as *mut core::ffi::c_void)),
@@ -123,7 +123,7 @@ pub fn fetch_async(cfg: WeatherCfg, notify: HWND, msg: u32) {
         });
 }
 
-/// Parser JSON minimalis untuk respons Open-Meteo (tanpa dependensi serde_json).
+/// Minimal JSON parser for Open-Meteo responses (no serde_json dependency).
 pub fn parse_open_meteo(json: &str, city: &str) -> Option<WeatherData> {
     let current = find_object(json, "\"current\"")?;
     let temp_c = find_number(current, "\"temperature_2m\"")?;
@@ -149,7 +149,7 @@ pub fn parse_open_meteo(json: &str, city: &str) -> Option<WeatherData> {
         let rains = find_num_array(h, "\"precipitation_probability\"").unwrap_or_default();
         let codes = find_num_array(h, "\"weather_code\"").unwrap_or_default();
 
-        // Mulai dari jam setelah waktu saat ini (`cur_time`, format "YYYY-MM-DDTHH:MM").
+        // Start from the hour after the current time (`cur_time`, format "YYYY-MM-DDTHH:MM").
         let cur_prefix = cur_time.get(..13).unwrap_or("");
         let start = times
             .iter()

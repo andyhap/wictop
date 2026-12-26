@@ -1,7 +1,7 @@
-//! Mobile Hotspot lewat API resmi `NetworkOperatorTetheringManager` (profil koneksi internet).
-//! Keadaan dibaca hanya saat Pusat Kontrol dibuka/menyegarkan; Start/Stop berjalan di thread
-//! sekali pakai dan hasilnya dilaporkan lewat `Notify` (pola yang sama dengan Mode Pesawat).
-//! Keputusan klik murni di `click_plan`.
+//! Mobile Hotspot through the official `NetworkOperatorTetheringManager` API (internet connection profile).
+//! State is read only when Control Center opens or refreshes; Start/Stop run on a one-off thread and the
+//! result is reported through `Notify` (same pattern as Airplane Mode).
+//! The pure click decision is in `click_plan`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,28 +13,28 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 use super::Notify;
 
-/// Keadaan hotspot untuk tampilan tile.
+/// Hotspot state for the tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hotspot {
-    /// Tak ada profil internet / perangkat tak mendukung.
+    /// No internet profile, or the device does not support it.
     Unavailable,
     Off,
     On,
-    /// Sedang berpindah (operasi berjalan).
+    /// Switching (operation in progress).
     Busy,
 }
 
-/// Apa yang dilakukan klik pada tile.
+/// What a click on the tile does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Click {
-    /// Nyalakan (`true`) atau matikan (`false`) di thread pekerja.
+    /// Turn on (`true`) or off (`false`) on a worker thread.
     Set(bool),
-    /// Buka halaman Settings (tak tersedia, atau percobaan sebelumnya gagal).
+    /// Open the Settings page (unavailable, or the previous attempt failed).
     OpenSettings,
     Ignore,
 }
 
-/// Keputusan klik: `failed` = operasi terakhir gagal (klik berikutnya membuka Settings).
+/// Click decision: `failed` = the last operation failed (the next click opens Settings).
 pub fn click_plan(state: Hotspot, failed: bool) -> Click {
     match state {
         Hotspot::Unavailable => Click::OpenSettings,
@@ -45,7 +45,7 @@ pub fn click_plan(state: Hotspot, failed: bool) -> Click {
     }
 }
 
-/// Teks status singkat di tile.
+/// Short status text on the tile.
 pub fn subtitle(state: Hotspot, failed: bool) -> &'static str {
     match state {
         Hotspot::Unavailable => "Unavailable",
@@ -56,7 +56,7 @@ pub fn subtitle(state: Hotspot, failed: bool) -> &'static str {
     }
 }
 
-/// Dari (menyala, mati, berpindah) hasil bacaan sistem.
+/// From the system reading (on, off, switching).
 fn from_flags(on: bool, off: bool, moving: bool) -> Hotspot {
     if moving {
         Hotspot::Busy
@@ -71,7 +71,7 @@ fn from_flags(on: bool, off: bool, moving: bool) -> Hotspot {
 
 static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Operasi terakhir gagal? Dibaca (dan dibersihkan) saat panel menyegarkan diri.
+/// Did the last operation fail? Read (and cleared) when the panel refreshes.
 pub fn take_failed() -> bool {
     FAILED.swap(false, Ordering::Relaxed)
 }
@@ -81,7 +81,7 @@ fn manager() -> Option<NetworkOperatorTetheringManager> {
     NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile).ok()
 }
 
-/// Baca keadaan sekarang (hanya dipanggil saat panel dibuka/disegarkan).
+/// Reads the current state (only called when the panel opens or refreshes).
 pub fn read() -> Hotspot {
     let state = manager().and_then(|m| m.TetheringOperationalState().ok());
     match state {
@@ -94,10 +94,10 @@ pub fn read() -> Hotspot {
     }
 }
 
-/// Nyalakan/matikan di thread sekali pakai; `done` dikirim setelah selesai (berhasil atau gagal).
+/// Toggles on a one-off thread; `done` is posted when it finishes (success or not).
 pub fn set(on: bool, done: Notify, tag: usize) {
     std::thread::spawn(move || {
-        // SAFETY: inisialisasi COM untuk thread pekerja ini.
+        // SAFETY: COM initialization for this worker thread.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }

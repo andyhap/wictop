@@ -1,6 +1,6 @@
-//! Kecerahan layar (WMI untuk panel laptop internal, DDC/CI untuk monitor eksternal) dan
-//! sakelar mode gelap Windows. Semua operasi WMI/DDC dijalankan di luar thread UI agar
-//! antarmuka tidak pernah macet dan tidak ada thread yang tetap hidup saat diam.
+//! Screen brightness (WMI for the internal laptop panel, DDC/CI for external monitors) and the Windows
+//! dark mode switch. All WMI/DDC work runs off the UI thread so the interface never stalls and no thread
+//! stays alive while idle.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -52,7 +52,7 @@ static CACHED_MONITORS: Mutex<Vec<MonitorBrightness>> = Mutex::new(Vec::new());
 static PENDING_SET: Mutex<Option<(BrightnessKind, u8)>> = Mutex::new(None);
 static SET_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Ambil hasil probe terakhir dari cache memori.
+/// Latest probe result from the in-memory cache.
 pub fn cached_monitors() -> Vec<MonitorBrightness> {
     CACHED_MONITORS
         .lock()
@@ -60,8 +60,8 @@ pub fn cached_monitors() -> Vec<MonitorBrightness> {
         .unwrap_or_default()
 }
 
-/// Probe semua monitor yang mendukung kontrol kecerahan di thread terpisah;
-/// setelah selesai kirim `msg` ke `notify`.
+/// Probes all monitors that support brightness control on a separate thread,
+/// then posts `msg` to `notify`.
 pub fn probe_async(notify: HWND, msg: u32) {
     let target = notify.0 as usize;
     let _ = std::thread::Builder::new()
@@ -71,7 +71,7 @@ pub fn probe_async(notify: HWND, msg: u32) {
             if let Ok(mut guard) = CACHED_MONITORS.lock() {
                 *guard = monitors;
             }
-            // SAFETY: HWND valid untuk PostMessageW.
+            // SAFETY: valid HWND for PostMessageW.
             unsafe {
                 let _ = PostMessageW(
                     Some(HWND(target as *mut core::ffi::c_void)),
@@ -83,8 +83,8 @@ pub fn probe_async(notify: HWND, msg: u32) {
         });
 }
 
-/// Atur kecerahan satu monitor secara asinkron dengan koalesensi (hanya nilai terbaru yang
-/// dikirim saat slider diseret). Thread otomatis keluar setelah antrean kosong.
+/// Sets one monitor's brightness asynchronously with coalescing (only the latest value is sent while the
+/// slider is dragged). The thread exits once the queue is empty.
 pub fn set_async(kind: BrightnessKind, percent: u8) {
     let pct = percent.min(100);
     if let Ok(mut slot) = PENDING_SET.lock() {
@@ -104,7 +104,7 @@ pub fn set_async(kind: BrightnessKind, percent: u8) {
                     }
                     None => {
                         SET_RUNNING.store(false, Ordering::Release);
-                        // Cek sekali lagi kalau ada nilai baru tepat sebelum flag dilepas.
+                        // Check once more for a value that arrived just before the flag was released.
                         let again = PENDING_SET.lock().ok().is_some_and(|s| s.is_some());
                         if again
                             && SET_RUNNING
@@ -123,7 +123,7 @@ pub fn set_async(kind: BrightnessKind, percent: u8) {
     }
 }
 
-/// Probe sinkron: WMI (laptop) + DDC/CI (eksternal). Jangan dipanggil di thread UI.
+/// Synchronous probe: WMI (laptop) + DDC/CI (external). Do not call on the UI thread.
 pub fn probe_monitors() -> Vec<MonitorBrightness> {
     let mut out = Vec::new();
     if let Some(wmi) = read_wmi_brightness() {
@@ -147,7 +147,7 @@ pub fn set_monitor_brightness(kind: &BrightnessKind, percent: u8) -> bool {
     }
 }
 
-/// Skala nilai mentah DDC `[min, max]` ke `0..=100`.
+/// Scales a raw DDC value in `[min, max]` to `0..=100`.
 pub fn ddc_to_percent(cur: u32, min: u32, max: u32) -> u8 {
     if max <= min {
         return 0;
@@ -157,7 +157,7 @@ pub fn ddc_to_percent(cur: u32, min: u32, max: u32) -> u8 {
     ((clamped * 100 + span / 2) / span).min(100) as u8
 }
 
-/// Skala `0..=100` ke nilai mentah DDC `[min, max]`.
+/// Scales `0..=100` to a raw DDC value in `[min, max]`.
 pub fn percent_to_ddc(percent: u8, min: u32, max: u32) -> u32 {
     if max <= min {
         return min;
@@ -167,7 +167,7 @@ pub fn percent_to_ddc(percent: u8, min: u32, max: u32) -> u32 {
 }
 
 fn connect_wmi() -> Option<(IWbemServices, bool)> {
-    // SAFETY: inisialisasi COM multithreaded di thread pekerja; pemanggil memanggil CoUninitialize.
+    // SAFETY: multithreaded COM initialization on the worker thread; the caller calls CoUninitialize.
     unsafe {
         let init_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let locator: IWbemLocator =
@@ -245,17 +245,17 @@ fn read_wmi_brightness() -> Option<MonitorBrightness> {
         })
     };
     if init_ok {
-        // SAFETY: pasangan CoInitializeEx di atas.
+        // SAFETY: pairs with CoInitializeEx above.
         unsafe { CoUninitialize() };
     }
     result
 }
 
-/// Batas ukuran log kecerahan; lewat ini file dibuang dan ditulis ulang dari awal.
+/// Brightness log size limit; past it the file is discarded and rewritten from the start.
 const LOG_MAX_BYTES: u64 = 256 * 1024;
 
-/// Catat kegagalan WMI ke `%TEMP%\\wictop-brightness.log` (jarang; hanya saat gagal). Baris yang sama
-/// dengan sebelumnya tidak ditulis ulang, dan file dibatasi `LOG_MAX_BYTES`.
+/// Logs a WMI failure to `%TEMP%\\wictop-brightness.log` (rare; failures only). A line identical to the
+/// previous one is not written again, and the file is capped at `LOG_MAX_BYTES`.
 fn log_failure(step: &str, e: &windows::core::Error) {
     use std::io::Write;
     static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
@@ -308,8 +308,9 @@ fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
             {
                 if let Some(in_def) = in_def {
                     if let Ok(in_params) = in_def.SpawnInstance(0) {
-                        // WMI memetakan CIM uint32 ke VT_I4 (VT_UI4 ditolak: type mismatch) dan
-                        // uint8 ke VT_UI1. Kegagalan Put dulu diabaikan sehingga kecerahan tak berubah.
+                        // WMI maps CIM uint32 to VT_I4 (VT_UI4 is rejected: type mismatch)
+                        // and uint8 to VT_UI1.
+                        // Ignoring a Put failure leaves the brightness unchanged.
                         let timeout = VARIANT::from(0i32);
                         let bright = VARIANT::from(percent);
                         if let Err(e) = in_params.Put(w!("Timeout"), 0, &timeout, 0) {
@@ -354,15 +355,15 @@ fn set_wmi_brightness(instance: &str, percent: u8) -> bool {
         }
     };
     if init_ok {
-        // SAFETY: pasangan CoInitializeEx di atas.
+        // SAFETY: pairs with CoInitializeEx above.
         unsafe { CoUninitialize() };
     }
     ok
 }
 
-/// `__RELPATH` asli dari WMI untuk instance `WmiMonitorBrightnessMethods` yang cocok dengan
-/// `instance` (atau yang pertama bila kosong/tidak ada yang cocok). Path susunan sendiri ditolak
-/// WMI (0x80041002 WBEM_E_NOT_FOUND) di sebagian mesin, jadi selalu pakai path dari WMI.
+/// WMI's own `__RELPATH` for the `WmiMonitorBrightnessMethods` instance matching `instance` (or the first
+/// one if it is empty or nothing matches). WMI rejects a hand-built path (0x80041002 WBEM_E_NOT_FOUND)
+/// on some machines, so always use the path it returns.
 fn wmi_method_path(svc: &IWbemServices, instance: &str) -> Option<String> {
     unsafe {
         let enumerator = svc
@@ -411,7 +412,7 @@ fn enumerate_hmonitors() -> Vec<HMONITOR> {
         BOOL(1)
     }
     let mut list = Vec::new();
-    // SAFETY: pointer ke Vec lokal hidup sepanjang EnumDisplayMonitors.
+    // SAFETY: the pointer to the local Vec lives for the whole EnumDisplayMonitors call.
     unsafe {
         let _ = EnumDisplayMonitors(
             None,
@@ -428,7 +429,7 @@ fn read_ddc_monitors() -> Vec<MonitorBrightness> {
     let mut out = Vec::new();
     for (monitor_idx, hmon) in hmons.into_iter().enumerate() {
         let mut count = 0u32;
-        // SAFETY: panggilan Win32 dxva2 standar; setiap handle dilepas dengan DestroyPhysicalMonitors.
+        // SAFETY: standard Win32 dxva2 calls; every handle is released with DestroyPhysicalMonitors.
         unsafe {
             if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err() || count == 0 {
                 continue;
@@ -473,7 +474,7 @@ fn set_ddc_brightness(monitor_idx: usize, phys_idx: usize, percent: u8) -> bool 
         return false;
     };
     let mut count = 0u32;
-    // SAFETY: panggilan Win32 dxva2 standar; setiap handle dilepas dengan DestroyPhysicalMonitors.
+    // SAFETY: standard Win32 dxva2 calls; every handle is released with DestroyPhysicalMonitors.
     unsafe {
         if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err()
             || phys_idx >= count as usize
@@ -506,11 +507,11 @@ fn utf16_z(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..end]).trim().to_string()
 }
 
-/// True bila tema aplikasi Windows sedang mode gelap (`AppsUseLightTheme == 0`).
+/// True if the Windows app theme is dark (`AppsUseLightTheme == 0`).
 pub fn is_dark_mode() -> bool {
     let mut val = 0u32;
     let mut size = std::mem::size_of::<u32>() as u32;
-    // SAFETY: baca DWORD dari HKCU Personalize.
+    // SAFETY: reads a DWORD from HKCU Personalize.
     let err = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -529,12 +530,12 @@ pub fn is_dark_mode() -> bool {
     }
 }
 
-/// Ubah mode gelap/terang Windows (`AppsUseLightTheme` dan `SystemUsesLightTheme`) dan siarkan
+/// Sets Windows dark/light mode (`AppsUseLightTheme` and `SystemUsesLightTheme`) and broadcasts
 /// `WM_SETTINGCHANGE("ImmersiveColorSet")`.
 pub fn set_dark_mode(dark: bool) -> bool {
     let val: u32 = u32::from(!dark);
     let bytes = val.to_le_bytes();
-    // SAFETY: tulis DWORD ke HKCU Personalize lalu siarkan perubahan tema.
+    // SAFETY: writes a DWORD to HKCU Personalize, then broadcasts the theme change.
     unsafe {
         let mut hkey = windows::Win32::System::Registry::HKEY::default();
         if RegCreateKeyExW(

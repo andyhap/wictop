@@ -1,31 +1,30 @@
-//! Night Light (Pencahayaan Malam). Windows tidak punya API resmi; keadaannya disimpan sebagai
-//! blob biner di registry pengguna (`CloudStore`). Modul ini membaca dan mengubah blob itu secara
-//! DEFENSIF: pengurai hanya mengenali satu bentuk yang diketahui; bila panjang/penanda tidak
-//! cocok, tidak ada yang ditulis dan pemanggil membuka halaman Settings.
+//! Night Light. Windows has no official API; its state is stored as a binary blob in the user registry
+//! (`CloudStore`). This module reads and changes that blob DEFENSIVELY: the parser recognizes only one
+//! known shape; if the length or markers don't match, nothing is written and the caller opens the
+//! Settings page.
 //!
-//! BENTUK BLOB (terverifikasi dari dua sampel nyata yang ditulis Windows sendiri, mati 41 byte dan
-//! menyala 43 byte; tanpa dokumentasi resmi Microsoft):
+//! BLOB LAYOUT (verified from two real samples written by Windows itself, off 41 bytes and on 43 bytes;
+//! no official Microsoft documentation):
 //!
 //! ```text
-//! idx 0..4   43 42 01 00          penanda "CB"
+//! idx 0..4   43 42 01 00          "CB" marker
 //! idx 4..8   0A 02 01 00
 //! idx 8..10  2A 06
-//! idx 10..15 cap waktu 1: detik Unix, varint 5 byte (4 byte pertama bit tinggi 1, terakhir < 0x80)
+//! idx 10..15 timestamp 1: Unix seconds, 5-byte varint (first 4 bytes high bit 1, last < 0x80)
 //! idx 15..18 2A 2B 0E
-//! idx 18     0x13 = mati, 0x15 = menyala
+//! idx 18     0x13 = off, 0x15 = on
 //! idx 19..23 43 42 01 00
-//! idx 23..25 menyala saja: 10 00
-//! lalu       D0 0A 02 C6 14       (5 byte)
-//! lalu       cap waktu 2: FILETIME (100 ns sejak 1601), varint 9 byte (8 byte pertama bit tinggi 1)
-//! lalu       00 00 00 00
+//! idx 23..25 only when on: 10 00
+//! then       D0 0A 02 C6 14       (5 bytes)
+//! then       timestamp 2: FILETIME (100 ns since 1601), 9-byte varint (first 8 bytes high bit 1)
+//! then       00 00 00 00
 //! ```
 //!
-//! Windows memperbarui KEDUA cap waktu pada setiap toggle (cap 2 sama dengan cap 1 dalam detik, plus
-//! pecahan). Dugaan: keduanya dipakai sebagai versi perubahan, jadi tulisan kita harus membuat keduanya
-//! naik tegas. Menyalakan = byte 18 menjadi 0x15, sisipkan `10 00` di idx 23, perbarui kedua cap.
-//! Mematikan = kebalikannya. Semua byte lain dipertahankan. Fungsi di sini murni (diuji dengan blob
-//! sampel nyata yang disalin sebagai konstanta); hanya `read`/`write` yang menyentuh registry dan tes
-//! tidak memanggilnya.
+//! Windows updates BOTH timestamps on every toggle (stamp 2 equals stamp 1 in seconds, plus a fraction).
+//! They are presumably change versions, so our write must make both strictly increase.
+//! Turning on = byte 18 becomes 0x15, insert `10 00` at idx 23, update both stamps. Turning off = the
+//! reverse. All other bytes are preserved. The functions here are pure (tested with real sample blobs
+//! copied as constants); only `read`/`write` touch the registry, and tests don't call them.
 
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::ERROR_SUCCESS;
@@ -45,14 +44,14 @@ const INSERT_AT: usize = 23;
 const OFF_LEN: usize = 41;
 const ON_LEN: usize = 43;
 const STAMP: std::ops::Range<usize> = 10..15;
-/// Penanda tetap sebelum cap waktu 2.
+/// Fixed marker before timestamp 2.
 const MID: [u8; 5] = [0xD0, 0x0A, 0x02, 0xC6, 0x14];
 const STAMP2_LEN: usize = 9;
-/// Selisih detik antara epoch FILETIME (1601) dan Unix (1970).
+/// Seconds between the FILETIME (1601) and Unix (1970) epochs.
 const UNIX_TO_FILETIME_SECS: u64 = 11_644_473_600;
 const TICKS_PER_SEC: u64 = 10_000_000;
 
-/// Offset cap waktu 2 untuk keadaan `on`.
+/// Offset of timestamp 2 for state `on`.
 fn stamp2_at(on: bool) -> usize {
     if on {
         INSERT_AT + 2 + MID.len()
@@ -61,7 +60,7 @@ fn stamp2_at(on: bool) -> usize {
     }
 }
 
-/// Varint little-endian 7-bit dengan `N` byte: byte terakhir tanpa bit tinggi; N-1 lainnya berbit tinggi.
+/// 7-bit little-endian varint of `N` bytes: the last has no high bit; the other N-1 do.
 fn varint_ok(b: &[u8]) -> bool {
     let (last, rest) = b.split_last().expect("tak kosong");
     last & 0x80 == 0 && rest.iter().all(|x| x & 0x80 != 0)
@@ -82,7 +81,7 @@ fn varint_bytes<const N: usize>(v: u64) -> [u8; N] {
     out
 }
 
-/// Keadaan dari blob: Some(menyala) bila bentuknya dikenali, selain itu None.
+/// State from the blob: Some(on) if the shape is recognized, otherwise None.
 pub fn parse(blob: &[u8]) -> Option<bool> {
     if blob.len() < INSERT_AT + 2
         || blob[0..4] != MAGIC
@@ -95,7 +94,7 @@ pub fn parse(blob: &[u8]) -> Option<bool> {
         return None;
     }
     let has_insert = blob[INSERT_AT..INSERT_AT + 2] == ON_INSERT;
-    // Panjang harus persis bentuk yang dikenal; selain itu tidak disentuh.
+    // The length must match a known shape exactly; anything else is left alone.
     let on = match (blob[FLAG], has_insert, blob.len()) {
         (ON_BYTE, true, ON_LEN) => true,
         (OFF_BYTE, false, OFF_LEN) => false,
@@ -109,9 +108,9 @@ pub fn parse(blob: &[u8]) -> Option<bool> {
     Some(on)
 }
 
-/// Blob baru dengan Night Light `want_on`, atau None bila bentuknya tak dikenali atau keadaannya
-/// sudah sama (tidak ada yang perlu ditulis). `now_filetime` = waktu sekarang dalam 100 ns sejak 1601.
-/// Kedua cap waktu dibuat naik tegas terhadap nilai lama walau jam sama atau mundur.
+/// New blob with Night Light set to `want_on`, or None if the shape is unrecognized or the state already
+/// matches (nothing to write). `now_filetime` = current time in 100 ns since 1601.
+/// Both timestamps are made strictly greater than the old ones even if the clock is equal or went back.
 pub fn toggled(blob: &[u8], want_on: bool, now_filetime: u64) -> Option<Vec<u8>> {
     let now = parse(blob)?;
     if now == want_on {
@@ -139,7 +138,7 @@ pub fn toggled(blob: &[u8], want_on: bool, now_filetime: u64) -> Option<Vec<u8>>
 fn read_blob() -> Option<Vec<u8>> {
     let (key, value) = (HSTRING::from(KEY), HSTRING::from(VALUE));
     let mut size = 0u32;
-    // SAFETY: hanya menanyakan ukuran; semua penunjuk valid selama pemanggilan.
+    // SAFETY: only queries the size; all pointers are valid for the call.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -155,7 +154,7 @@ fn read_blob() -> Option<Vec<u8>> {
         return None;
     }
     let mut buf = vec![0u8; size as usize];
-    // SAFETY: buf berukuran `size` byte.
+    // SAFETY: buf is `size` bytes.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -174,12 +173,12 @@ fn read_blob() -> Option<Vec<u8>> {
     Some(buf)
 }
 
-/// Keadaan sekarang; None bila kunci tak ada atau bentuk blob tak dikenali.
+/// Current state; None if the key is missing or the blob shape is unrecognized.
 pub fn read() -> Option<bool> {
     parse(&read_blob()?)
 }
 
-/// Waktu sekarang dalam satuan 100 ns sejak 1601 (resolusi sub-detik).
+/// Current time in 100 ns units since 1601 (sub-second resolution).
 fn now_filetime() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -189,18 +188,18 @@ fn now_filetime() -> u64 {
         })
 }
 
-/// Nyalakan/matikan. True bila blob dikenali dan tertulis; false = tidak ada yang ditulis
-/// (pemanggil membuka Settings).
+/// Turns it on or off. True if the blob was recognized and written; false = nothing written
+/// (the caller opens Settings).
 pub fn set(on: bool) -> bool {
     let Some(blob) = read_blob() else {
         return false;
     };
     let Some(next) = toggled(&blob, on, now_filetime()) else {
-        // Bentuk tak dikenal: gagal. Sudah sama: dianggap berhasil.
+        // Unrecognized shape: failure. Already in that state: success.
         return parse(&blob) == Some(on);
     };
     let (key, value) = (HSTRING::from(KEY), HSTRING::from(VALUE));
-    // SAFETY: `next` valid selama pemanggilan; panjang dalam byte.
+    // SAFETY: `next` is valid for the call; the length is in bytes.
     let status = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -218,13 +217,13 @@ pub fn set(on: bool) -> bool {
 mod tests {
     use super::*;
 
-    /// Sampel nyata (ditulis Windows): menyala, 43 byte.
+    /// Real sample (written by Windows): on, 43 bytes.
     const ON: [u8; 43] = [
         0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06, 0x9F, 0xA9, 0xAF, 0xD9, 0x06,
         0x2A, 0x2B, 0x0E, 0x15, 0x43, 0x42, 0x01, 0x00, 0x10, 0x00, 0xD0, 0x0A, 0x02, 0xC6, 0x14,
         0x9D, 0xE1, 0x8D, 0xC4, 0xE5, 0xDC, 0xE4, 0xEE, 0x01, 0x00, 0x00, 0x00, 0x00,
     ];
-    /// Sampel nyata: mati, 41 byte.
+    /// Real sample: off, 41 bytes.
     const OFF: [u8; 41] = [
         0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06, 0xB9, 0xA9, 0xAF, 0xD9, 0x06,
         0x2A, 0x2B, 0x0E, 0x13, 0x43, 0x42, 0x01, 0x00, 0xD0, 0x0A, 0x02, 0xC6, 0x14, 0xE6, 0xDA,
@@ -249,7 +248,7 @@ mod tests {
 
     #[test]
     fn real_samples_have_consistent_stamps() {
-        // Cap 2 (FILETIME) = cap 1 (detik Unix) + pecahan < 1 s.
+        // Stamp 2 (FILETIME) = stamp 1 (Unix seconds) + a fraction < 1 s.
         for (b, on) in [(&ON[..], true), (&OFF[..], false)] {
             let secs = s2(b, on) / TICKS_PER_SEC - UNIX_TO_FILETIME_SECS;
             assert!(
@@ -297,7 +296,7 @@ mod tests {
             assert!(s2(&off, false) > s2(&on, true));
             assert_eq!(parse(&off), Some(false));
         }
-        // Dua tulisan dalam detik yang sama: tetap berbeda.
+        // Two writes within the same second: still different.
         let t = ft(1_900_000_000, 5);
         let a = toggled(&OFF, true, t).unwrap();
         let b = toggled(&a, false, t).unwrap();
@@ -333,7 +332,7 @@ mod tests {
     fn unrecognised_blobs_are_rejected_and_never_modified() {
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[0u8; 41]), None);
-        // Blob awal 13 byte (belum pernah diaktifkan).
+        // Initial 13-byte blob (never enabled).
         let initial = [
             0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x2A, 0x00, 0x00, 0x00,
         ];

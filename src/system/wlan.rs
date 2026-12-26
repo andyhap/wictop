@@ -1,7 +1,7 @@
-//! Manajer Wi-Fi di atas WLAN API (wlanapi). Satu handle per sesi panel; semua panggilan yang bisa
-//! menunggu berjalan di thread pekerja; hasil dan notifikasi ACM masuk ke antrean lalu `Notify`
-//! membangunkan thread UI (pola yang sama dengan `radios::set_radio`). Tidak ada polling rapat:
-//! daftar dibaca saat `ACM_SCAN_COMPLETE`. SSID dan password tidak pernah dicatat ke log.
+//! Wi-Fi manager over the WLAN API (wlanapi). One handle per panel session; every call that can block runs
+//! on a worker thread; results and ACM notifications are queued and `Notify` wakes the UI thread (same
+//! pattern as `radios::set_radio`). No tight polling: the list is read on `ACM_SCAN_COMPLETE`.
+//! SSIDs and passwords are never logged.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
@@ -28,17 +28,17 @@ use super::{from_wide, Notify};
 const ERROR_ACCESS_DENIED: u32 = 5;
 const REASON_UNKNOWN: u32 = 65_537;
 
-/// Kejadian untuk thread UI.
+/// Events for the UI thread.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Evt {
-    /// Daftar jaringan terbaru (belum digabung per SSID).
+    /// Latest network list (not yet merged by SSID).
     List(Vec<NetEntry>),
-    /// Windows menolak daftar (izin lokasi mati).
+    /// Windows refused the list (location permission off).
     Denied,
-    /// Pembacaan daftar gagal (antarmuka hilang, mode pesawat, ...).
+    /// Reading the list failed (interface gone, airplane mode, ...).
     ListFailed,
     ScanDone,
-    /// connection_complete / connection_attempt_fail (atau kegagalan memulai).
+    /// connection_complete / connection_attempt_fail (or a failure to start).
     ConnResult {
         ssid_raw: Vec<u8>,
         reason: u32,
@@ -46,11 +46,11 @@ pub enum Evt {
     },
     Disconnected,
     Forgot,
-    /// Hasil pemeriksaan portal tawanan: true = internet bebas.
+    /// Captive portal check result: true = open internet.
     Captive(bool),
 }
 
-/// Alasan `Wlan::open` gagal.
+/// Why `Wlan::open` failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenError {
     NoAdapter,
@@ -78,19 +78,19 @@ struct Inner {
     handle: HANDLE,
     guid: GUID,
     shared: Arc<Shared>,
-    /// Pointer `Arc<Shared>` yang diberikan ke callback; dilepas di `Drop`.
+    /// The `Arc<Shared>` pointer given to the callback; released in `Drop`.
     ctx: *const Shared,
 }
 
-// SAFETY: handle WLAN boleh dipakai dari thread mana pun; `ctx` hanya dibaca callback sampai
-// dibatalkan di Drop.
+// SAFETY: the WLAN handle is usable from any thread; `ctx` is only read by the callback until it is
+// unregistered in Drop.
 unsafe impl Send for Inner {}
 unsafe impl Sync for Inner {}
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        // SAFETY: batalkan notifikasi dulu (menunggu callback yang berjalan), lalu tutup handle dan
-        // lepaskan referensi yang dipinjamkan ke callback.
+        // SAFETY: unregister notifications first (waits for a running callback), then close the handle and
+        // release the reference lent to the callback.
         unsafe {
             let _ = WlanRegisterNotification(
                 self.handle,
@@ -107,8 +107,8 @@ impl Drop for Inner {
     }
 }
 
-/// Sesi WLAN (handle + registrasi notifikasi). Dibuang = semua dilepas; pekerja yang masih jalan
-/// menahan sesi sampai selesai dan hasilnya diabaikan oleh pemilik yang sudah hilang.
+/// WLAN session (handle + notification registration). Dropping it releases everything; a running worker
+/// keeps the session alive until it finishes, and the departed owner ignores its result.
 #[derive(Clone)]
 pub struct Wlan(Arc<Inner>);
 
@@ -116,7 +116,7 @@ unsafe extern "system" fn on_notification(data: *mut L2_NOTIFICATION_DATA, ctx: 
     if data.is_null() || ctx.is_null() {
         return;
     }
-    // SAFETY: `ctx` adalah pointer Arc<Shared> yang tetap hidup sampai registrasi dibatalkan.
+    // SAFETY: `ctx` is an Arc<Shared> pointer that stays alive until registration is cancelled.
     let shared = &*(ctx as *const Shared);
     let d = &*data;
     if d.NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM || d.InterfaceGuid != shared.guid {
@@ -146,10 +146,10 @@ unsafe extern "system" fn on_notification(data: *mut L2_NOTIFICATION_DATA, ctx: 
 }
 
 impl Wlan {
-    /// Buka handle, pilih antarmuka pertama, daftarkan notifikasi ACM. Blokir singkat: panggil dari
-    /// thread pekerja bila perlu (WlanOpenHandle biasanya cepat).
+    /// Opens the handle, picks the first interface, registers ACM notifications. Blocks briefly: call from a
+    /// worker thread if needed (WlanOpenHandle is usually fast).
     pub fn open(notify: Notify, tag: usize) -> Result<Wlan, OpenError> {
-        // SAFETY: memori daftar antarmuka dibebaskan; handle ditutup pada jalur gagal.
+        // SAFETY: the interface list memory is freed; the handle is closed on failure paths.
         unsafe {
             let (mut ver, mut handle) = (0u32, HANDLE::default());
             let rc = WlanOpenHandle(2, None, &mut ver, &mut handle);
@@ -207,7 +207,7 @@ impl Wlan {
         }
     }
 
-    /// Ambil semua kejadian yang menunggu.
+    /// Takes all pending events.
     pub fn drain(&self) -> Vec<Evt> {
         self.0
             .shared
@@ -226,22 +226,22 @@ impl Wlan {
         self.0.shared.push(e);
     }
 
-    /// Minta pemindaian baru (hasil: `Evt::ScanDone`).
+    /// Requests a new scan (result: `Evt::ScanDone`).
     pub fn scan(&self) {
         self.spawn(|w| {
-            // SAFETY: handle dan guid milik sesi; tanpa SSID/IE khusus.
+            // SAFETY: the session's handle and guid; no specific SSID/IE.
             let rc = unsafe { WlanScan(w.0.handle, &w.0.guid, None, None, None) };
             if rc != 0 {
-                // Gagal memindai (mode pesawat, antarmuka sibuk): daftar tetap dibaca.
+                // Scan failed (airplane mode, interface busy): the list is still read.
                 w.push(Evt::ScanDone);
             }
         });
     }
 
-    /// Baca daftar jaringan (hasil: `Evt::List`/`Denied`/`ListFailed`).
+    /// Reads the network list (result: `Evt::List`/`Denied`/`ListFailed`).
     pub fn list(&self) {
         self.spawn(|w| {
-            // SAFETY: daftar dibebaskan dengan WlanFreeMemory.
+            // SAFETY: the list is freed with WlanFreeMemory.
             let evt = unsafe {
                 let mut nlist: *mut WLAN_AVAILABLE_NETWORK_LIST = std::ptr::null_mut();
                 let rc = WlanGetAvailableNetworkList(
@@ -289,7 +289,7 @@ impl Wlan {
         });
     }
 
-    /// Sambung ke profil tersimpan (hasil asinkron lewat `Evt::ConnResult`).
+    /// Connects using a saved profile (asynchronous result through `Evt::ConnResult`).
     pub fn connect_profile(&self, profile: String, ssid_raw: Vec<u8>) {
         self.spawn(move |w| {
             if w.connect_by_name(&profile).is_err() {
@@ -311,7 +311,7 @@ impl Wlan {
             dot11BssType: dot11_BSS_type_infrastructure,
             ..Default::default()
         };
-        // SAFETY: parameter menunjuk ke buffer yang hidup selama panggilan.
+        // SAFETY: parameters point into buffers that live for the call.
         let rc = unsafe { WlanConnect(self.0.handle, &self.0.guid, &params, None) };
         zeroize_wide(&mut wide);
         if rc == 0 {
@@ -321,7 +321,7 @@ impl Wlan {
         }
     }
 
-    /// Buat profil per-pengguna lalu sambung. `passphrase` dipindahkan dan ditimpa nol setelah
+    /// Creates a per-user profile, then connects. `passphrase` is moved in and zeroed after
     /// `WlanSetProfile`.
     pub fn connect_new(
         &self,
@@ -346,7 +346,7 @@ impl Wlan {
             let mut wide: Vec<u16> = xml.encode_utf16().chain(Some(0)).collect();
             zeroize(&mut xml);
             let mut reason = 0u32;
-            // SAFETY: XML menunjuk ke buffer yang hidup selama panggilan; ditimpa setelahnya.
+            // SAFETY: the XML points into a buffer that lives for the call; overwritten afterwards.
             let rc = unsafe {
                 WlanSetProfile(
                     w.0.handle,
@@ -370,11 +370,11 @@ impl Wlan {
         });
     }
 
-    /// Hapus profil (hasil: `Evt::Forgot`).
+    /// Deletes a profile (result: `Evt::Forgot`).
     pub fn delete_profile(&self, name: String) {
         self.spawn(move |w| {
             let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
-            // SAFETY: buffer hidup selama panggilan.
+            // SAFETY: the buffers live for the call.
             unsafe {
                 let _ = WlanDeleteProfile(
                     w.0.handle,
@@ -389,15 +389,15 @@ impl Wlan {
 
     pub fn disconnect(&self) {
         self.spawn(|w| {
-            // SAFETY: handle dan guid milik sesi.
+            // SAFETY: the session's handle and guid.
             unsafe {
                 let _ = WlanDisconnect(w.0.handle, &w.0.guid, None);
             }
         });
     }
 
-    /// Satu kali setelah tersambung ke jaringan terbuka (hasil: `Evt::Captive`). Tidak mengirim data
-    /// pribadi: hanya GET polos ke endpoint uji konektivitas Microsoft.
+    /// Once after connecting to an open network (result: `Evt::Captive`). Sends no personal data: just a
+    /// plain GET to Microsoft's connectivity test endpoint.
     pub fn captive_check(&self) {
         self.spawn(|w| {
             let ok =

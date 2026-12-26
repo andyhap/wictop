@@ -1,21 +1,21 @@
-//! Pencarian kota lewat geocoding Open-Meteo (tanpa kunci API, tanpa izin lokasi Windows).
-//! Jaringan hanya dipakai saat pengguna menekan Enter di kolom pencarian lokasi; yang dikirim
-//! hanyalah teks kota yang diketik. Query tidak pernah dicatat ke log.
+//! City search through Open-Meteo geocoding (no API key, no Windows location permission).
+//! The network is used only when the user presses Enter in the location search field; only the typed
+//! city text is sent. Queries are never logged.
 
 use std::sync::Mutex;
 
 use super::http;
 use super::Notify;
 
-/// Banyaknya lokasi tersimpan (terbaru lebih dulu).
+/// Number of saved locations (most recent first).
 pub const MAX_RECENT: usize = 5;
-/// Banyaknya hasil pencarian yang diminta.
+/// Number of search results requested.
 pub const MAX_RESULTS: usize = 6;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub name: String,
-    /// Provinsi/wilayah bagian (boleh kosong).
+    /// First-level region (may be empty).
     pub admin: String,
     pub country: String,
     pub lat: f64,
@@ -23,7 +23,7 @@ pub struct Place {
 }
 
 impl Place {
-    /// "Nama, Wilayah" (atau "Nama, Negara" bila wilayah kosong atau sama dengan nama).
+    /// "Name, Region" (or "Name, Country" when the region is empty or equals the name).
     pub fn label(&self) -> String {
         let extra = if !self.admin.is_empty() && self.admin != self.name {
             &self.admin
@@ -37,15 +37,15 @@ impl Place {
         }
     }
 
-    /// Dua lokasi dianggap sama bila namanya sama (tanpa membedakan huruf) dan koordinatnya
-    /// berdekatan (< 0.05 derajat).
+    /// Two locations are the same if their names match (case-insensitive) and their coordinates are close
+    /// (< 0.05 degrees).
     pub fn same_as(&self, other: &Place) -> bool {
         self.name.to_lowercase() == other.name.to_lowercase()
             && (self.lat - other.lat).abs() < 0.05
             && (self.lon - other.lon).abs() < 0.05
     }
 
-    /// Bentuk tersimpan di `[weather] recent`: "Nama|lat|lon" (4 desimal).
+    /// Stored form in `[weather] recent`: "Name|lat|lon" (4 decimals).
     pub fn to_recent(&self) -> String {
         format!(
             "{}|{:.4}|{:.4}",
@@ -63,7 +63,7 @@ fn valid_coords(lat: f64, lon: f64) -> bool {
         && (-180.0..=180.0).contains(&lon)
 }
 
-/// Baca daftar `recent` dari config: entri rusak dilewati, duplikat dibuang, maksimal 5.
+/// Reads the `recent` list from config: broken entries skipped, duplicates dropped, at most 5.
 pub fn parse_recent(list: &[String]) -> Vec<Place> {
     let mut out: Vec<Place> = Vec::new();
     for entry in list {
@@ -96,7 +96,7 @@ pub fn parse_recent(list: &[String]) -> Vec<Place> {
     out
 }
 
-/// Daftar baru setelah `place` dipakai: di depan, tanpa duplikat, maksimal 5.
+/// The list after using `place`: it goes first, no duplicates, at most 5.
 pub fn push_recent(list: &[Place], place: &Place) -> Vec<Place> {
     let mut out = vec![Place {
         admin: String::new(),
@@ -108,7 +108,7 @@ pub fn push_recent(list: &[Place], place: &Place) -> Vec<Place> {
     out
 }
 
-/// Nilai TOML (array string) untuk `[weather] recent`.
+/// TOML value (string array) for `[weather] recent`.
 pub fn recent_toml(list: &[Place]) -> String {
     let items: Vec<String> = list
         .iter()
@@ -117,7 +117,7 @@ pub fn recent_toml(list: &[Place]) -> String {
     format!("[{}]", items.join(", "))
 }
 
-/// Nilai TOML string untuk `[weather] city`.
+/// TOML string value for `[weather] city`.
 pub fn city_toml(name: &str) -> String {
     format!("\"{}\"", toml_escape(name))
 }
@@ -135,7 +135,7 @@ fn toml_escape(s: &str) -> String {
     out
 }
 
-// ---- Parser JSON minimalis (tanpa serde_json) ----
+// ---- Minimal JSON parser (no serde_json) ----
 
 enum Val {
     Str(String),
@@ -179,7 +179,7 @@ impl<'a> Cur<'a> {
         self.b.get(self.i).copied()
     }
 
-    /// String JSON (kursor di tanda kutip pembuka) dengan escape \n \" \\ \/ \uXXXX (+ surrogate).
+    /// JSON string (cursor on the opening quote) with escapes \n \" \\ \/ \uXXXX (+ surrogates).
     fn string(&mut self) -> Option<String> {
         if !self.eat(b'"') {
             return None;
@@ -203,7 +203,7 @@ impl<'a> Cur<'a> {
                         'u' => {
                             let hi = self.hex4()?;
                             if (0xD800..0xDC00).contains(&hi) {
-                                // Pasangan surrogate: harus disusul \uDC00..DFFF.
+                                // Surrogate pair: \uDC00..DFFF must follow.
                                 if self.s.get(self.i..self.i + 2) == Some("\\u") {
                                     self.i += 2;
                                     let lo = self.hex4()?;
@@ -235,7 +235,7 @@ impl<'a> Cur<'a> {
         Some(v)
     }
 
-    /// Lewati satu nilai (objek/array bersarang, string, angka, literal).
+    /// Skips one value (nested object/array, string, number, literal).
     fn value(&mut self) -> Option<Val> {
         match self.peek()? {
             b'"' => self.string().map(Val::Str),
@@ -257,7 +257,7 @@ impl<'a> Cur<'a> {
         }
     }
 
-    /// Lewati {..} atau [..] lengkap, sadar string.
+    /// Skips a whole {..} or [..], string-aware.
     fn skip_balanced(&mut self) -> Option<()> {
         let mut depth = 0i32;
         loop {
@@ -277,7 +277,7 @@ impl<'a> Cur<'a> {
         }
     }
 
-    /// Objek datar -> pasangan kunci/nilai.
+    /// Flat object -> key/value pairs.
     fn object(&mut self) -> Option<Vec<(String, Val)>> {
         if !self.eat(b'{') {
             return None;
@@ -301,7 +301,7 @@ impl<'a> Cur<'a> {
     }
 }
 
-/// Hasil geocoding: daftar lokasi (kosong bila "results" tidak ada). None = respons tak terbaca.
+/// Geocoding result: the locations (empty if there is no "results"). None = unreadable response.
 pub fn parse_geocoding(json: &str) -> Option<Vec<Place>> {
     let mut top = Cur::new(json);
     if !top.eat(b'{') {
@@ -370,18 +370,18 @@ fn place_from(fields: &[(String, Val)]) -> Option<Place> {
     })
 }
 
-/// Hasil satu pencarian.
+/// Outcome of one search.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Found(Vec<Place>),
     NoResults,
-    /// Jaringan/server tak terjangkau atau respons rusak.
+    /// Network or server unreachable, or a broken response.
     Failed,
 }
 
 static RESULT: Mutex<Option<(u64, Outcome)>> = Mutex::new(None);
 
-/// Ambil hasil pencarian `seq` (hasil basi dari pencarian lama diabaikan).
+/// Takes the result of search `seq` (stale results from older searches are ignored).
 pub fn take_result(seq: u64) -> Option<Outcome> {
     let mut g = RESULT.lock().ok()?;
     match g.take() {
@@ -393,7 +393,7 @@ pub fn take_result(seq: u64) -> Option<Outcome> {
     }
 }
 
-/// Jalur geocoding untuk `query` (sudah dipangkas).
+/// Geocoding path for `query` (already trimmed).
 pub fn search_path(query: &str) -> String {
     format!(
         "/v1/search?name={}&count={MAX_RESULTS}&language=en&format=json",
@@ -401,7 +401,7 @@ pub fn search_path(query: &str) -> String {
     )
 }
 
-/// Cari kota di thread sekali pakai; hasil disimpan di slot lalu `done.post(seq)` dikirim.
+/// Searches for a city on a one-off thread; the result goes into the slot, then `done.post(seq)`.
 pub fn search_async(query: String, seq: u64, done: Notify) {
     let _ = std::thread::Builder::new()
         .name("wictop-geocode".into())
@@ -441,7 +441,7 @@ mod tests {
     #[test]
     fn parses_real_shaped_response() {
         let p = parse_geocoding(SAMPLE).expect("valid");
-        // Entri dengan latitude di luar rentang dibuang.
+        // Entries with an out-of-range latitude are dropped.
         assert_eq!(p.len(), 5);
         assert_eq!(p[0].name, "Jakarta");
         assert_eq!((p[0].lat, p[0].lon), (-6.21462, 106.84513));
@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn empty_and_broken_responses() {
-        // Tanpa pencocokan, Open-Meteo mengirim objek tanpa "results".
+        // With no match, Open-Meteo returns an object without "results".
         assert_eq!(
             parse_geocoding(r#"{"generationtime_ms":0.5}"#),
             Some(Vec::new())
@@ -474,7 +474,7 @@ mod tests {
         assert!(parse_geocoding("").is_none());
         assert!(parse_geocoding("<html>").is_none());
         assert!(parse_geocoding(r#"{"results":[{"name":"A","latitude":1"#).is_none());
-        // Surrogate tunggal tidak membuat panik.
+        // A lone surrogate does not panic.
         let p = parse_geocoding(r#"{"results":[{"name":"A\ud800B","latitude":1,"longitude":2}]}"#)
             .unwrap();
         assert_eq!(p[0].name, "A\u{FFFD}B");
@@ -505,11 +505,11 @@ mod tests {
         }
         let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["F", "E", "D", "C", "B"]);
-        // Memakai lagi "C" memindahkannya ke depan tanpa duplikat.
+        // Reusing "C" moves it to the front without duplicating it.
         list = push_recent(&list, &place("c", 2.0, 10.01));
         let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["c", "F", "E", "D", "B"]);
-        // Nama sama di tempat lain adalah lokasi berbeda.
+        // The same name elsewhere is a different location.
         list = push_recent(&list, &place("D", 50.0, 50.0));
         assert_eq!(list.len(), 5);
         assert_eq!(list.iter().filter(|p| p.name == "D").count(), 2);
@@ -548,7 +548,7 @@ mod tests {
         .map(String::from)
         .to_vec();
         let p = parse_recent(&junk);
-        // "ok" duplikat "Ok"; "Pipe|Name" memakai nama "Pipe|Name"; maksimal 5.
+        // "ok" duplicates "Ok"; "Pipe|Name" keeps the name "Pipe|Name"; at most 5.
         assert_eq!(p.len(), 5);
         assert_eq!(p[0].name, "Ok");
         assert_eq!(p[1].name, "Pipe|Name");

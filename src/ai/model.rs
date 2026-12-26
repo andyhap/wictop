@@ -1,13 +1,13 @@
-//! Model pemakaian AI: parser baris log (Claude Code, Codex), dedupe, agregasi jendela waktu, blok
-//! 5 jam, dan format teks. Semua murni dan diuji dengan baris sintetis (bukan data nyata). Hanya
-//! agregat (waktu + jumlah token) yang disimpan; teks percakapan tidak pernah disimpan.
+//! AI usage model: log line parsers (Claude Code, Codex), dedupe, time-window aggregation, 5-hour
+//! blocks and text formatting. All pure and tested with synthetic lines (no real data). Only aggregates
+//! (time + token counts) are kept; conversation text is never stored.
 
 use super::json;
 
 pub const MIN_MS: i64 = 60_000;
 pub const HOUR_MS: i64 = 60 * MIN_MS;
 pub const BLOCK_MS: i64 = 5 * HOUR_MS;
-/// Riwayat yang disimpan/dipindai: cukup untuk "hari ini" dan awal blok 5 jam yang aktif.
+/// History kept and scanned: enough for "today" and the start of the active 5-hour block.
 pub const KEEP_MS: i64 = 48 * HOUR_MS;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,14 +31,14 @@ pub struct Event {
     pub tokens: u64,
 }
 
-/// Batas pemakaian dari server (hanya Codex): persen terpakai, jendela, kapan direset.
+/// Server-side usage limit (Codex only): percent used, window, reset time.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Limit {
-    /// 0 = primer, 1 = sekunder.
+    /// 0 = primary, 1 = secondary.
     pub slot: u8,
     pub used_percent: f32,
     pub window_min: u32,
-    /// Detik Unix; 0 = tak diketahui.
+    /// Unix seconds; 0 = unknown.
     pub resets_at: i64,
 }
 
@@ -62,14 +62,14 @@ pub struct ToolSummary {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Snapshot {
     pub tools: Vec<ToolSummary>,
-    /// Ada akar WSL yang dilewati karena WSL tidak berjalan.
+    /// A WSL root was skipped because WSL is not running.
     pub wsl_skipped: bool,
     pub at_ms: i64,
 }
 
-// ---------- waktu ----------
+// Time
 
-/// "2026-05-01T12:34:56.789Z" (juga tanpa pecahan, atau offset ±HH:MM) -> ms sejak epoch Unix.
+/// "2026-05-01T12:34:56.789Z" (also without the fraction, or with a ±HH:MM offset) -> ms since Unix epoch.
 pub fn parse_iso_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') {
@@ -120,7 +120,7 @@ pub fn parse_iso_ms(s: &str) -> Option<i64> {
     Some(((days * 86_400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + ms)
 }
 
-/// Hari sejak 1970-01-01 untuk tanggal sipil (algoritma Howard Hinnant, domain publik).
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm, public domain).
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -131,9 +131,9 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-// ---------- parser ----------
+// Parser
 
-/// FNV-1a 64 bit untuk kunci dedupe.
+/// 64-bit FNV-1a for dedupe keys.
 pub fn fnv(parts: &[&str]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for p in parts {
@@ -152,8 +152,8 @@ pub struct ClaudeLine {
     pub tokens: u64,
 }
 
-/// Baris Claude Code berisi pemakaian satu pesan API. Token = input + cache_creation + output
-/// (cache read tidak dihitung). Tanpa message.id baris diabaikan (tak bisa dedupe).
+/// A Claude Code line holding one API message's usage. Tokens = input + cache_creation + output
+/// (cache reads are not counted). Lines without message.id are ignored (they cannot be deduplicated).
 pub fn parse_claude_line(line: &str) -> Option<ClaudeLine> {
     let j = json::parse(line)?;
     if j.get("type").as_str() != Some("assistant") {
@@ -179,9 +179,9 @@ pub fn parse_claude_line(line: &str) -> Option<ClaudeLine> {
 #[derive(Clone, PartialEq, Debug)]
 pub struct CodexLine {
     pub ts_ms: i64,
-    /// Total kumulatif sesi (untuk dedupe baris berulang); None bila baris hanya memuat limit.
+    /// Cumulative session total (to dedupe repeated lines); None if the line only carries limits.
     pub total: Option<u64>,
-    /// Token baris ini: input di luar cache + output.
+    /// This line's tokens: uncached input + output.
     pub tokens: u64,
     pub limits: Vec<Limit>,
 }
@@ -227,7 +227,7 @@ pub fn parse_codex_line(line: &str) -> Option<CodexLine> {
     })
 }
 
-// ---------- agregasi ----------
+// Aggregation
 
 #[derive(Default)]
 pub struct Usage {
@@ -243,7 +243,7 @@ impl Usage {
         }
     }
 
-    /// Buang event lebih tua dari `cutoff_ms`.
+    /// Drops events older than `cutoff_ms`.
     pub fn prune(&mut self, cutoff_ms: i64) {
         self.events.retain(|e| e.ts_ms >= cutoff_ms);
     }
@@ -259,7 +259,7 @@ impl Usage {
         }
     }
 
-    /// (5 menit, 30 menit, hari ini, blok aktif). `midnight_ms` = awal hari lokal.
+    /// (5 minutes, 30 minutes, today, active block). `midnight_ms` = start of the local day.
     pub fn summary(&mut self, now_ms: i64, midnight_ms: i64) -> (u64, u64, u64, Option<Block>) {
         self.sort();
         let sum = |from: i64| {
@@ -278,11 +278,11 @@ impl Usage {
     }
 }
 
-/// Blok 5 jam yang masih berjalan pada `now_ms`. Blok dimulai pada jam penuh (UTC) pesan pertamanya
-/// dan berlangsung 5 jam; pesan yang jatuh setelah akhir blok, atau lebih dari 5 jam sesudah pesan
-/// terakhir, memulai blok baru. `events` harus terurut.
+/// The 5-hour block still running at `now_ms`. A block starts on the full hour (UTC) of its first message
+/// and lasts 5 hours; a message after the block's end, or more than 5 hours after the previous one,
+/// starts a new block. `events` must be sorted.
 pub fn active_block(events: &[Event], now_ms: i64) -> Option<Block> {
-    let mut cur: Option<(Block, i64)> = None; // (blok, ts pesan terakhir)
+    let mut cur: Option<(Block, i64)> = None; // (block, ts of the last message)
     for e in events.iter().filter(|e| e.ts_ms <= now_ms) {
         match &mut cur {
             Some((b, last)) if e.ts_ms < b.end_ms && e.ts_ms - *last < BLOCK_MS => {
@@ -305,21 +305,21 @@ pub fn active_block(events: &[Event], now_ms: i64) -> Option<Block> {
     cur.map(|(b, _)| b).filter(|b| now_ms < b.end_ms)
 }
 
-// ---------- WSL ----------
+// WSL
 
-/// Path UNC milik WSL (`\\wsl.localhost\Distro\...` atau `\\wsl$\Distro\...`).
+/// A WSL UNC path (`\\wsl.localhost\Distro\...` or `\\wsl$\Distro\...`).
 pub fn is_wsl_unc(path: &str) -> bool {
     let p = path.replace('/', "\\").to_ascii_lowercase();
     p.starts_with("\\\\wsl.localhost\\") || p.starts_with("\\\\wsl$\\") || p == "\\\\wsl$"
 }
 
-/// Akar boleh dibaca? Akar WSL hanya bila WSL sedang berjalan; menyentuhnya saat mati akan
-/// membangunkan distro, jadi tidak ada panggilan berkas sama sekali sebelum keputusan ini.
+/// May this root be read? WSL roots only while WSL is running: touching one otherwise would boot the
+/// distro, so no file call at all happens before this decision.
 pub fn root_allowed(path: &str, wsl_awake: bool) -> bool {
     !is_wsl_unc(path) || wsl_awake
 }
 
-// ---------- format ----------
+// Format
 
 pub fn fmt_tokens(n: u64) -> String {
     match n {
@@ -344,7 +344,7 @@ pub fn fmt_remaining(ms: i64) -> String {
     }
 }
 
-/// Nama jendela limit: 300 -> "5 h", 10080 -> "Weekly", lainnya menit/jam/hari.
+/// Limit window name: 300 -> "5 h", 10080 -> "Weekly", otherwise minutes/hours/days.
 pub fn limit_label(window_min: u32) -> String {
     match window_min {
         0 => "Limit".into(),
@@ -355,7 +355,7 @@ pub fn limit_label(window_min: u32) -> String {
     }
 }
 
-/// Angka kecil di bar: total token blok 5 jam yang aktif (semua alat); None bila tak ada blok.
+/// The small number on the bar: total tokens of the active 5-hour block (all tools); None if no block.
 pub fn bar_text(s: &Snapshot) -> Option<String> {
     let blocks: Vec<u64> = s
         .tools
@@ -413,7 +413,7 @@ mod tests {
         .unwrap();
         assert_eq!(l.tokens, 240);
         assert_eq!(l.ts_ms, T0);
-        // Kunci dedupe: id + requestId.
+        // Dedupe key: id + requestId.
         let same =
             parse_claude_line(&claude("m1", "r1", "2026-01-01T12:00:05Z", 10, 200, 0, 30)).unwrap();
         let other =
@@ -457,7 +457,7 @@ mod tests {
             T0 / 1000 + 3600,
             "resets_in_seconds relatif ke waktu baris"
         );
-        // Baris hanya-limit (info null): tanpa token.
+        // Limits-only line (info null): no tokens.
         let only = r#"{"timestamp":"2026-01-01T12:00:00Z","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":5,"window_minutes":300}}}}"#;
         let o = parse_codex_line(only).unwrap();
         assert_eq!((o.total, o.tokens, o.limits.len()), (None, 0, 1));
@@ -471,10 +471,10 @@ mod tests {
     fn windows_and_midnight() {
         let mut u = Usage::default();
         let now = T0 + 10 * HOUR_MS;
-        u.add(now - 2 * MIN_MS, 100); // dalam 5 menit
-        u.add(now - 20 * MIN_MS, 1_000); // dalam 30 menit
-        u.add(now - 3 * HOUR_MS, 10_000); // hari ini
-        u.add(now - 20 * HOUR_MS, 100_000); // kemarin (sebelum tengah malam)
+        u.add(now - 2 * MIN_MS, 100); // within 5 minutes
+        u.add(now - 20 * MIN_MS, 1_000); // within 30 minutes
+        u.add(now - 3 * HOUR_MS, 10_000); // today
+        u.add(now - 20 * HOUR_MS, 100_000); // yesterday (before midnight)
         let midnight = now - 8 * HOUR_MS;
         let (m5, m30, today, _) = u.summary(now, midnight);
         assert_eq!((m5, m30, today), (100, 1_100, 11_100));
@@ -491,7 +491,7 @@ mod tests {
             tokens: k,
         };
         let h0 = T0 - T0.rem_euclid(HOUR_MS);
-        // Pesan pertama 12:20 -> blok 12:00-17:00; pesan 16:59 masuk; pesan 17:30 blok baru.
+        // First message 12:20 -> block 12:00-17:00; a 16:59 message falls in it; 17:30 starts a new block.
         let events = [
             ev(h0 + 20 * MIN_MS, 10),
             ev(h0 + 4 * HOUR_MS + 59 * MIN_MS, 20),
@@ -501,10 +501,10 @@ mod tests {
         assert_eq!((b.start_ms, b.end_ms, b.tokens), (h0, h0 + BLOCK_MS, 30));
         let b2 = active_block(&events, h0 + 6 * HOUR_MS).unwrap();
         assert_eq!((b2.start_ms, b2.tokens), (h0 + 5 * HOUR_MS, 5));
-        // Blok sudah berakhir pada `now`: tidak ada blok aktif.
+        // The block has ended by `now`: no active block.
         assert!(active_block(&events[..2], h0 + 5 * HOUR_MS + 1).is_none());
         assert!(active_block(&[], h0).is_none());
-        // Jeda > 5 jam di dalam blok yang sama mustahil; jeda dari pesan terakhir memulai blok baru.
+        // A gap > 5 h inside one block is impossible; a gap since the last message starts a new block.
         let gap = [ev(h0, 1), ev(h0 + 4 * HOUR_MS, 1), ev(h0 + 9 * HOUR_MS, 7)];
         assert_eq!(active_block(&gap, h0 + 9 * HOUR_MS).unwrap().tokens, 7);
     }

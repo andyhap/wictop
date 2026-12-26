@@ -1,6 +1,5 @@
-//! Kombinasi tombol ("Ctrl+Shift+T") untuk menu aplikasi palsu: parsing, teks tampilan, dan
-//! pengiriman lewat SendInput. Setiap tombol yang ditekan dilepas lagi dalam satu batch yang sama,
-//! jadi modifier tidak pernah tertinggal tertekan.
+//! Key combinations ("Ctrl+Shift+T") for the fake app menu: parsing, display text, and sending through
+//! SendInput. Every key pressed is released in the same batch, so no modifier is ever left stuck down.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, MapVirtualKeyExW, SendInput, VkKeyScanExW, INPUT, INPUT_0, INPUT_KEYBOARD,
@@ -10,9 +9,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
-    /// Kode virtual-key tetap.
+    /// Fixed virtual-key code.
     Vk(u16),
-    /// Tanda baca; kodenya dicari sesuai layout keyboard aplikasi saat dikirim.
+    /// Punctuation; its code is looked up in the target app's keyboard layout when sent.
     Char(char),
 }
 
@@ -25,7 +24,7 @@ pub struct Chord {
     pub key: Key,
 }
 
-/// Nama tombol bernama dan kodenya.
+/// Named keys and their codes.
 const NAMED: [(&str, u16); 22] = [
     ("Esc", 0x1B),
     ("Tab", 0x09),
@@ -42,7 +41,7 @@ const NAMED: [(&str, u16); 22] = [
     ("Up", 0x26),
     ("Right", 0x27),
     ("Down", 0x28),
-    // Ejaan lain yang diterima saat parsing.
+    // Alternate spellings accepted when parsing.
     ("Escape", 0x1B),
     ("Return", 0x0D),
     ("Delete", 0x2E),
@@ -52,13 +51,13 @@ const NAMED: [(&str, u16); 22] = [
     ("Ins", 0x2D),
 ];
 
-/// "Ctrl+Shift+T", "F11", "Alt+Left", "Ctrl+=", "Ctrl+-", "Shift+Esc". Huruf besar/kecil bebas.
+/// "Ctrl+Shift+T", "F11", "Alt+Left", "Ctrl+=", "Ctrl+-", "Shift+Esc". Case-insensitive.
 pub fn parse(text: &str) -> Option<Chord> {
     let text = text.trim();
     if text.is_empty() {
         return None;
     }
-    // "Ctrl++" = Ctrl dan tanda plus.
+    // "Ctrl++" = Ctrl and the plus sign.
     let (mods, key) = match text.strip_suffix("++") {
         Some(rest) => (rest, "+"),
         None => match text.rsplit_once('+') {
@@ -113,7 +112,7 @@ fn key_of(name: &str) -> Option<Key> {
         .map(|&(_, vk)| Key::Vk(vk))
 }
 
-/// Teks tampilan di kolom pintasan menu, mis. "Ctrl+Shift+T".
+/// Text for the menu shortcut column, e.g. "Ctrl+Shift+T".
 pub fn label(c: &Chord) -> String {
     let mut out = String::new();
     for (on, name) in [
@@ -137,7 +136,7 @@ pub fn label(c: &Chord) -> String {
     out
 }
 
-/// Tombol yang harus dikirim dengan bendera "extended".
+/// Keys that must be sent with the "extended" flag.
 fn extended(vk: u16) -> bool {
     matches!(
         vk,
@@ -145,16 +144,16 @@ fn extended(vk: u16) -> bool {
     )
 }
 
-/// Kirim ke jendela depan (pemanggil memastikan jendela depannya sudah benar). `thread` = thread
-/// jendela tujuan, untuk layout keyboard-nya. false kalau tanda baca tidak ada di layout itu.
+/// Sends to the foreground window (the caller ensures it is the right one). `thread` = the target
+/// window's thread, for its keyboard layout. false if the punctuation is not on that layout.
 pub fn send(chord: &Chord, thread: u32) -> bool {
-    // SAFETY: tanpa prasyarat; thread 0 = layout thread kita sendiri.
+    // SAFETY: no preconditions; thread 0 = our own thread's layout.
     let layout = unsafe { GetKeyboardLayout(thread) };
     let mut c = *chord;
     let vk = match c.key {
         Key::Vk(vk) => vk,
         Key::Char(ch) => {
-            // SAFETY: tanpa prasyarat.
+            // SAFETY: no preconditions.
             let scan = unsafe { VkKeyScanExW(ch as u16, layout) };
             if scan == -1 {
                 return false;
@@ -167,7 +166,7 @@ pub fn send(chord: &Chord, thread: u32) -> bool {
         }
     };
     let input = |vk: u16, up: bool| {
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         let scan = unsafe { MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, Some(layout)) } as u16;
         let mut flags = KEYBD_EVENT_FLAGS(0);
         if up {
@@ -201,7 +200,7 @@ pub fn send(chord: &Chord, thread: u32) -> bool {
     inputs.push(input(vk, false));
     inputs.push(input(vk, true));
     inputs.extend(mods.iter().rev().map(|&m| input(m, true)));
-    // SAFETY: array hidup selama panggilan; ukuran struct benar.
+    // SAFETY: the array lives for the call; the struct size is correct.
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
     sent as usize == inputs.len()
 }

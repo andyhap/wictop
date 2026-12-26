@@ -1,25 +1,25 @@
-//! Model Bluetooth murni (tanpa Windows): perangkat, penyatuan duplikat klasik+LE, urutan, ikon
-//! menurut Class of Device, mesin keadaan sambung/putus dan pairing, validasi PIN. Diuji tanpa desktop.
-//! Nama, alamat, dan PIN tidak pernah dicatat.
+//! Pure Bluetooth model (no Windows): devices, merging classic+LE duplicates, ordering, icons by Class of
+//! Device, the connect/disconnect and pairing state machines, PIN validation. Testable without a desktop.
+//! Names, addresses and PINs are never logged.
 
 pub const UNKNOWN: &str = "Unknown Device";
 
-/// Satu perangkat (klasik atau LE). `key` dipakai menyatukan entri klasik dan LE perangkat yang sama.
+/// One device (classic or LE). `key` merges the classic and LE entries of the same device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dev {
-    /// Id DeviceInformation utama (untuk sambung/pairing/lupakan).
+    /// Primary DeviceInformation id (for connect/pair/forget).
     pub id: String,
-    /// Kunci penyatuan: alamat Bluetooth bila ada, selain itu id.
+    /// Merge key: the Bluetooth address if known, otherwise the id.
     pub key: String,
     pub name: String,
     pub paired: bool,
     pub connected: bool,
-    /// Entri LE (sambung lewat GATT); klasik bila false.
+    /// LE entry (connects through GATT); classic if false.
     pub le: bool,
     pub icon: &'static str,
     pub battery: Option<u8>,
     pub signal: Option<i32>,
-    /// Alamat 48-bit bila diketahui.
+    /// 48-bit address if known.
     pub address: Option<u64>,
 }
 
@@ -38,7 +38,7 @@ impl Dev {
     }
 }
 
-/// Alamat "AA:BB:CC:DD:EE:FF" atau "AABBCCDDEEFF" -> u64.
+/// Address "AA:BB:CC:DD:EE:FF" or "AABBCCDDEEFF" -> u64.
 pub fn parse_address(s: &str) -> Option<u64> {
     let hex: String = s.chars().filter(|c| *c != ':' && *c != '-').collect();
     if hex.len() != 12 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -47,7 +47,7 @@ pub fn parse_address(s: &str) -> Option<u64> {
     u64::from_str_radix(&hex, 16).ok()
 }
 
-/// Ikon Segoe Fluent dari Major Device Class (nilai 0..=31).
+/// Segoe Fluent icon for a Major Device Class (values 0..=31).
 pub fn icon_for_major(major: u32) -> &'static str {
     match major {
         1 => "\u{E7F8}", // Computer
@@ -60,8 +60,8 @@ pub fn icon_for_major(major: u32) -> &'static str {
     }
 }
 
-/// Satukan entri dengan `key` sama: tersambung/terpasang di-OR, nama yang ada menang, sinyal terkuat,
-/// baterai yang ada menang; id klasik (non-LE) menjadi id utama.
+/// Merges entries with the same `key`: connected/paired are OR-ed, a present name wins, the strongest
+/// signal and a present battery win; the classic (non-LE) id becomes the primary id.
 pub fn merge(list: Vec<Dev>) -> Vec<Dev> {
     let mut out: Vec<Dev> = Vec::new();
     for d in list {
@@ -91,7 +91,7 @@ pub fn merge(list: Vec<Dev>) -> Vec<Dev> {
     out
 }
 
-/// Urut: tersambung, terpasang, bernama sebelum tak bernama, sinyal kuat, nama.
+/// Order: connected, paired, named before unnamed, strong signal, name.
 pub fn sort(list: &mut [Dev]) {
     list.sort_by(|a, b| {
         b.connected
@@ -107,14 +107,14 @@ pub fn sort(list: &mut [Dev]) {
     });
 }
 
-/// Gabung + urut.
+/// Merge, then sort.
 pub fn normalize(list: Vec<Dev>) -> Vec<Dev> {
     let mut v = merge(list);
     sort(&mut v);
     v
 }
 
-/// "Connected" / "Not Connected" dengan persen baterai bila ada.
+/// "Connected" / "Not Connected", with battery percent if known.
 pub fn status_text(d: &Dev) -> String {
     let base = if d.connected {
         "Connected"
@@ -127,8 +127,7 @@ pub fn status_text(d: &Dev) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Sambung / putus
+// Connect / disconnect
 
 pub const LINK_TIMEOUT_MS: u64 = 15_000;
 
@@ -144,7 +143,7 @@ pub enum LinkPhase {
 pub struct Link {
     pub phase: LinkPhase,
     pub id: String,
-    /// true = menyambung, false = memutus.
+    /// true = connecting, false = disconnecting.
     pub connect: bool,
     pub started: u64,
 }
@@ -174,7 +173,7 @@ impl Link {
         self.phase == LinkPhase::Connecting
     }
 
-    /// Hasil pekerja; hasil untuk perangkat lain atau yang sudah selesai diabaikan.
+    /// Worker result; results for another device or an already finished one are ignored.
     pub fn on_result(&mut self, id: &str, ok: bool) {
         if self.busy() && self.id == id {
             self.phase = if ok {
@@ -197,7 +196,7 @@ impl Link {
         }
     }
 
-    /// Pesan galat bila gagal.
+    /// Error message on failure.
     pub fn message(&self) -> Option<&'static str> {
         (self.phase == LinkPhase::Failed).then_some(if self.connect {
             "Couldn't connect. Make sure the device is on and nearby."
@@ -207,7 +206,6 @@ impl Link {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
 // Pairing
 
 pub const PAIR_TIMEOUT_MS: u64 = 30_000;
@@ -240,14 +238,14 @@ impl PairFail {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PairPhase {
     Idle,
-    /// Menunggu perangkat/Windows mengirim permintaan.
+    /// Waiting for the device or Windows to send a request.
     Starting,
-    /// Upacara menunggu pengguna. `pin` = kode untuk dicocokkan/ditampilkan (kosong bila tidak ada).
+    /// Ceremony waiting for the user. `pin` = code to compare or display (empty if none).
     Prompt {
         kind: PairKind,
         pin: String,
     },
-    /// Pengguna menerima; menunggu hasil.
+    /// User accepted; waiting for the result.
     Working,
     Done,
     Failed(PairFail),
@@ -279,7 +277,7 @@ impl Pairing {
         };
     }
 
-    /// Sedang berjalan (belum selesai/gagal)?
+    /// Still in progress (not done or failed)?
     pub fn active(&self) -> bool {
         matches!(
             self.phase,
@@ -294,8 +292,8 @@ impl Pairing {
         }
     }
 
-    /// Tombol "Pair" ditekan. true bila ada yang harus diterima di sisi Windows (tidak untuk DisplayPin).
-    /// Untuk ProvidePin PIN sudah divalidasi pemanggil.
+    /// "Pair" pressed. true if something must be accepted on the Windows side (not for DisplayPin).
+    /// For ProvidePin the caller has already validated the PIN.
     pub fn accept(&mut self, now: u64) -> bool {
         match &self.phase {
             PairPhase::Prompt { kind, .. } if *kind != PairKind::DisplayPin => {
@@ -307,14 +305,14 @@ impl Pairing {
         }
     }
 
-    /// Batal oleh pengguna (atau panel ditutup).
+    /// Cancelled by the user (or the panel closed).
     pub fn cancel(&mut self) {
         if self.active() {
             self.phase = PairPhase::Failed(PairFail::Cancelled);
         }
     }
 
-    /// Hasil akhir dari pekerja.
+    /// Final result from the worker.
     pub fn on_result(&mut self, r: Result<(), PairFail>) {
         if self.active() {
             self.phase = match r {
@@ -331,7 +329,7 @@ impl Pairing {
     }
 }
 
-/// DevicePairingResultStatus -> hasil.
+/// DevicePairingResultStatus -> outcome.
 pub fn pair_result(status: i32) -> Result<(), PairFail> {
     match status {
         0 | 3 => Ok(()),
@@ -348,7 +346,7 @@ pub enum PinError {
     TooLong,
 }
 
-/// PIN angka 1..=16 digit.
+/// Numeric PIN, 1..=16 digits.
 pub fn validate_pin(pin: &str) -> Result<(), PinError> {
     if pin.is_empty() {
         Err(PinError::Empty)
@@ -361,7 +359,7 @@ pub fn validate_pin(pin: &str) -> Result<(), PinError> {
     }
 }
 
-/// Kode 6 digit dipisah spasi untuk tampilan besar ("123 456").
+/// 6-digit code split by a space for large display ("123 456").
 pub fn format_code(pin: &str) -> String {
     if pin.len() == 6 {
         format!("{} {}", &pin[..3], &pin[3..])
@@ -404,7 +402,7 @@ mod tests {
         assert_eq!(icon_for_major(5), "\u{E962}");
         assert_eq!(icon_for_major(1), "\u{E7F8}");
         assert_eq!(icon_for_major(99), "\u{E702}");
-        // Konsisten dengan pemetaan lama berbasis Class of Device.
+        // Consistent with the older Class of Device based mapping.
         assert_eq!(icon_for_major(4), crate::system::radios::bt_icon(4 << 8));
     }
 
@@ -525,7 +523,7 @@ mod tests {
         p.on_result(Err(PairFail::Failed));
         assert_eq!(p.phase, PairPhase::Failed(PairFail::Failed));
 
-        // DisplayPin: tidak ada yang diterima pengguna; hanya menunggu hasil.
+        // DisplayPin: the user accepts nothing; just wait for the result.
         p.begin("d".into(), 0);
         p.on_request(PairKind::DisplayPin, "654321".into(), 1);
         assert!(!p.accept(2));
@@ -548,7 +546,7 @@ mod tests {
     #[test]
     fn pairing_cancel_timeout_and_ignored_inputs() {
         let mut p = Pairing::default();
-        // Tanpa begin: permintaan dan hasil diabaikan.
+        // Without begin: requests and results are ignored.
         p.on_request(PairKind::ConfirmOnly, String::new(), 0);
         p.on_result(Ok(()));
         assert_eq!(p.phase, PairPhase::Idle);
@@ -558,14 +556,14 @@ mod tests {
         p.begin("d".into(), 0);
         p.cancel();
         assert_eq!(p.phase, PairPhase::Failed(PairFail::Cancelled));
-        // Hasil susulan setelah batal diabaikan.
+        // A late result after cancel is ignored.
         p.on_result(Ok(()));
         assert_eq!(p.phase, PairPhase::Failed(PairFail::Cancelled));
 
         p.begin("d".into(), 1000);
         p.tick(1000 + PAIR_TIMEOUT_MS - 1);
         assert!(p.active());
-        // Permintaan baru mereset batas waktu.
+        // A new request resets the timeout.
         p.on_request(PairKind::ConfirmOnly, String::new(), 20_000);
         p.tick(20_000 + PAIR_TIMEOUT_MS - 1);
         assert!(p.active());

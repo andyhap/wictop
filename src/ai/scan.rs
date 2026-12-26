@@ -1,6 +1,6 @@
-//! Pemindai log lokal: menelusuri `.claude\projects` dan `.codex\sessions`, membaca hanya byte yang
-//! baru ditambahkan (posisi per berkas), dan mengumpulkan agregat ke `model::Usage`. Tidak ada
-//! jaringan; teks percakapan tidak disimpan. Berkas yang gagal dibuka dilewati diam-diam.
+//! Local log scanner: walks `.claude\projects` and `.codex\sessions`, reads only newly appended bytes
+//! (position per file) and collects aggregates into `model::Usage`. No network; conversation text is
+//! not stored. Files that fail to open are skipped silently.
 
 use super::model::{self, Limit, Snapshot, Tool, ToolSummary, Usage, KEEP_MS};
 use std::collections::{HashMap, HashSet};
@@ -9,13 +9,13 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-/// Baris lebih panjang dari ini (mis. blob permintaan) dibuang tanpa diurai.
+/// Longer lines (e.g. request blobs) are dropped without parsing.
 const MAX_LINE: usize = 8 << 20;
-/// Batas telusur folder bersarang di bawah akar log.
+/// Folder nesting limit below a log root.
 const MAX_DEPTH: usize = 6;
 const CHUNK: usize = 256 << 10;
 
-/// Memecah aliran byte menjadi baris utuh; sisa baris yang belum selesai ditahan sampai berikutnya.
+/// Splits a byte stream into whole lines; an unfinished tail is held until the next chunk.
 #[derive(Default)]
 pub struct LineReader {
     carry: Vec<u8>,
@@ -69,7 +69,7 @@ fn emit(bytes: &[u8], f: &mut impl FnMut(&str)) {
 struct FileState {
     pos: u64,
     lines: LineReader,
-    /// Total kumulatif terakhir (Codex) untuk membuang baris token_count yang berulang.
+    /// Last cumulative total (Codex), used to drop repeated token_count lines.
     last_total: u64,
     root: usize,
     seen_scan: u64,
@@ -80,17 +80,17 @@ pub struct Scanner {
     files: HashMap<PathBuf, FileState>,
     claude: Usage,
     codex: Usage,
-    /// Kunci dedupe pesan Claude -> waktu (dipangkas bersama event).
+    /// Claude message dedupe key -> time (pruned along with events).
     seen: HashMap<u64, i64>,
-    /// Limit Codex terbaru per slot: (waktu baris, limit).
+    /// Latest Codex limit per slot: (line time, limit).
     limits: [Option<(i64, Limit)>; 2],
     detected: [bool; 2],
     scan_no: u64,
 }
 
 impl Scanner {
-    /// Satu putaran: temukan berkas, baca byte baru, kembalikan ringkasan. `wsl_awake` hanya
-    /// dipanggil bila ada akar WSL; akar WSL tidak disentuh sama sekali saat WSL mati.
+    /// One pass: find files, read new bytes, return a summary. `wsl_awake` is called only when there is a
+    /// WSL root; WSL roots are not touched at all while WSL is off.
     pub fn scan(
         &mut self,
         roots: &[String],
@@ -135,7 +135,7 @@ impl Scanner {
                 }
             }
         }
-        // Berkas yang hilang dari akar yang dipindai dilupakan; akar yang dilewati tidak disentuh.
+        // Forget files gone from scanned roots; files under skipped roots are left alone.
         let no = self.scan_no;
         self.files
             .retain(|_, s| s.seen_scan == no || !scanned.contains(&s.root));
@@ -152,7 +152,7 @@ impl Scanner {
         st.root = root;
         st.seen_scan = self.scan_no;
         if len < st.pos {
-            // Berkas dipotong/diganti: mulai dari awal.
+            // File truncated or replaced: start over.
             *st = FileState {
                 root,
                 seen_scan: self.scan_no,
@@ -203,7 +203,7 @@ impl Scanner {
             }
             let (m5, m30, today, block) = usage.summary(now_ms, midnight_ms);
             let limits = if tool == Tool::Codex {
-                // Limit yang sudah lewat waktu reset tidak lagi berlaku.
+                // Limits past their reset time no longer apply.
                 self.limits
                     .iter()
                     .flatten()
@@ -260,7 +260,7 @@ fn ingest_codex(
             *slot = Some((l.ts_ms, *lim));
         }
     }
-    // Baris dengan total kumulatif yang tidak naik adalah pengulangan; jangan dihitung lagi.
+    // A line whose cumulative total did not rise is a repeat; don't count it again.
     if let Some(total) = l.total {
         if total > *last_total {
             *last_total = total;
@@ -271,7 +271,7 @@ fn ingest_codex(
     }
 }
 
-/// Kumpulkan `*.jsonl` yang diubah dalam jendela simpan; kedalaman dan jumlah dibatasi.
+/// Collects `*.jsonl` modified within the retention window; depth and count are limited.
 fn collect(dir: &Path, depth: usize, cutoff: i64, out: &mut Vec<PathBuf>) {
     if depth > MAX_DEPTH || out.len() > 20_000 {
         return;
@@ -319,7 +319,7 @@ mod tests {
     fn line_reader_joins_split_lines_and_holds_partial() {
         assert_eq!(lines_of(&[b"ab", b"c\nde", b"f\ng"]), ["abc", "def"]);
         assert_eq!(lines_of(&[b"a\r\n\n b\n"]), ["a", " b"]);
-        // Baris belum selesai tidak dikeluarkan.
+        // The unfinished line is not emitted.
         assert!(lines_of(&[b"tanpa newline"]).is_empty());
     }
 
@@ -383,7 +383,7 @@ mod tests {
         let mut limits = [None; 2];
         let mut last = 0;
         let l1 = codex_line("2026-01-01T12:00:00Z", 100, 80, 30, 20, 10.0);
-        let l2 = codex_line("2026-01-01T12:00:01Z", 100, 80, 30, 20, 11.0); // total sama: pengulangan
+        let l2 = codex_line("2026-01-01T12:00:01Z", 100, 80, 30, 20, 11.0); // same total: a repeat
         let l3 = codex_line("2026-01-01T12:05:00Z", 160, 50, 0, 10, 12.5);
         for l in [&l1, &l2, &l3] {
             ingest_codex(l, 0, &mut last, &mut usage, &mut limits);
@@ -412,17 +412,17 @@ mod tests {
         let mid = 1_767_225_600_000;
         let roots = vec![root.to_string_lossy().into_owned()];
         let mut sc = Scanner::default();
-        // Waktu berkas = sekarang (nyata), jadi pakai jam nyata agar berkas dianggap segar.
+        // The files are modified now (for real), so use the real clock for them to count as fresh.
         let real_now = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64;
         let iso = |ms: i64| {
-            // Bangun ISO dari ms dengan memakai tanggal sipil via pencarian mundur sederhana.
+            // Build ISO from ms, finding the civil date with a simple backward search.
             let secs = ms / 1000;
             let days = secs.div_euclid(86_400);
             let rem = secs.rem_euclid(86_400);
-            // Konversi hari -> tanggal (Hinnant).
+            // Days -> date (Hinnant).
             let z = days + 719_468;
             let era = z.div_euclid(146_097);
             let doe = z - era * 146_097;
@@ -442,12 +442,12 @@ mod tests {
         };
         let mut f = File::create(&file).unwrap();
         writeln!(f, "{}", claude_line("a", &iso(real_now - 60_000), 100)).unwrap();
-        write!(f, "{{\"type\":\"assistant\",\"parti").unwrap(); // baris setengah tertulis
+        write!(f, "{{\"type\":\"assistant\",\"parti").unwrap(); // half-written line
         f.flush().unwrap();
         let s1 = sc.scan(&roots, real_now, real_now - 3_600_000, || false, &|| false);
         let t = &s1.tools[0];
         assert_eq!((t.tool, t.m5), (Tool::Claude, 101));
-        // Lanjutan baris + baris baru: hanya yang baru dihitung.
+        // Rest of the line plus a new line: only the new data is counted.
         let rest = format!(
             "al\"}}\n{}\n",
             claude_line("b", &iso(real_now - 30_000), 50)
@@ -456,10 +456,10 @@ mod tests {
         f.flush().unwrap();
         let s2 = sc.scan(&roots, real_now, mid, || false, &|| false);
         assert_eq!(s2.tools[0].m5, 101 + 51);
-        // Dipindai lagi tanpa perubahan: tidak ada hitung ganda.
+        // Rescanned with no changes: nothing is counted twice.
         let s3 = sc.scan(&roots, real_now, mid, || false, &|| false);
         assert_eq!(s3.tools[0].m5, 152);
-        // Dipotong: dibaca ulang dari awal, dedupe mencegah hitung ganda.
+        // Truncated: reread from the start; dedupe prevents double counting.
         drop(f);
         std::fs::write(
             &file,
@@ -488,7 +488,7 @@ mod tests {
         );
         assert!(s.wsl_skipped && s.tools.is_empty());
         assert_eq!(asked, 1);
-        // Tanpa akar WSL, pengecekan proses tidak pernah dipanggil.
+        // With no WSL root, the process check is never called.
         let s = sc.scan(
             &[],
             1_767_268_800_000,
