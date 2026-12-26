@@ -1,46 +1,60 @@
-# wictop
+<p align="center">
+  <img src="assets/logo.png" width="128" alt="wictop icon">
+</p>
 
-Menu bar dan notch/island ringan untuk Windows 11, terinspirasi tampilan macOS. Ditulis dengan Rust, Win32,
-Direct2D, dan DirectComposition (tanpa WebView). Satu proses kecil: bar di tepi atas yang mereservasi ruang
-sebagai AppBar, dengan notch/island di tengahnya.
+<h1 align="center">wictop</h1>
 
-## Fitur utama
+<p align="center">
+  <a href="https://github.com/andyhap/wictop/releases/latest"><img src="https://img.shields.io/github/v/release/andyhap/wictop?label=version" alt="Latest version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/built%20with-Rust-orange?logo=rust" alt="Built with Rust">
+  <img src="https://img.shields.io/badge/UI-Win32%20%2B%20Direct2D-555" alt="Win32 and Direct2D">
+  <img src="https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4" alt="Windows 11 x64">
+</p>
 
-- Menu bar: logo, nama aplikasi aktif, judul menu aplikasi, bahasa input, volume, baterai, Wi-Fi, jam.
-- Notch/island: musik (SMTC), HUD, notifikasi, panel dengan tab Timer, Clipboard, Shelf, System, lirik.
-- Tiga gaya kaca: Classic, Clear, Frosted.
-- Panel status: Wi-Fi, Bluetooth, Pusat Kontrol (bisa disunting), Cuaca, Pusat Notifikasi, Suara, Baterai, Focus.
-- Settings bawaan (jendela Direct2D) dengan penerapan langsung.
+<p align="center">English · <a href="README.id.md">Bahasa Indonesia</a></p>
 
-## Pasang
+A lightweight menu bar and notch/island for Windows 11, inspired by the look of macOS. It is written in Rust
+on Win32, Direct2D and DirectComposition, with no WebView. One small process draws a bar along the top edge
+that reserves its space as an AppBar, with a notch/island in the middle.
 
-Unduh `wictop-setup.exe` dari [GitHub Releases](https://github.com/andyhap/wictop/releases) lalu jalankan.
-Pemasang tidak ditandatangani, jadi SmartScreen bisa memperingatkan: pilih **More info** > **Run anyway**.
-Pemasangan hanya untuk pengguna saat ini, tanpa hak admin ([docs/installer.md](docs/installer.md)).
+## Features
 
-## Persyaratan
+- Menu bar: logo, active app name, the app's menu titles, input language, volume, battery, Wi-Fi, clock.
+- Notch/island: music (SMTC), HUDs, notifications, and a panel with Timer, Clipboard, Shelf, System and lyrics tabs.
+- Three glass looks: Classic, Clear, Frosted.
+- Status panels: Wi-Fi, Bluetooth, an editable Control Center, Weather, Notification Center, Sound, Battery, Focus.
+- Built-in Settings window (Direct2D) that applies changes live.
 
-Windows 11 (x64). Untuk membangun sendiri: dari WSL/Linux memakai nix (lihat `build.sh`); di Windows cukup rustup
-(target `x86_64-pc-windows-gnu`; MSVC belum didukung).
+## Install
 
-## Build dan jalankan
+Download `wictop-setup.exe` from [GitHub Releases](https://github.com/andyhap/wictop/releases) and run it.
+The installer is not code-signed, so SmartScreen may warn: choose **More info** > **Run anyway**.
+It installs for the current user only and needs no admin rights ([docs/installer.md](docs/installer.md)).
 
-    ./build.sh                                        # release; hasil: target/x86_64-pc-windows-gnu/release/wictop.exe
+## Requirements
+
+Windows 11 (x64). To build it yourself: from WSL/Linux with nix (see `build.sh`), or on Windows with rustup
+(target `x86_64-pc-windows-gnu`; MSVC is not supported yet).
+
+## Build and run
+
+    ./build.sh                                        # release build: target/x86_64-pc-windows-gnu/release/wictop.exe
     ./build.sh clippy --release --all-targets -- -D warnings
     ./build.sh test --release
-    cargo build --release                             # native di Windows (target gnu)
+    cargo build --release                             # native on Windows (gnu target)
 
-Tanpa pemasang: salin `wictop.exe` ke folder tetap lalu jalankan. Perintah:
+Without the installer, copy `wictop.exe` to a permanent folder and run it. Commands:
 
-    wictop                    # mulai
-    wictop --quit             # minta instance yang jalan menutup diri
-    wictop --autostart on|off # jalankan saat login (HKCU\...\Run, tanpa admin)
-    wictop --autostart high   # startup prioritas tinggi (scheduled task saat login, tanpa admin)
+    wictop                    # start
+    wictop --quit             # ask the running instance to exit
+    wictop --autostart on|off # run at sign-in (HKCU\...\Run, no admin)
+    wictop --autostart high   # high-priority startup (scheduled task at sign-in, no admin)
 
 ## Config
 
-`config.toml` dibuat di sebelah exe (atau di `%APPDATA%\wictop` bila folder exe tak bisa ditulis). Semua
-kunci opsional; perubahan dari Settings berlaku langsung, perubahan manual lewat logo > wictop >
+`config.toml` is created next to the exe (or in `%APPDATA%\wictop` when the exe folder is not writable). Every
+key is optional. Changes made in Settings apply immediately; after editing the file by hand, use logo > wictop >
 "Reload Config".
 
 ```toml
@@ -54,24 +68,24 @@ look = "clear"      # "classic" | "clear" | "frosted"
 style = "island"    # "notch" | "island" | "notification"
 ```
 
-Referensi lengkap: [docs/config.md](docs/config.md).
+Full reference: [docs/config.md](docs/config.md).
 
-## Perilaku penting
+## Behavior
 
-- Bar mendaftar sebagai AppBar `ABE_TOP` per monitor dan dilepas di setiap jalur keluar; taskbar bawah tidak disentuh.
-- Instance tunggal (named mutex).
-- Hemat idle: digerakkan event, tanpa loop render; timer hanya hidup selama ada yang bergerak.
-- Fullscreen: notch dan bar mundur hanya untuk aplikasi fullscreen sungguhan di monitor utama.
-- Jendela yang puncaknya tertinggal di balik bar diturunkan (`[bar] keep_windows_below`, bisa dimatikan).
+- The bar registers as an `ABE_TOP` AppBar on each monitor and unregisters on every exit path. The bottom taskbar is left alone.
+- Single instance (named mutex).
+- Idle-friendly: event-driven, no render loop. Timers run only while something is moving.
+- Fullscreen: the notch and bar step aside only for real fullscreen apps on the primary monitor.
+- Windows whose top edge ends up behind the bar are moved down (`[bar] keep_windows_below`, can be turned off).
 
-## Dokumentasi
+## Documentation
 
-Indeks: [docs/README.md](docs/README.md). Panduan fitur: [docs/fitur.md](docs/fitur.md). Arsitektur:
-[docs/arsitektur.md](docs/arsitektur.md). Pengembangan: [docs/pengembangan.md](docs/pengembangan.md). Batas yang diketahui:
-[docs/batasan.md](docs/batasan.md).
+The technical docs are in Indonesian. Index: [docs/README.md](docs/README.md). Feature guide:
+[docs/fitur.md](docs/fitur.md). Architecture: [docs/arsitektur.md](docs/arsitektur.md). Development:
+[docs/pengembangan.md](docs/pengembangan.md). Known limits: [docs/batasan.md](docs/batasan.md).
 
-## Lisensi
+## License
 
-MIT, lihat [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
 
-Tidak berafiliasi dengan Apple Inc. macOS adalah merek dagang Apple Inc.
+Not affiliated with Apple Inc. macOS is a trademark of Apple Inc.
