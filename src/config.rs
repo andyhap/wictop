@@ -420,7 +420,7 @@ pub struct Items {
     pub weather: bool,
     /// Lyrics line in the bar while a song plays (off by default).
     pub lyrics: bool,
-    /// Background app tray icons: "hidden" (default, Control Center right-click) | "grouped" (bar button).
+    /// Background app tray icons: "grouped" (default, bar button) | "hidden" (Control Center right-click).
     pub tray_icons: TrayMode,
     pub search: bool,
     pub control_center: bool,
