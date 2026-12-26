@@ -1,21 +1,21 @@
-//! Edit tertunda untuk state di `RefCell` yang bisa sedang dipinjam saat pesan Win32 masuk bersarang.
+//! Deferred edits for `RefCell` state that may still be borrowed when a nested Win32 message arrives.
 //!
-//! Panggilan seperti `SHAppBarMessage` atau `SendMessage` memproses pesan kiriman (sent) dari proses lain
-//! selagi menunggu, jadi wndproc bisa terpanggil lagi di tengah fungsi yang masih memegang pinjaman.
-//! `borrow_mut` di jalur itu panic ("RefCell already borrowed") dan, dengan `panic = "abort"`, mematikan
-//! wictop. Antrean ini menyimpan edit yang datang saat nilai sedang dipinjam, lalu menerapkannya nanti
-//! (lewat pesan yang di-post) dengan urutan yang sama.
+//! Calls such as `SHAppBarMessage` or `SendMessage` process sent messages from other processes while they
+//! wait, so the wndproc can be re-entered in the middle of a function that still holds a borrow. `borrow_mut`
+//! on that path panics ("RefCell already borrowed") and, with `panic = "abort"`, kills wictop. This queue
+//! holds edits that arrive while the value is borrowed and applies them later (via a posted message), in the
+//! same order.
 
 use std::cell::RefCell;
 
 type Edit<T> = Box<dyn FnOnce(&mut T)>;
 
-/// Hasil satu edit.
+/// Result of one edit.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Applied {
     Changed,
     Unchanged,
-    /// Nilai sedang dipinjam: edit diantrekan.
+    /// The value is borrowed: the edit is queued.
     Deferred,
 }
 
@@ -32,7 +32,7 @@ impl<T> Default for EditQueue<T> {
 }
 
 impl<T: Clone + PartialEq> EditQueue<T> {
-    /// Terapkan `edit` sekarang bila `cell` bebas; bila sedang dipinjam, antrekan.
+    /// Apply `edit` now if `cell` is free; queue it if borrowed.
     pub fn apply(&self, cell: &RefCell<T>, edit: Edit<T>) -> Applied {
         match cell.try_borrow_mut() {
             Ok(mut v) => {
@@ -53,7 +53,7 @@ impl<T: Clone + PartialEq> EditQueue<T> {
         }
     }
 
-    /// Ambil semua edit yang tertunda (urutan datang).
+    /// Take all deferred edits (arrival order).
     pub fn take(&self) -> Vec<Edit<T>> {
         self.edits
             .try_borrow_mut()
@@ -76,7 +76,7 @@ mod tests {
         let cell = RefCell::new(vec![0]);
         let q = EditQueue::default();
         {
-            let _held = cell.borrow(); // mis. `draw`/`sync_monitors` memegang pinjaman
+            let _held = cell.borrow(); // e.g. `draw`/`sync_monitors` holds a borrow
             assert_eq!(q.apply(&cell, Box::new(|v| v.push(1))), Applied::Deferred);
             assert_eq!(q.apply(&cell, Box::new(|v| v.push(2))), Applied::Deferred);
             assert!(!q.is_empty());

@@ -1,4 +1,4 @@
-//! Efek latar bar: acrylic (accent policy, dengan lapisan warna) atau Mica bawaan DWM.
+//! Bar background effect: acrylic (accent policy, with a color tint) or DWM's built-in Mica.
 
 use std::ffi::c_void;
 
@@ -36,8 +36,8 @@ struct CompositionAttribute {
 
 pub fn apply(hwnd: HWND, look: &BarLook, rounded: bool) {
     let mica = look.material == Material::Mica;
-    // Acrylic lewat DWMSBT menjadi warna polos saat jendela tidak aktif (bar tidak pernah aktif),
-    // jadi acrylic memakai accent policy.
+    // Acrylic through DWMSBT turns into a flat color while the window is inactive (the bar is never active),
+    // so acrylic uses the accent policy.
     match look.material {
         Material::Acrylic(tint, alpha) => {
             accent(hwnd, ACCENT_ENABLE_ACRYLICBLURBEHIND, abgr(tint, alpha))
@@ -51,7 +51,7 @@ pub fn apply(hwnd: HWND, look: &BarLook, rounded: bool) {
         cyTopHeight: sheet,
         cyBottomHeight: sheet,
     };
-    // SAFETY: hwnd milik kita; struct hidup selama panggilan.
+    // SAFETY: hwnd is ours; the structs live for the duration of the calls.
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
@@ -72,9 +72,9 @@ pub fn apply(hwnd: HWND, look: &BarLook, rounded: bool) {
     );
 }
 
-/// Atribut yang tidak dikenal versi Windows ini diabaikan saja.
+/// Attributes unknown to this Windows version are ignored.
 fn set<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: &T) {
-    // SAFETY: ukuran yang dikirim sama dengan ukuran `value`.
+    // SAFETY: the size passed equals the size of `value`.
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -85,13 +85,13 @@ fn set<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: &T) {
     }
 }
 
-/// SetWindowCompositionAttribute tidak terdokumentasi, jadi diambil saat jalan.
+/// SetWindowCompositionAttribute is undocumented, so it is looked up at runtime.
 fn accent(hwnd: HWND, state: i32, gradient: u32) {
     type SetAttribute = unsafe extern "system" fn(HWND, *mut CompositionAttribute) -> BOOL;
     let mut policy = AccentPolicy {
         state,
-        // flags 0: acrylic tetap hidup (mengikuti yang di belakang). Dengan flags 2 DWM membekukan
-        // acrylic menjadi warna rata (diukur: 48 di atas latar 40, 128, dan 220).
+        // flags 0: acrylic stays live (follows what is behind). With flags 2 DWM freezes the acrylic into a
+        // flat color (measured: 48 over backgrounds of 40, 128 and 220).
         flags: 0,
         gradient,
         animation: 0,
@@ -101,7 +101,7 @@ fn accent(hwnd: HWND, state: i32, gradient: u32) {
         data: &mut policy as *mut _ as *mut c_void,
         size: size_of::<AccentPolicy>(),
     };
-    // SAFETY: tanda tangan sesuai dengan fungsi user32; pointer hidup selama panggilan.
+    // SAFETY: the signature matches the user32 function; the pointers live for the duration of the call.
     unsafe {
         let Ok(user32) = GetModuleHandleW(w!("user32.dll")) else {
             return;
@@ -114,7 +114,7 @@ fn accent(hwnd: HWND, state: i32, gradient: u32) {
     }
 }
 
-/// Format gradient accent: 0xAABBGGRR. Alpha 0 membuat acrylic mati, jadi minimal 1.
+/// Accent gradient format: 0xAABBGGRR. Alpha 0 turns acrylic off, so the minimum is 1.
 fn abgr(color: Rgb, opacity: f32) -> u32 {
     let a = ((opacity.clamp(0.0, 1.0) * 255.0).round() as u32).max(1);
     a << 24 | (color.2 as u32) << 16 | (color.1 as u32) << 8 | color.0 as u32

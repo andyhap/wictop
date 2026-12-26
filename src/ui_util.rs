@@ -1,8 +1,8 @@
-//! Pembantu gambar kecil yang dipakai bersama: persegi dan persegi membulat Direct2D.
+//! Small shared drawing helpers: Direct2D rectangles and rounded rectangles.
 //!
-//! Dua varian `rounded` sengaja dipertahankan karena semantiknya berbeda: `rounded` memakai radius
-//! apa adanya (kartu Settings/About/alert), `rounded_clamped` menjepit radius ke setengah sisi
-//! terpendek (bar, menu, panel, pill) supaya bentuk kecil tidak menjadi cacat.
+//! The two `rounded` variants are deliberate because their semantics differ: `rounded` uses the radius as is
+//! (Settings/About/alert cards), `rounded_clamped` clamps it to half the shortest side (bar, menus, panels,
+//! pill) so small shapes don't break.
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{
@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, DWRITE_MEASURING_MODE_NATURAL};
 use windows_numerics::Matrix3x2;
 
-/// Persegi dari pojok kiri-atas dan ukuran.
+/// Rectangle from top-left corner and size.
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
     D2D_RECT_F {
         left: x,
@@ -23,7 +23,7 @@ pub fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
     }
 }
 
-/// Persegi membulat dengan radius apa adanya.
+/// Rounded rectangle with the radius as given.
 pub fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
     D2D1_ROUNDED_RECT {
         rect: r,
@@ -32,7 +32,7 @@ pub fn rounded(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
     }
 }
 
-/// Persegi membulat; radius dijepit ke [0, setengah sisi terpendek].
+/// Rounded rectangle; radius clamped to [0, half the shortest side].
 pub fn rounded_clamped(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
     let radius = radius
         .min((r.bottom - r.top) / 2.0)
@@ -41,11 +41,11 @@ pub fn rounded_clamped(r: D2D_RECT_F, radius: f32) -> D2D1_ROUNDED_RECT {
     rounded(r, radius)
 }
 
-/// Lapisan opasitas yang dibatasi ke `bounds` (ruang gambar saat ini): D2D hanya mengalokasikan dan
-/// menggabungkan area itu, bukan seluruh target. Dipasangkan dengan `PopLayer`.
+/// Opacity layer limited to `bounds` (current drawing space): D2D allocates and composites only that area,
+/// not the whole target. Pair with `PopLayer`.
 ///
 /// # Safety
-/// Harus dipanggil di antara BeginDraw dan EndDraw.
+/// Must be called between BeginDraw and EndDraw.
 pub unsafe fn push_opacity_in(dc: &ID2D1DeviceContext, alpha: f32, bounds: D2D_RECT_F) {
     dc.PushLayer(
         &D2D1_LAYER_PARAMETERS1 {
@@ -61,13 +61,12 @@ pub unsafe fn push_opacity_in(dc: &ID2D1DeviceContext, alpha: f32, bounds: D2D_R
     );
 }
 
-/// Teks (glyph ikon) dipertebal: digambar di pusat dan digeser `d` ke empat arah (garis ikon tipis
-/// Segoe Fluent Icons jadi lebih tebal secara merata; font ikon tidak punya bobot tebal). Opasitas
-/// kuas dihormati: bila < 1, kelimanya digambar penuh di dalam satu lapisan berbatas supaya
-/// tumpang-tindih tidak menggelapkan hasil.
+/// Text (icon glyph) made bolder: drawn centered and offset by `d` in four directions (thickens the thin
+/// lines of Segoe Fluent Icons evenly; the icon font has no bold weight). Brush opacity is respected: below
+/// 1, all five are drawn fully inside one bounded layer so overlaps don't darken the result.
 ///
 /// # Safety
-/// Harus dipanggil di antara BeginDraw dan EndDraw.
+/// Must be called between BeginDraw and EndDraw.
 pub unsafe fn draw_text_bold(
     dc: &ID2D1DeviceContext,
     wide: &[u16],

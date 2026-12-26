@@ -1,8 +1,8 @@
-//! Pembantu uji: gambar ke bitmap WIC offscreen lalu simpan PNG di %TEMP% (untuk diperiksa mata).
+//! Test helpers: draw to an offscreen WIC bitmap and save a PNG in %TEMP% (for visual inspection).
 
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 
-/// Gambar ke bitmap WIC lalu simpan PNG di %TEMP% (untuk diperiksa mata).
+/// Draw to a WIC bitmap and save a PNG in %TEMP% (for visual inspection).
 pub fn render_png(name: &str, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceContext)) {
     use windows::core::Interface;
     use windows::Win32::Graphics::Direct2D::Common::{
@@ -65,8 +65,8 @@ pub fn render_png(name: &str, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceCont
     }
 }
 
-/// Rata-rata ms per frame untuk `n` gambar penuh (BeginDraw..EndDraw) di target WIC software;
-/// `draw(frame_index, dc)`. Angka relatif (WARP sungguhan di Settings bisa berbeda).
+/// Average ms per frame over `n` full draws (BeginDraw..EndDraw) on a software WIC target;
+/// `draw(frame_index, dc)`. Relative figures (real WARP in Settings may differ).
 pub fn time_frames(w: u32, h: u32, n: u32, mut draw: impl FnMut(u32, &ID2D1DeviceContext)) -> f64 {
     use windows::core::Interface;
     use windows::Win32::Graphics::Direct2D::Common::{
@@ -117,8 +117,8 @@ pub fn time_frames(w: u32, h: u32, n: u32, mut draw: impl FnMut(u32, &ID2D1Devic
     }
 }
 
-/// Target WIC pra-kali yang bertahan antar frame (seperti permukaan DComp): `frame` menjalankan
-/// satu BeginDraw..EndDraw tanpa mengosongkan apa pun sendiri; `pixels` membaca BGRA pra-kali.
+/// Premultiplied WIC target that persists across frames (like a DComp surface): `frame` runs one
+/// BeginDraw..EndDraw without clearing anything itself; `pixels` reads premultiplied BGRA.
 pub struct Target {
     pub dc: ID2D1DeviceContext,
     bmp: windows::Win32::Graphics::Imaging::IWICBitmap,
@@ -158,7 +158,7 @@ impl Target {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                 },
-                // 96 dpi tetap: skala ditangani pemanggil lewat transform, seperti Canvas.
+                // Fixed 96 dpi: the caller handles scale through the transform, like Canvas.
                 dpiX: 96.0,
                 dpiY: 96.0,
                 ..Default::default()
@@ -166,7 +166,7 @@ impl Target {
             let rt = factory.CreateWicBitmapRenderTarget(&bmp, &props).unwrap();
             let dc: ID2D1DeviceContext = rt.cast().unwrap();
             let t = Self { dc, bmp, w, h };
-            // Mulai TRANSPARAN (alpha 0): kode yang mengandalkan isi sebelumnya ketahuan.
+            // Start TRANSPARENT (alpha 0): code relying on previous content gets caught.
             t.frame(|dc| dc.Clear(None));
             t
         }
@@ -190,7 +190,7 @@ impl Target {
         buf
     }
 
-    /// (jumlah piksel alpha < 255, koordinat pertama).
+    /// (number of pixels with alpha < 255, first coordinate).
     pub fn transparent(&self) -> (usize, Option<(u32, u32)>) {
         let px = self.pixels();
         let mut n = 0;

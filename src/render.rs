@@ -1,5 +1,5 @@
-//! Direct2D di atas DirectComposition. Gambar disimpan compositor, jadi tidak ada loop render:
-//! Menggambar hanya saat isi berubah.
+//! Direct2D on top of DirectComposition. The compositor keeps the drawn content, so there is no render
+//! loop: drawing happens only when the content changes.
 
 use windows::core::{Interface, Result, HSTRING};
 use windows::Win32::Foundation::{HMODULE, HWND, POINT, RECT};
@@ -27,36 +27,36 @@ use windows_numerics::Matrix3x2;
 
 use crate::config::Rgb;
 
-/// Satu perangkat grafis untuk semua jendela, supaya RAM tidak dobel.
+/// One graphics device for all windows, so RAM isn't doubled.
 #[derive(Clone)]
 pub struct Gpu(IDCompositionDesktopDevice, ID2D1Device);
 
 impl Gpu {
     pub fn new() -> Result<Self> {
-        // WARP dulu: untuk bar setipis ini render CPU jauh lebih hemat RAM daripada driver GPU.
+        // WARP first: for a bar this thin, CPU rendering uses far less RAM than the GPU driver.
         let d3d =
             d3d_device(D3D_DRIVER_TYPE_WARP).or_else(|_| d3d_device(D3D_DRIVER_TYPE_HARDWARE))?;
-        // SAFETY: objek COM dibuat dan dipakai di thread UI yang sama.
+        // SAFETY: COM objects are created and used on the same UI thread.
         unsafe {
             let d2d = D2D1CreateDevice(&d3d.cast::<IDXGIDevice>()?, None)?;
             Ok(Self(DCompositionCreateDevice2(&d2d)?, d2d))
         }
     }
 
-    /// Lepas cache internal Direct2D (glyph, bitmap sementara) setelah jendela besar ditutup,
-    /// supaya memori yang dipakai jendela itu kembali.
+    /// Frees Direct2D's internal caches (glyphs, temporary bitmaps) after a large window closes, so the
+    /// memory that window used is returned.
     pub fn trim(&self) {
-        // SAFETY: perangkat hidup; hanya membersihkan cache.
+        // SAFETY: the device is alive; this only clears caches.
         unsafe { self.1.ClearResources(0) };
     }
 
-    /// Perangkat Direct2D yang sama, untuk Windows.UI.Composition (menu).
+    /// The same Direct2D device, for Windows.UI.Composition (menus).
     pub fn d2d(&self) -> &ID2D1Device {
         &self.1
     }
 }
 
-/// Permukaan satu jendela. Gambar disimpan compositor, jadi tidak ada loop render.
+/// The surface of one window. The compositor keeps the drawing, so there is no render loop.
 pub struct Canvas {
     gpu: Gpu,
     _target: IDCompositionTarget,
@@ -66,7 +66,7 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(gpu: &Gpu, hwnd: HWND) -> Result<Self> {
-        // SAFETY: hwnd hidup; semua objek satu thread.
+        // SAFETY: hwnd is alive; all objects are on one thread.
         unsafe {
             let target = gpu.0.CreateTargetForHwnd(hwnd, true)?;
             let visual = gpu.0.CreateVisual()?;
@@ -80,10 +80,10 @@ impl Canvas {
         }
     }
 
-    /// Opasitas dan geseran vertikal seluruh isi jendela (animasi muncul bar). Gagal bila compositor
-    /// tidak mendukung IDCompositionVisual3; pemanggil lalu tidak menyembunyikan apa pun.
+    /// Opacity and vertical offset of the whole window content (bar reveal animation). Fails if the
+    /// compositor lacks IDCompositionVisual3; the caller then hides nothing.
     pub fn set_reveal(&self, opacity: f32, offset_y: f32) -> Result<()> {
-        // SAFETY: visual milik kanvas ini; semua objek satu thread.
+        // SAFETY: the visual belongs to this canvas; all objects are on one thread.
         unsafe {
             let visual: windows::Win32::Graphics::DirectComposition::IDCompositionVisual3 =
                 self.visual.cast()?;
@@ -93,7 +93,7 @@ impl Canvas {
         }
     }
 
-    /// `paint` menggambar dalam piksel logis (`scale` = DPI / 96) di permukaan transparan.
+    /// `paint` draws in logical pixels (`scale` = DPI / 96) on a transparent surface.
     pub fn frame(
         &mut self,
         width: u32,
@@ -101,7 +101,7 @@ impl Canvas {
         scale: f32,
         paint: impl FnOnce(&ID2D1DeviceContext) -> Result<()>,
     ) -> Result<()> {
-        // SAFETY: BeginDraw selalu dipasangkan dengan EndDraw; tidak ada `?` di antaranya.
+        // SAFETY: BeginDraw is always paired with EndDraw; there is no `?` in between.
         unsafe {
             let surface = match &self.surface {
                 Some((s, w, h)) if (*w, *h) == (width, height) => s.clone(),
@@ -136,9 +136,9 @@ impl Canvas {
 }
 
 impl Canvas {
-    /// Seperti [`Canvas::frame`] tetapi hanya memperbarui `dirty` (piksel fisik: kiri, atas, kanan,
-    /// bawah). Hanya area itu yang dikosongkan dan digambar ulang; sisanya tetap. Permukaan harus
-    /// sudah pernah digambar penuh pada ukuran ini, kalau tidak, kembali `Ok(false)` tanpa menggambar.
+    /// Like [`Canvas::frame`] but updates only `dirty` (physical pixels: left, top, right, bottom). Only that
+    /// area is cleared and redrawn; the rest stays. The surface must already have been drawn in full at this
+    /// size, otherwise returns `Ok(false)` without drawing.
     pub fn frame_rect(
         &mut self,
         width: u32,
@@ -159,7 +159,7 @@ impl Canvas {
         if r <= l || b <= t {
             return Ok(true);
         }
-        // SAFETY: BeginDraw selalu dipasangkan dengan EndDraw; tidak ada `?` di antaranya.
+        // SAFETY: BeginDraw is always paired with EndDraw; there is no `?` in between.
         unsafe {
             let update = RECT {
                 left: l,
@@ -180,16 +180,16 @@ impl Canvas {
     }
 }
 
-/// Seperti [`prepare`] tetapi hanya mengosongkan `update` (piksel fisik, relatif ke jendela) dan
-/// menjepit semua gambar berikutnya ke sana. Pasangkan dengan `PopAxisAlignedClip`.
+/// Like [`prepare`] but clears only `update` (physical pixels, window-relative) and clips all later drawing
+/// to it. Pair with `PopAxisAlignedClip`.
 fn prepare_clipped(dc: &ID2D1DeviceContext, scale: f32, offset: POINT, update: RECT) {
-    // BeginDraw(update) memberi `offset` = tempat pojok kiri-atas `update` di atlas: titik (x, y)
-    // permukaan jatuh di offset + (x - update.left, y - update.top).
+    // BeginDraw(update) returns `offset` = where the top-left of `update` sits in the atlas: surface point
+    // (x, y) lands at offset + (x - update.left, y - update.top).
     let origin = POINT {
         x: offset.x - update.left,
         y: offset.y - update.top,
     };
-    // SAFETY: dipanggil di antara BeginDraw dan EndDraw.
+    // SAFETY: called between BeginDraw and EndDraw.
     unsafe {
         dc.SetDpi(96.0, 96.0);
         dc.SetTransform(&Matrix3x2 {
@@ -222,12 +222,12 @@ fn prepare_clipped(dc: &ID2D1DeviceContext, scale: f32, offset: POINT, update: R
     }
 }
 
-/// Siapkan konteks hasil BeginDraw: satuan piksel logis (`scale` = DPI / 96) mulai dari `offset`
-/// (posisi di atlas compositor), teks grayscale (permukaan transparan), latar dikosongkan.
+/// Sets up the context returned by BeginDraw: logical pixel units (`scale` = DPI / 96) starting at `offset`
+/// (position in the compositor atlas), grayscale text (transparent surface), background cleared.
 pub fn prepare(dc: &ID2D1DeviceContext, scale: f32, offset: POINT) {
-    // SAFETY: dipanggil di antara BeginDraw dan EndDraw.
+    // SAFETY: called between BeginDraw and EndDraw.
     unsafe {
-        // Koordinat memakai piksel; skala DPI lewat transform supaya offset atlas tetap tepat.
+        // Coordinates are in pixels; DPI scaling goes through the transform so the atlas offset stays exact.
         dc.SetDpi(96.0, 96.0);
         dc.SetTransform(&Matrix3x2 {
             M11: scale,
@@ -237,7 +237,7 @@ pub fn prepare(dc: &ID2D1DeviceContext, scale: f32, offset: POINT) {
             M31: offset.x as f32,
             M32: offset.y as f32,
         });
-        // Permukaan transparan: ClearType tidak bisa, jadi grayscale secara eksplisit.
+        // Transparent surface: ClearType can't work, so set grayscale explicitly.
         dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         dc.Clear(None);
     }
@@ -245,7 +245,7 @@ pub fn prepare(dc: &ID2D1DeviceContext, scale: f32, offset: POINT) {
 
 fn d3d_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     let mut device = None;
-    // SAFETY: hanya `device` yang diminta sebagai keluaran.
+    // SAFETY: only `device` is requested as output.
     unsafe {
         D3D11CreateDevice(
             None,
@@ -262,11 +262,11 @@ fn d3d_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     device.ok_or_else(windows::core::Error::empty)
 }
 
-/// `wanted` kalau terpasang, selain itu `fallback`.
+/// `wanted` if installed, otherwise `fallback`.
 pub fn font_family(factory: &IDWriteFactory, wanted: &str, fallback: &str) -> HSTRING {
     let wanted = HSTRING::from(wanted);
     let (mut index, mut exists) = (0u32, false.into());
-    // SAFETY: keluaran ke variabel lokal.
+    // SAFETY: outputs go to local variables.
     let found = unsafe {
         let mut fonts = None;
         factory.GetSystemFontCollection(&mut fonts, false).is_ok()

@@ -1,18 +1,18 @@
-//! Log crash permanen: hook panic menambah satu entri ke `%LOCALAPPDATA%\wictop\crash.log`.
+//! Persistent crash log: the panic hook appends one entry to `%LOCALAPPDATA%\wictop\crash.log`.
 //!
-//! Build memakai `panic = "abort"` dan binari di-strip, jadi tanpa log ini pesan panic hilang.
-//! Isi entri sengaja kecil: waktu, versi, lokasi, pesan (dipotong), nama thread. Tanpa dump memori
-//! dan tanpa backtrace. Semua kegagalan I/O diabaikan: hook tidak boleh memicu panic lagi.
+//! The build uses `panic = "abort"` and the binary is stripped, so without this log the panic message is
+//! lost. Entries are deliberately small: time, version, location, message (truncated), thread name. No memory
+//! dump and no backtrace. All I/O failures are ignored: the hook must not panic again.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Batas ukuran file; bila terlampaui, bagian lama dibuang.
+/// File size limit; beyond it the oldest part is dropped.
 pub const MAX_BYTES: usize = 64 * 1024;
-/// Batas panjang pesan panic (karakter).
+/// Maximum panic message length (characters).
 const MAX_MESSAGE: usize = 300;
 
-/// Potong ke `max` karakter (bukan byte) dan tambahkan "..." bila terpotong.
+/// Cuts to `max` characters (not bytes), adding "..." if truncated.
 pub fn truncate_chars(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}...", &s[..i]),
@@ -20,7 +20,7 @@ pub fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
-/// Ganti isi profil pengguna dengan `%USERPROFILE%` supaya nama akun tidak ikut tertulis.
+/// Replaces the user profile path with `%USERPROFILE%` so the account name isn't written out.
 pub fn mask_profile(text: &str, profile: Option<&str>) -> String {
     match profile {
         Some(p) if p.len() > 3 => text.replace(p, "%USERPROFILE%"),
@@ -28,7 +28,7 @@ pub fn mask_profile(text: &str, profile: Option<&str>) -> String {
     }
 }
 
-/// Satu entri log (satu blok, diakhiri baris kosong). Satu baris per kolom, pesan satu baris.
+/// One log entry (a block ending in a blank line). One line per field, message on a single line.
 pub fn format_entry(
     time: &str,
     version: &str,
@@ -45,7 +45,7 @@ pub fn format_entry(
     )
 }
 
-/// Gabungkan `old` dan `entry`; bila lebih dari `max` byte, buang bagian lama (mulai di batas entri).
+/// Joins `old` and `entry`; above `max` bytes, drops the oldest part (cutting at an entry boundary).
 pub fn rotate(old: &str, entry: &str, max: usize) -> String {
     let mut all = String::with_capacity(old.len() + entry.len());
     all.push_str(old);
@@ -57,7 +57,7 @@ pub fn rotate(old: &str, entry: &str, max: usize) -> String {
     while cut < all.len() && !all.is_char_boundary(cut) {
         cut += 1;
     }
-    // Mulai di awal entri berikutnya bila ada ("\n[" setelah baris kosong).
+    // Start at the next entry if there is one ("\n[" after a blank line).
     let tail = &all[cut..];
     match tail.find("\n\n[") {
         Some(i) => tail[i + 2..].to_string(),
@@ -65,7 +65,7 @@ pub fn rotate(old: &str, entry: &str, max: usize) -> String {
     }
 }
 
-/// Tambahkan `entry` ke `path` (membuat folder bila perlu). Galat diabaikan.
+/// Appends `entry` to `path` (creating the folder if needed). Errors are ignored.
 pub fn append(path: &Path, entry: &str, max: usize) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -80,7 +80,6 @@ pub fn append(path: &Path, entry: &str, max: usize) {
     }
 }
 
-/// Lokasi log: `%LOCALAPPDATA%\wictop\crash.log`.
 pub fn default_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(PathBuf::from(base).join("wictop").join("crash.log"))
@@ -95,7 +94,7 @@ fn version() -> String {
 
 fn local_time() -> String {
     use windows::Win32::System::SystemInformation::GetLocalTime;
-    // SAFETY: GetLocalTime tidak punya prasyarat.
+    // SAFETY: GetLocalTime has no preconditions.
     let t = unsafe { GetLocalTime() };
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
@@ -103,7 +102,7 @@ fn local_time() -> String {
     )
 }
 
-/// Dipanggil dari hook panic. Tidak pernah panic; semua galat diabaikan.
+/// Called from the panic hook. Never panics; all errors are ignored.
 pub fn record(info: &std::panic::PanicHookInfo<'_>) {
     let Some(path) = default_path() else {
         return;
@@ -197,7 +196,7 @@ mod tests {
         }
         assert!(log.contains("masalah-49"));
         assert!(!log.contains("masalah-0 "));
-        // Mulai di awal entri utuh.
+        // Starts at the beginning of a whole entry.
         assert!(log.starts_with('['));
     }
 

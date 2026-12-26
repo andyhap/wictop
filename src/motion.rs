@@ -1,51 +1,51 @@
-//! Kurva gerak bersama: durasi, easing, dan pegas per tema (lihat
-//! docs/animasi.md). Animasi Composition memakai `Motion` sebagai keyframe (dijalankan DWM pada
-//! refresh rate layar); animasi CPU memakai fungsi yang sama dengan waktu nyata dari `frame`.
+//! Shared motion curves: durations, easing and springs per look (see docs/animasi.md). Composition
+//! animations use `Motion` as keyframes (run by DWM at the display refresh rate); CPU animations use the
+//! same functions with real time from `frame`.
 
 use crate::theme::GlassMaterial;
 
-/// Kurva waktu 0..1 -> 0..1.
+/// Time curve 0..1 -> 0..1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
-    /// cubic-bezier CSS (x1, y1, x2, y2).
+    /// CSS cubic-bezier (x1, y1, x2, y2).
     Bezier(f32, f32, f32, f32),
-    /// Pegas teredam (response detik, damping ratio); nilai dicuplik per keyframe.
+    /// Damped spring (response in seconds, damping ratio); sampled per keyframe.
     Spring(f32, f32),
 }
 
-/// "ease" CSS.
+/// CSS "ease".
 pub const EASE: Curve = Curve::Bezier(0.25, 0.1, 0.25, 1.0);
 pub const EASE_OUT: Curve = Curve::Bezier(0.0, 0.0, 0.58, 1.0);
 pub const EASE_IN_OUT: Curve = Curve::Bezier(0.42, 0.0, 0.58, 1.0);
-/// 1 - (1 - u)^2 tepat sebagai cubic-bezier.
+/// 1 - (1 - u)^2 exactly, as a cubic-bezier.
 pub const OUT_QUAD: Curve = Curve::Bezier(1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 1.0);
-/// Hampiran out-expo (1 - 2^(-10u)) sebagai cubic-bezier.
+/// Out-expo (1 - 2^(-10u)) approximated as a cubic-bezier.
 pub const OUT_EXPO: Curve = Curve::Bezier(0.16, 1.0, 0.3, 1.0);
 
-/// Satu tahap: dari `from` ke 1 (masuk) atau dari 1 ke `to` (keluar), selama `ms`.
+/// One stage: from `from` to 1 (enter) or from 1 to `to` (exit), over `ms`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Track {
     pub ms: u32,
     pub curve: Curve,
 }
 
-/// Gerak buka/tutup satu permukaan (menu, panel, Pusat Kontrol).
+/// Open/close motion of one surface (menu, panel, Control Center).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
     pub fade_in: Track,
-    /// Skala awal saat buka.
+    /// Initial scale on open.
     pub scale_from: f32,
     pub scale_in: Track,
-    /// Opasitas tutup = 1 - curve(u).
+    /// Closing opacity = 1 - curve(u).
     pub fade_out: Track,
-    /// Skala akhir saat tutup; skala = 1 - (1 - scale_to) * curve(u), selama `fade_out.ms`.
+    /// Final scale on close; scale = 1 - (1 - scale_to) * curve(u), over `fade_out.ms`.
     pub scale_to: f32,
     pub scale_out: Curve,
 }
 
 impl Motion {
-    /// Panel dan menu: Classic (pegas 96% -> 100%) atau gaya kaca Clear/Frosted
-    /// (fade 80 ms, 98% -> 100% out-expo).
+    /// Panels and menus: Classic (spring 96% -> 100%) or the glass looks Clear/Frosted
+    /// (80 ms fade, 98% -> 100% out-expo).
     pub fn panel(glass: GlassMaterial) -> Self {
         match glass {
             GlassMaterial::Classic => Self {
@@ -85,9 +85,9 @@ impl Motion {
         }
     }
 
-    /// Pusat Kontrol Clear/Frosted: lahir 95% dan tumbuh ~100 ms; wadah memudar cepat (100 ms) karena
-    /// ubinnya sendiri muncul berurutan (`widgets::stagger_plan`);
-    /// tutup 220 ms menyusut ke 88%.
+    /// Clear/Frosted Control Center: starts at 95% and grows in ~100 ms; the container fades quickly (100 ms)
+    /// because its tiles appear one after another themselves (`widgets::stagger_plan`); closes in 220 ms,
+    /// shrinking to 88%.
     pub fn control_center() -> Self {
         Self {
             fade_in: Track {
@@ -109,7 +109,7 @@ impl Motion {
     }
 }
 
-/// Pegas teredam standar dari 0 ke 1 (osilator harmonik, `response` = periode tak teredam).
+/// Standard damped spring from 0 to 1 (harmonic oscillator, `response` = undamped period).
 pub fn spring(t: f32, response: f32, damping: f32) -> f32 {
     if t <= 0.0 {
         return 0.0;
@@ -122,7 +122,7 @@ pub fn spring(t: f32, response: f32, damping: f32) -> f32 {
     1.0 - (-damping * w * t).exp() * ((wd * t).cos() + damping * w / wd * (wd * t).sin())
 }
 
-/// cubic-bezier pada waktu `u` (0..1): cari parameter dari x (Newton, cadangan bisection).
+/// cubic-bezier at time `u` (0..1): solves the parameter from x (Newton, bisection fallback).
 pub fn bezier(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
     let u = u.clamp(0.0, 1.0);
     let coord = |s: f32, a: f32, b: f32| {
@@ -158,7 +158,7 @@ pub fn bezier(u: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
 }
 
 impl Curve {
-    /// Nilai kurva pada `ms` milidetik dari total `total_ms`.
+    /// Curve value at `ms` milliseconds out of `total_ms`.
     pub fn at(self, ms: f32, total_ms: u32) -> f32 {
         let u = (ms / total_ms.max(1) as f32).clamp(0.0, 1.0);
         match self {
@@ -174,23 +174,23 @@ impl Curve {
     }
 }
 
-/// Umur cache pembacaan "Tampilkan animasi di Windows" (ms). Query SPI dibaca ulang paling sering
-/// sekali per detik; tanpa timer atau polling: hanya dibaca saat ada yang bertanya.
+/// Cache lifetime of the Windows "Show animations" reading (ms). The SPI query is re-read at most once a
+/// second; no timer or polling: it is read only when someone asks.
 const REDUCED_TTL_MS: u64 = 1000;
 
-/// Kebijakan cache murni: apakah nilai tersimpan (dibaca di `at`) masih berlaku pada `now`?
+/// Pure cache policy: is the value stored at `at` still valid at `now`?
 fn cache_fresh(at: Option<u64>, now: u64, ttl: u64) -> bool {
     at.is_some_and(|t| now.saturating_sub(t) < ttl)
 }
 
-/// Windows meminta animasi dimatikan ("Tampilkan animasi di Windows" off)? Satu-satunya pembaca
-/// SPI_GETCLIENTAREAANIMATION; semua animasi (bar, pill, panel, menu, Settings, Hello) memakainya.
+/// Does Windows ask for animations to be off ("Show animations in Windows" off)? The only reader of
+/// SPI_GETCLIENTAREAANIMATION; every animation (bar, pill, panel, menu, Settings, Hello) uses it.
 pub fn reduced() -> bool {
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    // 0 = belum pernah dibaca (GetTickCount64 selalu > 0 setelah boot).
+    // 0 = never read (GetTickCount64 is always > 0 after boot).
     static READ_AT: AtomicU64 = AtomicU64::new(0);
     static VALUE: AtomicBool = AtomicBool::new(false);
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
     let at = READ_AT.load(Ordering::Relaxed);
     if cache_fresh((at != 0).then_some(at), now, REDUCED_TTL_MS) {
@@ -207,7 +207,7 @@ fn read_reduced() -> bool {
         SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     };
     let mut on: i32 = 1;
-    // SAFETY: SPI_GETCLIENTAREAANIMATION menulis satu BOOL (4 byte).
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL (4 bytes).
     let read = unsafe {
         SystemParametersInfoW(
             SPI_GETCLIENTAREAANIMATION,
@@ -229,7 +229,7 @@ mod tests {
         assert!(cache_fresh(Some(5000), 5000, 1000));
         assert!(cache_fresh(Some(5000), 5999, 1000));
         assert!(!cache_fresh(Some(5000), 6000, 1000));
-        // Jam mundur tidak membuat cache basi selamanya valid-salah: dianggap segar.
+        // A clock going backwards doesn't expire the cache: it counts as fresh.
         assert!(cache_fresh(Some(5000), 4000, 1000));
     }
 
@@ -253,7 +253,7 @@ mod tests {
     fn spring_settles() {
         assert_eq!(spring(0.0, 0.3, 0.78), 0.0);
         assert!((spring(0.52, 0.30, 0.78) - 1.0).abs() < 0.01);
-        // Teredam kurang: sempat melewati 1.
+        // Underdamped: overshoots 1.
         assert!((0..50).any(|i| spring(i as f32 * 0.01, 0.30, 0.78) > 1.0));
         assert_eq!(Curve::Spring(0.30, 0.78).at(520.0, 520), 1.0);
     }

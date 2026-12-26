@@ -1,36 +1,35 @@
-//! Penampung rahasia (token) di RAM: kapasitas tetap (tanpa realokasi yang meninggalkan salinan),
-//! dinolkan saat dibuang, dan `Debug` yang menyamarkan isinya supaya tak bisa bocor ke log atau
-//! `crash.log` lewat format apa pun.
+//! In-RAM holder for a secret (token): fixed capacity (no reallocation that leaves copies behind), zeroed on
+//! drop, and a `Debug` that masks the content so it can't leak into logs or `crash.log` through any format.
 
 use std::fmt;
 
-/// Panjang token maksimum (token GitHub ~93 karakter; sisanya lega).
+/// Maximum token length (a GitHub token is ~93 characters; the rest is headroom).
 pub const MAX_LEN: usize = 255;
 
-/// Nolkan buffer dengan tulis volatil (tidak dibuang kompilator).
+/// Zeroes a buffer with volatile writes (not optimized away by the compiler).
 pub fn wipe(buf: &mut [u8]) {
     for b in buf.iter_mut() {
-        // SAFETY: penunjuk dari referensi mutable yang valid.
+        // SAFETY: pointer from a valid mutable reference.
         unsafe { std::ptr::write_volatile(b, 0) };
     }
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Sama dengan `wipe`, untuk buffer UTF-16 (header HTTP).
+/// Same as `wipe`, for UTF-16 buffers (HTTP headers).
 pub fn wipe_u16(buf: &mut [u16]) {
     for b in buf.iter_mut() {
-        // SAFETY: penunjuk dari referensi mutable yang valid.
+        // SAFETY: pointer from a valid mutable reference.
         unsafe { std::ptr::write_volatile(b, 0) };
     }
     std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Karakter yang boleh ada di token: ASCII tercetak tanpa spasi.
+/// Characters allowed in a token: printable ASCII without spaces.
 pub fn token_char_ok(c: char) -> bool {
     c.is_ascii_graphic()
 }
 
-/// Token: sengaja tidak `Clone` dan tidak punya `Display`.
+/// Token: deliberately neither `Clone` nor `Display`.
 pub struct Secret {
     buf: Vec<u8>,
 }
@@ -42,7 +41,7 @@ impl Secret {
         }
     }
 
-    /// Salin dari byte (mis. hasil Credential Manager); None bila kosong atau terlalu panjang.
+    /// Copy from bytes (e.g. a Credential Manager result); None if empty or too long.
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         if bytes.is_empty() || bytes.len() > MAX_LEN {
             return None;
@@ -52,7 +51,7 @@ impl Secret {
         Some(s)
     }
 
-    /// Tambah satu karakter; false bila tak diizinkan atau penuh.
+    /// Append one character; false if disallowed or full.
     pub fn push(&mut self, c: char) -> bool {
         if !token_char_ok(c) || self.buf.len() >= MAX_LEN {
             return false;
@@ -90,7 +89,7 @@ impl Default for Secret {
 impl Drop for Secret {
     fn drop(&mut self) {
         let cap = self.buf.capacity();
-        // SAFETY: kapasitas milik Vec ini; semua byte di dalamnya boleh ditulis.
+        // SAFETY: capacity owned by this Vec; every byte in it is writable.
         unsafe {
             self.buf.set_len(cap);
         }

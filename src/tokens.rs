@@ -1,85 +1,85 @@
-//! Token desain bersama: radius, warna status, dan skala font panel. Nilai di sini adalah nilai
-//! yang dipakai tampilan; ganti angkanya di sini, jangan menulis literal di tempat lain.
+//! Shared design tokens: radii, status colors and the panel font scale. The values here are the ones the UI
+//! uses; change numbers here, don't write literals elsewhere.
 //!
-//! Lokasi: modul tingkat atas (bukan di `menu/`) karena dipakai juga oleh Settings, About, dan
-//! panel bar. Opasitas teks tetap di `theme.rs` (`secondary_alpha`, `PanelLook`), tidak digandakan.
+//! Top-level module (not under `menu/`) because Settings, About and the bar panels use it too. Text opacity
+//! stays in `theme.rs` (`secondary_alpha`, `PanelLook`), not duplicated.
 
 use crate::config::Rgb;
 
-// ---- Radius (dp) ----
+// Radii (dp)
 
-/// Kontrol di Settings/About (tombol, kolom, segmen).
+/// Controls in Settings/About (buttons, fields, segments).
 pub const CTRL_R: f32 = 7.0;
-/// Kartu di Settings/About.
+/// Cards in Settings/About.
 pub const CARD_R: f32 = 10.0;
-/// Panel dasar (Baterai, Suara, Cuaca, Wi-Fi, Bluetooth, AI Usage, ...). Dijepit ke minimum gaya
-/// lewat `menu::panel::effective_radius`.
+/// Base panel (Battery, Sound, Weather, Wi-Fi, Bluetooth, AI Usage, ...). Clamped to the look's minimum by
+/// `menu::panel::effective_radius`.
 pub const PANEL_R: f32 = 12.0;
-/// Pusat Notifikasi.
+/// Notification Center.
 pub const PANEL_LG_R: f32 = 16.0;
-/// Pusat Kontrol.
+/// Control Center.
 pub const PANEL_XL_R: f32 = 18.0;
-/// Sorotan hover baris panel. (Kontrol dialog memakai `CTRL_R` = 7; selisih 1 dp sengaja dibiarkan.)
+/// Panel row hover highlight. (Dialog controls use `CTRL_R` = 7; the 1 dp difference is intentional.)
 pub const HOVER_R: f32 = 6.0;
 
-// ---- Warna status ----
+// Status colors
 
-/// Bahaya/kritis (merah sistem).
+/// Danger/critical (system red).
 pub const DANGER: Rgb = Rgb(255, 69, 58);
-/// Peringatan (oranye sistem).
+/// Warning (system orange).
 pub const WARN: Rgb = Rgb(255, 159, 10);
 
-// ---- Ikon bar ----
+// Bar icons
 
-/// Tebal garis ikon vektor bar (Control Center, AI, Wi-Fi). Baterai (garis tepi 1.0 redup, bentuk
-/// wadah) dan tepi sorotan item (0.8) berperan lain dan tidak memakainya.
+/// Stroke width of the bar's vector icons (Control Center, AI, Wi-Fi). Battery (dim 1.0 outline, shape of
+/// the casing) and item highlight edges (0.8) play other roles and don't use it.
 pub const ICON_STROKE: f32 = 1.5;
 
-// ---- Disabled ----
+// Disabled
 
-/// Opasitas teks/ikon/kontrol yang nonaktif (semua permukaan). Nonaktif juga berarti tanpa
-/// hover/tekan dan tanpa hit (kursor tetap panah).
+/// Opacity of disabled text/icons/controls (all surfaces). Disabled also means no hover/press and no hit
+/// (the cursor stays an arrow).
 pub const DISABLED_ALPHA: f32 = 0.35;
 
-/// Warna (ink, alpha) untuk teks/ikon nonaktif.
+/// (ink, alpha) color for disabled text/icons.
 pub fn disabled(ink: Rgb) -> (Rgb, f32) {
     (ink, DISABLED_ALPHA)
 }
 
-// ---- Skala font panel (pt, dihitung dari ukuran dasar menu) ----
+// Panel font scale (pt, derived from the base menu size)
 
-/// Lantai ukuran font teks sekunder di panel (pt); tidak ada teks sekunder yang lebih kecil.
+/// Floor for secondary text size in panels (pt); no secondary text is smaller.
 pub const MIN_SECONDARY_PT: f32 = 11.5;
 
-/// Ukuran dasar (isi baris) dari ukuran font yang dikonfigurasi.
+/// Base size (row content) from the configured font size.
 pub fn body(font_size: f32) -> f32 {
     font_size.clamp(9.0, 20.0)
 }
-/// Judul panel.
+/// Panel title.
 pub fn title(base: f32) -> f32 {
     (base + 0.5).clamp(11.0, 20.0)
 }
-/// Teks sekunder (subjudul, tombol, judul tile).
+/// Secondary text (subtitles, buttons, tile titles).
 pub fn secondary(base: f32) -> f32 {
     (base - 1.0).max(MIN_SECONDARY_PT)
 }
-/// Teks keterangan terkecil (header grup, sub-tile).
+/// Smallest caption text (group headers, sub-tiles).
 pub fn caption(base: f32) -> f32 {
     (base - 1.5).max(MIN_SECONDARY_PT)
 }
-/// Teks tebal di tile tengah.
+/// Bold text in the center tile.
 pub fn emphasis(base: f32) -> f32 {
     (base + 3.0).clamp(14.0, 22.0)
 }
-/// Judul bagian.
+/// Section title.
 pub fn heading(base: f32) -> f32 {
     (base + 1.0).clamp(12.0, 22.0)
 }
-/// Judul bagian besar.
+/// Large section title.
 pub fn heading_large(base: f32) -> f32 {
     (base + 3.0).clamp(13.0, 24.0)
 }
-/// Angka statistik besar.
+/// Large statistic number.
 pub fn stat(base: f32) -> f32 {
     (base + 7.0).clamp(16.0, 28.0)
 }

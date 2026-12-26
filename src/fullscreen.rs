@@ -1,7 +1,7 @@
-//! Rekonsiliasi status fullscreen. Pemberitahuan AppBar (ABN_FULLSCREENAPP) bisa hilang atau
-//! terlambat (overlay screenshot, game dengan anti-cheat, Explorer restart), sehingga notch
-//! tersangkut tersembunyi. Keputusan "benar-benar fullscreen" diambil dari keadaan nyata
-//! (`SHQueryUserNotificationState` + jendela latar depan), bukan dari pemberitahuan saja.
+//! Fullscreen state reconciliation. AppBar notifications (ABN_FULLSCREENAPP) can be lost or late (screenshot
+//! overlays, games with anti-cheat, Explorer restarts), which leaves the notch stuck hidden. "Really
+//! fullscreen" is decided from actual state (`SHQueryUserNotificationState` + the foreground window), not
+//! from the notification alone.
 
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
@@ -21,13 +21,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GW_HWNDPREV, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
-/// Selang rekonsiliasi saat flag fullscreen menyala.
+/// Reconciliation interval while the fullscreen flag is on.
 pub const RECONCILE_MS: u32 = 2000;
-/// Berapa bacaan "bukan fullscreen" berturut-turut sebelum flag dilepas (meredam balapan fokus
-/// sesaat setelah ABN true).
+/// Consecutive "not fullscreen" readings before the flag is released (absorbs a brief focus race right
+/// after ABN true).
 pub const CLEAR_AFTER: u8 = 2;
 
-/// Status notifikasi pengguna dari shell (nilai yang relevan saja).
+/// The shell's user notification state (relevant values only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quns {
     Busy,
@@ -37,22 +37,20 @@ pub enum Quns {
     Other,
 }
 
-/// Fakta tentang jendela latar depan.
+/// Facts about the foreground window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Foreground {
-    /// Ada jendela, bukan shell/desktop/milik sendiri, tidak diminimalkan, dan menutup penuh
-    /// monitor bar.
+    /// A window that isn't shell/desktop/ours, isn't minimized, and fully covers the bar's monitor.
     pub covers_monitor: bool,
 }
 
-/// Keputusan murni: apakah sekarang benar-benar ada aplikasi fullscreen?
+/// Pure decision: is there really a fullscreen app right now?
 ///
-/// - Presentation: pilihan eksplisit pengguna, dipercaya tanpa melihat jendela.
-/// - Busy / D3D fullscreen: shell menganggap ada aplikasi fullscreen, tetapi BUSY juga bisa
-///   tertinggal setelah aplikasinya kehilangan fokus atau selesai; karena itu hanya dipercaya
-///   bila jendela latar depan memang menutup monitor.
-/// - Accepts / QuietTime / NotPresent / App: bukan fullscreen.
-/// - Query gagal (`None`): andalkan geometri jendela.
+/// - Presentation: an explicit user choice, trusted without looking at windows.
+/// - Busy / D3D fullscreen: the shell thinks an app is fullscreen, but BUSY can linger after that app loses
+///   focus or exits, so it is trusted only if the foreground window actually covers the monitor.
+/// - Accepts / QuietTime / NotPresent / App: not fullscreen.
+/// - Query failed (`None`): rely on window geometry.
 pub fn decide(quns: Option<Quns>, fg: Foreground) -> bool {
     match quns {
         Some(Quns::Presentation) => true,
@@ -61,7 +59,7 @@ pub fn decide(quns: Option<Quns>, fg: Foreground) -> bool {
     }
 }
 
-/// Jendela dengan rect `win` menutup penuh monitor `mon`, dan layak dihitung sebagai aplikasi.
+/// Window rect `win` fully covers monitor `mon` and qualifies as an application.
 pub fn covers(win: RECT, mon: RECT, minimized: bool, shell_or_own: bool) -> bool {
     !minimized
         && !shell_or_own
@@ -71,12 +69,12 @@ pub fn covers(win: RECT, mon: RECT, minimized: bool, shell_or_own: bool) -> bool
         && win.bottom >= mon.bottom
 }
 
-/// Penghitung hysteresis: melepas flag hanya setelah `CLEAR_AFTER` bacaan negatif berturut-turut.
+/// Hysteresis counter: releases the flag only after `CLEAR_AFTER` consecutive negative readings.
 #[derive(Default, Debug)]
 pub struct Votes(u8);
 
 impl Votes {
-    /// Catat satu bacaan; true bila flag harus dilepas sekarang.
+    /// Record one reading; true if the flag should be released now.
     pub fn observe(&mut self, fullscreen: bool) -> bool {
         if fullscreen {
             self.0 = 0;
@@ -93,13 +91,13 @@ impl Votes {
 
 fn class_of(hwnd: HWND) -> String {
     let mut buf = [0u16; 64];
-    // SAFETY: buffer lokal.
+    // SAFETY: local buffer.
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
     String::from_utf16_lossy(&buf[..n.min(buf.len())])
 }
 
 fn query() -> Option<Quns> {
-    // SAFETY: tanpa argumen; hasil hanya dibaca.
+    // SAFETY: no arguments; the result is only read.
     let s = unsafe { SHQueryUserNotificationState() }.ok()?;
     Some(match s {
         x if x == QUNS_BUSY => Quns::Busy,
@@ -123,7 +121,7 @@ fn primary_rect() -> Option<RECT> {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
-    // SAFETY: struct lokal.
+    // SAFETY: local struct.
     unsafe {
         let mon = MonitorFromPoint(Default::default(), MONITOR_DEFAULTTOPRIMARY);
         GetMonitorInfoW(mon, &mut info)
@@ -132,7 +130,7 @@ fn primary_rect() -> Option<RECT> {
     }
 }
 
-/// Jendela depan bila ia menutup monitor utama (dan layak dihitung).
+/// The foreground window if it covers the primary monitor (and qualifies).
 fn foreground(own: &[HWND]) -> (Foreground, Option<HWND>) {
     match primary_rect() {
         Some(mon) => foreground_on(mon, own),
@@ -145,7 +143,7 @@ fn foreground(own: &[HWND]) -> (Foreground, Option<HWND>) {
     }
 }
 
-/// Jendela depan bila ia menutup monitor `mon` (dan layak dihitung).
+/// The foreground window if it covers monitor `mon` (and qualifies).
 fn foreground_on(mon: RECT, own: &[HWND]) -> (Foreground, Option<HWND>) {
     let none = (
         Foreground {
@@ -153,7 +151,7 @@ fn foreground_on(mon: RECT, own: &[HWND]) -> (Foreground, Option<HWND>) {
         },
         None,
     );
-    // SAFETY: hanya membaca jendela latar depan dan monitor utama.
+    // SAFETY: only reads the foreground window and primary monitor.
     unsafe {
         let hwnd = GetForegroundWindow();
         let mut win = RECT::default();
@@ -174,28 +172,28 @@ fn foreground_on(mon: RECT, own: &[HWND]) -> (Foreground, Option<HWND>) {
     }
 }
 
-/// Fakta satu jendela fullscreen yang dilacak.
+/// Facts about one tracked fullscreen window.
 #[derive(Clone, Copy, Debug)]
 pub struct WindowFacts {
-    /// Masih ada dan terlihat.
+    /// Still exists and is visible.
     pub alive: bool,
     pub iconic: bool,
     pub cloaked: bool,
     pub rect: RECT,
 }
 
-/// Satu jendela di atas jendela fullscreen dalam z-order.
+/// One window above the fullscreen window in z-order.
 #[derive(Clone, Copy, Debug)]
 pub struct Above {
-    /// Luas irisannya dengan monitor utama (px persegi).
+    /// Area of its intersection with the primary monitor (square px).
     pub area: i64,
-    /// Overlay/toolwindow/shell/milik wictop: tidak dihitung sebagai penutup.
+    /// Overlay/tool window/shell/wictop's own: not counted as a cover.
     pub ignorable: bool,
 }
 
-/// Jendela yang dilacak masih benar-benar fullscreen di monitor utama? Tidak bergantung pada
-/// jendela depan: fokus pindah ke monitor lain tidak melepas. Tertutup bila ada jendela lain
-/// (bukan overlay) di atasnya yang menutup >= 90% luas monitor.
+/// Is the tracked window still really fullscreen on the primary monitor? Independent of the foreground
+/// window: focus moving to another monitor doesn't release it. Covered means another window (not an
+/// overlay) above it covers >= 90% of the monitor area.
 pub fn still_fullscreen(w: WindowFacts, mon: RECT, above: &[Above]) -> bool {
     if !w.alive || w.iconic || w.cloaked || !covers(w.rect, mon, false, false) {
         return false;
@@ -206,14 +204,14 @@ pub fn still_fullscreen(w: WindowFacts, mon: RECT, above: &[Above]) -> bool {
         .any(|a| !a.ignorable && a.area * 10 >= mon_area * 9)
 }
 
-/// ABN(false) diterima kecuali jendela fullscreen yang dilacak masih benar-benar fullscreen.
+/// ABN(false) is accepted unless the tracked fullscreen window is still really fullscreen.
 pub fn accept_abn_false(tracked: bool, still: bool) -> bool {
     !(tracked && still)
 }
 
 fn is_cloaked(hwnd: HWND) -> bool {
     let mut v = 0u32;
-    // SAFETY: buffer lokal sebesar atribut.
+    // SAFETY: local buffer the size of the attribute.
     unsafe {
         DwmGetWindowAttribute(
             hwnd,
@@ -228,14 +226,14 @@ fn is_cloaked(hwnd: HWND) -> bool {
 
 fn rect_of(hwnd: HWND) -> RECT {
     let mut r = RECT::default();
-    // SAFETY: struct lokal; gagal = rect kosong (tidak menutup).
+    // SAFETY: local struct; failure = empty rect (covers nothing).
     unsafe {
         let _ = GetWindowRect(hwnd, &mut r);
     }
     r
 }
 
-/// Bacaan nyata untuk jendela fullscreen yang dilacak. `own` = jendela wictop.
+/// Live reading for the tracked fullscreen window. `own` = wictop's windows.
 pub fn still_fullscreen_now(hwnd: HWND, own: &[HWND]) -> bool {
     match primary_rect() {
         Some(mon) => still_fullscreen_on(hwnd, mon, own),
@@ -243,9 +241,9 @@ pub fn still_fullscreen_now(hwnd: HWND, own: &[HWND]) -> bool {
     }
 }
 
-/// Bacaan nyata untuk jendela fullscreen yang dilacak di monitor `mon`.
+/// Live reading for the tracked fullscreen window on monitor `mon`.
 pub fn still_fullscreen_on(hwnd: HWND, mon: RECT, own: &[HWND]) -> bool {
-    // SAFETY: hanya membaca jendela dan z-order.
+    // SAFETY: only reads windows and z-order.
     unsafe {
         let facts = WindowFacts {
             alive: IsWindow(Some(hwnd)).as_bool() && IsWindowVisible(hwnd).as_bool(),
@@ -285,28 +283,28 @@ pub fn still_fullscreen_on(hwnd: HWND, mon: RECT, own: &[HWND]) -> bool {
     }
 }
 
-/// Hasil satu langkah gerbang ABN(true).
+/// Result of one step of the ABN(true) gate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Terkonfirmasi: terapkan fullscreen.
+    /// Confirmed: apply fullscreen.
     Apply,
-    /// Belum terkonfirmasi: cek ulang setelah sekian ms.
+    /// Not confirmed yet: recheck after this many ms.
     Wait(u32),
-    /// Semua pengecekan gagal / dibatalkan: buang.
+    /// Every check failed or was cancelled: discard.
     Drop,
 }
 
-/// Gerbang untuk ABN(true): shell kadang melapor fullscreen palsu (mis. jendela Tauri di monitor
-/// kedua), jadi "true" mentah tidak diterapkan sebelum keadaan nyata mengonfirmasinya. Bila belum
-/// cocok (balapan: foreground belum berpindah), cek ulang beberapa kali dengan timer sekali pakai.
-/// Gerbang tidak pernah menghasilkan `Apply` tanpa konfirmasi.
+/// Gate for ABN(true): the shell sometimes reports false fullscreen (e.g. a Tauri window on a second
+/// monitor), so a raw "true" isn't applied until actual state confirms it. If it doesn't match yet (race:
+/// the foreground hasn't switched), recheck a few times with a one-shot timer. The gate never yields
+/// `Apply` without confirmation.
 #[derive(Default, Debug)]
 pub struct Gate {
     next: Option<usize>,
 }
 
 impl Gate {
-    /// Jeda cek ulang setelah ABN(true) yang belum terkonfirmasi.
+    /// Recheck delays after an unconfirmed ABN(true).
     pub const DELAYS_MS: [u32; 4] = [100, 250, 500, 1000];
 
     #[cfg(test)]
@@ -314,7 +312,7 @@ impl Gate {
         self.next.is_some()
     }
 
-    /// ABN(true) datang; `confirmed` = keputusan nyata saat ini.
+    /// ABN(true) arrived; `confirmed` = the live decision right now.
     pub fn on_abn_true(&mut self, confirmed: bool) -> Step {
         if confirmed {
             self.next = None;
@@ -324,7 +322,7 @@ impl Gate {
         Step::Wait(Self::DELAYS_MS[0])
     }
 
-    /// Timer cek ulang berbunyi.
+    /// The recheck timer fired.
     pub fn on_timer(&mut self, confirmed: bool) -> Step {
         let Some(i) = self.next else {
             return Step::Drop;
@@ -345,20 +343,20 @@ impl Gate {
         }
     }
 
-    /// ABN(false) atau keadaan sudah diterapkan: buang yang menunggu.
+    /// ABN(false), or the state is already applied: drop what is pending.
     pub fn cancel(&mut self) {
         self.next = None;
     }
 }
 
-/// Bacaan nyata saat ini.
+/// A live reading of the current state.
 pub struct Probe {
     pub fullscreen: bool,
-    /// Jendela depan yang menutup monitor utama (bila ada), untuk dilacak setelah terkonfirmasi.
+    /// Foreground window covering the primary monitor (if any), to track once confirmed.
     pub window: Option<HWND>,
 }
 
-/// Bacaan nyata saat ini; `own` = jendela milik wictop yang tidak boleh dihitung.
+/// Live reading now; `own` = wictop's windows, which must not count.
 pub fn probe(own: &[HWND]) -> Probe {
     let (fg, window) = foreground(own);
     Probe {
@@ -367,57 +365,57 @@ pub fn probe(own: &[HWND]) -> Probe {
     }
 }
 
-/// Jendela tanpa title bar yang persis seukuran monitor = fullscreen, apa pun status shell
-/// (fullscreen web di WebView, game borderless). Jendela maximized tidak cocok: rect-nya melewati
-/// tepi monitor (bingkai tersembunyi) atau berhenti di batas taskbar.
+/// A window without a title bar exactly the size of the monitor = fullscreen, whatever the shell says
+/// (web fullscreen in a WebView, borderless games). Maximized windows don't match: their rect extends past
+/// the monitor edges (hidden frame) or stops at the taskbar.
 pub fn exact_borderless(win: RECT, mon: RECT, style: u32) -> bool {
     win == mon && style & WS_CAPTION.0 != WS_CAPTION.0
 }
 
-/// Jendela fullscreen di monitor `mon` sekarang? Aturan monitor utama (`decide`): jendela depan
-/// menutup penuh monitor itu dan shell tidak menyatakan "Accepts"; ditambah `exact_borderless`.
-/// Bacaan murah: query shell hanya dilakukan bila jendela depan menutup monitor.
+/// The fullscreen window on monitor `mon` right now, if any. Primary monitor rule (`decide`): the foreground
+/// window fully covers it and the shell doesn't report "Accepts"; plus `exact_borderless`.
+/// Cheap: the shell is queried only if the foreground window covers the monitor.
 pub fn fullscreen_window_on(mon: RECT, own: &[HWND]) -> Option<HWND> {
     let (fg, window) = foreground_on(mon, own);
     let window = window.filter(|_| fg.covers_monitor)?;
     if decide(query(), fg) {
         return Some(window);
     }
-    // SAFETY: hanya membaca gaya jendela.
+    // SAFETY: only reads the window style.
     let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
     exact_borderless(rect_of(window), mon, style).then_some(window)
 }
 
-/// Jendela depan (sekarang) menutup penuh monitor utama? Bacaan murah (tanpa query shell) untuk
-/// polling: query status notifikasi baru dilakukan bila ini benar.
+/// Does the current foreground window fully cover the primary monitor? A cheap read (no shell query) for
+/// polling: notification state is queried only if this is true.
 pub fn foreground_covers_monitor(own: &[HWND]) -> bool {
     foreground(own).0.covers_monitor
 }
 
-/// Jendela depan (sekarang) milik wictop sendiri?
+/// Is the current foreground window one of wictop's own?
 pub fn foreground_is_own(own: &[HWND]) -> bool {
-    // SAFETY: hanya membaca jendela latar depan.
+    // SAFETY: only reads the foreground window.
     own.contains(&unsafe { GetForegroundWindow() })
 }
 
-/// Hasil jalur foreground untuk flag yang mati.
+/// Outcome of the foreground path while the flag is off.
 pub enum Enter {
-    /// Keputusan `decide` benar: terapkan sekarang.
+    /// `decide` is true: apply now.
     Apply(Probe),
-    /// Jendela depan menutup monitor tetapi shell belum menandainya (status notifikasi menyusul
-    /// beberapa puluh ms setelah fokus pindah): cek ulang lewat `Gate`.
+    /// The foreground window covers the monitor but the shell hasn't marked it yet (notification state lags
+    /// focus changes by tens of ms): recheck through `Gate`.
     Settle(Probe),
-    /// Bukan kandidat, atau tidak perlu probe.
+    /// Not a candidate, or no probe needed.
     Ignore,
 }
 
-/// Jalur foreground untuk flag yang MATI: game yang menampilkan jendelanya lebih dulu dan baru
-/// mengambil fokus belasan detik kemudian sudah melewati gerbang ABN(true). Saat jendela depan
-/// berganti, `probe` dipanggil (hanya bila flag mati dan jendela depan bukan milik wictop).
-/// Syarat menerapkan sama dengan gerbang (`decide`), tidak dilonggarkan. Bila jendela depan
-/// menutup monitor tetapi `decide` belum benar, hasilnya `Settle`: status shell memang baru
-/// berubah sekitar 80 ms setelah pergantian fokus (terukur pada Silver Palace), jadi satu bacaan
-/// saat event terlalu cepat. Flag yang sudah menyala diurus rekonsiliasi dan ABN(false).
+/// Foreground path for while the flag is OFF: a game that shows its window first and takes focus more than
+/// ten seconds later has already passed the ABN(true) gate. When the foreground window changes, `probe` is
+/// called (only if the flag is off and the foreground isn't ours). The condition to apply is the same as the
+/// gate's (`decide`), not relaxed. If the foreground covers the monitor but `decide` isn't true yet, the
+/// result is `Settle`: the shell state changes only about 80 ms after the focus change (measured on Silver
+/// Palace), so a single reading at the event is too early. A flag already on is handled by reconciliation
+/// and ABN(false).
 pub fn enter_on_foreground(flag_on: bool, fg_is_own: bool, probe: impl FnOnce() -> Probe) -> Enter {
     if flag_on || fg_is_own {
         return Enter::Ignore;
@@ -432,9 +430,9 @@ pub fn enter_on_foreground(flag_on: bool, fg_is_own: bool, probe: impl FnOnce() 
     }
 }
 
-/// Nama exe (huruf kecil) pemilik jendela, atau kosong bila tidak terbaca.
+/// Exe name (lowercase) owning the window, or empty if unreadable.
 fn exe_name_of(hwnd: HWND) -> String {
-    // SAFETY: hanya membaca pid jendela lalu nama image proses (hak query terbatas).
+    // SAFETY: only reads the window's pid, then the process image name (limited query right).
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -462,18 +460,18 @@ fn exe_name_of(hwnd: HWND) -> String {
     }
 }
 
-/// Murni: apakah (kelas, exe) adalah UI Start/Search milik shell? Terukur di Windows 11:
-/// Start = `StartMenuExperienceHost.exe`, Search/Start baru = `SearchHost.exe`, keduanya kelas
-/// `Windows.UI.Core.CoreWindow`. Toast (`ShellExperienceHost`) dan papan ketik
-/// (`TextInputHost`) memakai kelas yang sama tetapi bukan Start, jadi exe ikut diperiksa.
+/// Pure: is (class, exe) the shell's Start/Search UI? Measured on Windows 11: Start =
+/// `StartMenuExperienceHost.exe`, Search/new Start = `SearchHost.exe`, both class
+/// `Windows.UI.Core.CoreWindow`. Toasts (`ShellExperienceHost`) and the touch keyboard (`TextInputHost`)
+/// share that class but aren't Start, so the exe is checked too.
 pub fn is_start_ui_parts(class: &str, exe_lower: &str) -> bool {
     class == "Windows.UI.Core.CoreWindow"
         && matches!(exe_lower, "startmenuexperiencehost.exe" | "searchhost.exe")
 }
 
-/// Jendela depan sekarang adalah menu Start/Search (tombol Windows ditekan)?
+/// Is the current foreground window the Start/Search menu (Windows key pressed)?
 pub fn foreground_is_start_ui() -> bool {
-    // SAFETY: hanya membaca jendela depan.
+    // SAFETY: only reads the foreground window.
     let h = unsafe { GetForegroundWindow() };
     if h.is_invalid() {
         return false;
@@ -482,7 +480,7 @@ pub fn foreground_is_start_ui() -> bool {
     class == "Windows.UI.Core.CoreWindow" && is_start_ui_parts(&class, &exe_name_of(h))
 }
 
-/// Bacaan untuk rekonsiliasi: jendela yang dilacak bila ada, selain itu keputusan lama.
+/// Reading for reconciliation: the tracked window if there is one, otherwise the old decision.
 pub fn is_fullscreen_now(tracked: Option<HWND>, own: &[HWND]) -> bool {
     match tracked {
         Some(w) => still_fullscreen_now(w, own),
@@ -504,7 +502,7 @@ mod tests {
         };
         let popup = 0x8000_0000u32; // WS_POPUP
         assert!(exact_borderless(mon, mon, popup));
-        // Maximized: bingkai 8 px melewati tepi, dan punya title bar.
+        // Maximized: the 8 px frame extends past the edges, and it has a title bar.
         let maxed = RECT {
             left: 1912,
             top: -8,
@@ -513,7 +511,7 @@ mod tests {
         };
         assert!(!exact_borderless(maxed, mon, WS_CAPTION.0));
         assert!(!exact_borderless(maxed, mon, popup));
-        // Seukuran monitor tetapi masih ber-title bar (jendela biasa diseret pas): bukan.
+        // Monitor-sized but still titled (an ordinary window dragged to fit): no.
         assert!(!exact_borderless(mon, mon, WS_CAPTION.0));
     }
 
@@ -658,8 +656,8 @@ mod tests {
         assert!(accept_abn_false(false, false));
     }
 
-    /// Fokus pindah ke monitor lain: jendela fullscreen tetap menutup, tidak ada suara negatif.
-    /// Pelepasan sah (tertutup maximize) tetap lewat hysteresis dua bacaan.
+    /// Focus moving to another monitor: the fullscreen window still covers, no negative readings.
+    /// A legitimate release (covered by a maximized window) still goes through two-reading hysteresis.
     #[test]
     fn focus_on_other_monitor_keeps_flag_but_real_exit_releases() {
         let full = facts(r(0, 0, 1920, 1080));
@@ -698,11 +696,10 @@ mod tests {
         }
     }
 
-    /// Flag mati + jendela depan berganti: terapkan hanya bila `decide` benar; probe tidak
-    /// dipanggil bila tidak perlu.
+    /// Flag off + foreground changed: apply only if `decide` is true; the probe isn't called when not needed.
     #[test]
     fn foreground_entry_table() {
-        // (flag menyala, depan milik sendiri, quns, fg, diharapkan terapkan, jendela ikut)
+        // (flag on, foreground is ours, quns, fg, expected apply, window carried along)
         let cases = [
             (false, false, Some(Quns::Busy), FG, true, true),
             (false, false, Some(Quns::D3d), FG, true, true),
@@ -731,18 +728,18 @@ mod tests {
         }
     }
 
-    /// Terukur: saat fokus pindah ke game, status shell masih "Other" ~80 ms. Jendela yang
-    /// menutup monitor tetapi belum diputuskan harus masuk `Settle` (dicek ulang), bukan dibuang.
+    /// Measured: when focus moves to a game, the shell state is still "Other" for ~80 ms. A window covering
+    /// the monitor but not yet decided must go to `Settle` (rechecked), not be discarded.
     #[test]
     fn covering_window_with_stale_status_settles() {
         for q in [Some(Quns::Other), Some(Quns::Accepts)] {
             let got = enter_on_foreground(false, false, || probe_of(q, FG));
             assert!(matches!(got, Enter::Settle(_)), "{q:?}");
         }
-        // Tidak menutup monitor (mis. jendela biasa): tidak ada cek ulang.
+        // Doesn't cover the monitor (e.g. an ordinary window): no recheck.
         let got = enter_on_foreground(false, false, || probe_of(Some(Quns::Other), NOFG));
         assert!(matches!(got, Enter::Ignore));
-        // Flag sudah menyala / depan milik sendiri: tanpa probe sama sekali.
+        // Flag already on / foreground is ours: no probe at all.
         let got = enter_on_foreground(true, false, || unreachable!());
         assert!(matches!(got, Enter::Ignore));
         let got = enter_on_foreground(false, true, || unreachable!());
@@ -754,10 +751,10 @@ mod tests {
         let core = "Windows.UI.Core.CoreWindow";
         assert!(is_start_ui_parts(core, "searchhost.exe"));
         assert!(is_start_ui_parts(core, "startmenuexperiencehost.exe"));
-        // Toast dan papan ketik: kelas sama, bukan Start.
+        // Toast and touch keyboard: same class, not Start.
         assert!(!is_start_ui_parts(core, "shellexperiencehost.exe"));
         assert!(!is_start_ui_parts(core, "textinputhost.exe"));
-        // Game dan task switcher (Alt+Tab / Win+Tab) tidak memunculkan bar.
+        // Games and the task switcher (Alt+Tab / Win+Tab) don't bring up the bar.
         assert!(!is_start_ui_parts(
             "UnrealWindow",
             "silverpalaceclient-win64-shipping.exe"
@@ -815,7 +812,7 @@ mod tests {
         assert_eq!(g.on_timer(true), Step::Drop);
     }
 
-    /// Kasus ditolak tidak pernah sampai ke Machine: tanpa Apply tidak ada Event::Fullscreen(true).
+    /// Rejected cases never reach Machine: without Apply there is no Event::Fullscreen(true).
     #[test]
     fn rejected_true_never_hides_the_pill() {
         use crate::pill::state::{Event, Machine, Mode};

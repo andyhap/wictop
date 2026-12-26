@@ -1,6 +1,6 @@
-//! Warna bar dan menu: terang/gelap ikut Windows, lapisan warna dan selubung,
-//! cadangan warna polos (transparansi mati, penghemat energi) dan kontras tinggi.
-//! `read` membaca keadaan Windows (registry + SPI, dipanggil saat WM_SETTINGCHANGE); sisanya murni.
+//! Bar and menu colors: light/dark following Windows, tint and veil layers, solid fallback (transparency
+//! off, energy saver) and high contrast.
+//! `read` reads Windows state (registry + SPI, called on WM_SETTINGCHANGE); the rest is pure.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -11,18 +11,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::{self, Appearance, Backdrop, Highlight, LookStyle, Paint, Rgb};
 
-/// Keadaan Windows yang memengaruhi warna.
+/// Windows state that affects colors.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Theme {
     pub dark: bool,
-    /// "Efek transparansi" Windows.
+    /// Windows "Transparency effects".
     pub transparency: bool,
     pub contrast: Option<Contrast>,
-    /// Warna aksen Windows.
+    /// Windows accent color.
     pub accent: Rgb,
 }
 
-/// Warna sistem saat kontras tinggi aktif.
+/// System colors while high contrast is on.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Contrast {
     pub window: Rgb,
@@ -48,7 +48,7 @@ const PERSONALIZE: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Theme
 fn dword(key: PCWSTR, value: PCWSTR) -> Option<u32> {
     let mut data = 0u32;
     let mut size = 4u32;
-    // SAFETY: keluaran ke variabel lokal dengan ukuran yang benar.
+    // SAFETY: output to a local variable of the correct size.
     unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -65,9 +65,9 @@ fn dword(key: PCWSTR, value: PCWSTR) -> Option<u32> {
     Some(data)
 }
 
-/// Baca keadaan Windows; `setting` memaksa terang/gelap kalau tidak "auto".
+/// Read Windows state; `setting` forces light/dark when not "auto".
 pub fn read(setting: config::Theme) -> Theme {
-    // Bar dan menu adalah bagian sistem, jadi mengikuti "mode Windows" (bukan mode aplikasi).
+    // The bar and menus are part of the system, so they follow "Windows mode" (not app mode).
     let system_light = dword(PERSONALIZE, w!("SystemUsesLightTheme")).unwrap_or(0) != 0;
     let dark = match setting {
         config::Theme::Auto => !system_light,
@@ -95,7 +95,7 @@ fn high_contrast() -> Option<Contrast> {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()
     };
-    // SAFETY: struct keluaran dengan cbSize yang benar.
+    // SAFETY: output struct with the correct cbSize.
     let ok = unsafe {
         SystemParametersInfoW(
             SPI_GETHIGHCONTRAST,
@@ -109,7 +109,7 @@ fn high_contrast() -> Option<Contrast> {
         return None;
     }
     let sys = |i: SYS_COLOR_INDEX| {
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         let c = unsafe { GetSysColor(i) };
         Rgb(c as u8, (c >> 8) as u8, (c >> 16) as u8)
     };
@@ -122,12 +122,12 @@ fn high_contrast() -> Option<Contrast> {
     })
 }
 
-/// Luminans relatif 0..1 (sRGB tanpa linearisasi, cukup untuk memilih putih/hitam).
+/// Relative luminance 0..1 (sRGB without linearization, enough to choose white/black).
 pub fn luminance(c: Rgb) -> f32 {
     (0.2126 * c.0 as f32 + 0.7152 * c.1 as f32 + 0.0722 * c.2 as f32) / 255.0
 }
 
-/// Luminans relatif WCAG 2.x (komponen sRGB dilinearkan), 0..1.
+/// WCAG 2.x relative luminance (linearized sRGB components), 0..1.
 pub fn wcag_luminance(c: Rgb) -> f32 {
     let lin = |v: u8| {
         let s = f32::from(v) / 255.0;
@@ -140,18 +140,18 @@ pub fn wcag_luminance(c: Rgb) -> f32 {
     0.2126 * lin(c.0) + 0.7152 * lin(c.1) + 0.0722 * lin(c.2)
 }
 
-/// Rasio kontras WCAG antara dua warna (1..21).
+/// WCAG contrast ratio between two colors (1..21).
 pub fn contrast_ratio(a: Rgb, b: Rgb) -> f32 {
     let (la, lb) = (wcag_luminance(a), wcag_luminance(b));
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// Kontras putih minimum di atas aksen agar putih tetap dipakai (ambang elemen UI WCAG 3:1 dinaikkan
-/// sedikit); di bawahnya teks/ikon hitam. Condong ke putih karena itu tampilan Windows pada
-/// aksen biru biasa (kontras putih pada (0,120,215) = 4.5).
+/// Minimum contrast of white on the accent for white to be kept (WCAG's 3:1 UI element threshold, raised a
+/// little); below it text/icons are black. Leans to white because that is how Windows looks on the ordinary
+/// blue accent (white contrast on (0,120,215) = 4.5).
 const MIN_WHITE_CONTRAST: f32 = 3.5;
 
-/// Warna teks/ikon di atas latar `bg`: putih, kecuali bila kontras putih < `MIN_WHITE_CONTRAST`.
+/// Text/icon color on background `bg`: white, unless white contrast < `MIN_WHITE_CONTRAST`.
 pub fn text_on(bg: Rgb) -> Rgb {
     if contrast_ratio(WHITE, bg) >= MIN_WHITE_CONTRAST {
         WHITE
@@ -160,15 +160,15 @@ pub fn text_on(bg: Rgb) -> Rgb {
     }
 }
 
-/// Campur `top` (opasitas `alpha`) di atas `base`; dipakai memperkirakan latar sorotan menu.
+/// Blend `top` (opacity `alpha`) over `base`; used to estimate the menu highlight background.
 fn blend(top: Rgb, base: Rgb, alpha: f32) -> Rgb {
     let a = alpha.clamp(0.0, 1.0);
     let mix = |t: u8, b: u8| (f32::from(t) * a + f32::from(b) * (1.0 - a)).round() as u8;
     Rgb(mix(top.0, base.0), mix(top.1, base.1), mix(top.2, base.2))
 }
 
-/// Slider "Glass transparency": di bawah 0.5 alpha dikali 0.25 + 1.5 t, di atasnya bergerak ke 1
-/// sebesar (t - 0.5) x 1.4 dari sisanya. "Reduce transparency" = minimal 0.97.
+/// "Glass transparency" slider: below 0.5, alpha is multiplied by 0.25 + 1.5 t; above, it moves toward 1 by
+/// (t - 0.5) x 1.4 of the remainder. "Reduce transparency" = at least 0.97.
 pub fn glass_alpha(alpha: f32, transparency: f32, reduce: bool) -> f32 {
     let t = transparency.clamp(0.0, 1.0);
     let a = if t < 0.5 {
@@ -184,47 +184,47 @@ pub fn glass_alpha(alpha: f32, transparency: f32, reduce: bool) -> f32 {
     }
 }
 
-/// Bahan latar bar.
+/// Bar background material.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Material {
-    /// Accent policy acrylic dengan lapisan warna (alpha 0..1).
+    /// Accent policy acrylic with a tint layer (alpha 0..1).
     Acrylic(Rgb, f32),
     Mica,
-    /// Tanpa blur dan tanpa warna: wallpaper terlihat.
+    /// No blur and no color: the wallpaper shows.
     Clear,
-    /// Warna polos (digambar sebagai `fill`).
+    /// Solid color (drawn as `fill`).
     Solid,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BarLook {
     pub material: Material,
-    /// Untuk DWM (mode gelap) dan pilihan warna lain.
+    /// For DWM (dark mode) and other color choices.
     pub dark: bool,
-    /// Digambar di atas bahan: selubung, atau warna polos.
+    /// Drawn over the material: veil, or solid color.
     pub fill: (Rgb, f32),
     pub text: (Rgb, f32),
     pub border: (Rgb, f32),
-    /// Opasitas sorotan item terbuka (warna = warna teks).
+    /// Highlight opacity of the open item (color = text color).
     pub highlight: f32,
-    /// Clear/Frosted: item terbuka disorot kapsul kaca putih (bukan kotak warna teks).
+    /// Clear/Frosted: the open item is highlighted with a white glass capsule (not a text-colored box).
     pub capsule: bool,
 }
 
 const WHITE: Rgb = Rgb(255, 255, 255);
 const BLACK: Rgb = Rgb(0, 0, 0);
-/// Biru aksen bawaan panel (0.04, 0.52, 1.0).
+/// Default panel accent blue (0.04, 0.52, 1.0).
 pub const BLUE_ACCENT: Rgb = Rgb(10, 133, 255);
 
-/// Resep material kaca untuk permukaan popup (menu dropdown, panel, Control Center).
+/// Glass material recipe for popup surfaces (dropdown menu, panel, Control Center).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum GlassMaterial {
-    /// Classic: HostBackdropBrush DWM polos + tepi ganda tipis.
+    /// Classic: plain DWM HostBackdropBrush + thin double edge.
     #[default]
     Classic,
-    /// Clear (kaca bening): blur + saturasi tinggi, tint bening, rim spekular diagonal + sheen.
+    /// Clear glass: blur + high saturation, clear tint, diagonal specular rim + sheen.
     Clear,
-    /// Frosted: blur lebih dalam + saturasi lembut, tint kaca buram, rim spekular halus.
+    /// Frosted: deeper blur + soft saturation, milky glass tint, soft specular rim.
     Frosted,
 }
 
@@ -241,7 +241,7 @@ impl GlassMaterial {
     }
 }
 
-/// Warna bar. `wallpaper` = luminans wallpaper di bawah bar (hanya untuk latar "none").
+/// Bar colors. `wallpaper` = wallpaper luminance under the bar (only for backdrop "none").
 pub fn bar_look(
     theme: &Theme,
     look: &Appearance,
@@ -255,7 +255,7 @@ pub fn bar_look(
         Paint::Auto => (BLACK, text.opacity.unwrap_or(0.85)),
     };
     let glass = look.look != LookStyle::Classic;
-    // Clear/Frosted dengan latar (acrylic/mica dipaksa): hanya fio putih tipis di bawah.
+    // Clear/Frosted with a backdrop (acrylic/mica forced): only a thin white line at the bottom.
     let border = |text: Rgb, dark: bool| match look.border_color {
         _ if look.border_opacity <= 0.0 && glass => (WHITE, if dark { 0.08 } else { 0.18 }),
         Paint::Fixed(c) => (c, look.border_opacity),
@@ -284,8 +284,8 @@ pub fn bar_look(
         };
     }
     if look.effective_backdrop() == Backdrop::None {
-        // Tanpa latar: teks putih kalau wallpaper di bawah bar cukup gelap (`wallpaper::DARK_BELOW`),
-        // atau tetap putih/hitam sesuai pilihan pengguna.
+        // No backdrop: white text if the wallpaper under the bar is dark enough (`wallpaper::DARK_BELOW`), or
+        // always white/black as the user chose.
         let dark = match look.clear_text {
             config::ClearText::White => true,
             config::ClearText::Black => false,
@@ -293,7 +293,7 @@ pub fn bar_look(
                 wallpaper.map_or(theme.dark, |l| l < crate::wallpaper::DARK_BELOW)
             }
         };
-        // Kaca bening tanpa latar: putih 96% / hitam 90% (lebih tegas).
+        // Clear glass with no backdrop: white 96% / black 90% (stronger).
         let text = match text.color {
             Paint::Auto if glass && text.opacity.is_none() => {
                 if dark {
@@ -309,7 +309,7 @@ pub fn bar_look(
             dark,
             fill: (BLACK, 0.0),
             text,
-            // Tanpa latar: tidak ada garis bawah (kecuali diminta lewat border_opacity).
+            // No backdrop: no bottom line (unless requested via border_opacity).
             border: if glass && look.border_opacity <= 0.0 {
                 (WHITE, 0.0)
             } else {
@@ -351,8 +351,8 @@ pub fn bar_look(
             (Material::Mica, fixed.map_or(veil, |(c, a)| (c, alpha(a))))
         }
         _ => {
-            // Acrylic bawaan: #141414 25% / #F4F4F4 33% langsung sebagai warna acrylic, tanpa
-            // selubung (diukur: bar ≈ 0.7 × latar). Gaya kaca dengan latar dipaksa: separuhnya.
+            // Default acrylic: #141414 25% / #F4F4F4 33% directly as the acrylic color, no veil (measured:
+            // bar ≈ 0.7 × background). Glass looks with a forced backdrop: half that.
             let (tint, a) = fixed.unwrap_or(if dark {
                 (Rgb(0x14, 0x14, 0x14), 0x40 as f32 / 255.0)
             } else {
@@ -373,8 +373,8 @@ pub fn bar_look(
     }
 }
 
-/// Tint dasar menu dropdown per material (sebelum "Glass transparency"). Classic 80% polos;
-/// Clear kaca jernih (tint tipis, latar tembus); Frosted kaca susu (pekat dan lebih terang).
+/// Base tint of the dropdown menu per material (before "Glass transparency"). Classic 80% plain; Clear is
+/// clear glass (thin tint, background shows through); Frosted is milk glass (denser and lighter).
 pub fn menu_tint(glass_on: bool, dark: bool, mat: GlassMaterial) -> (Rgb, f32) {
     match (glass_on, dark, mat) {
         (true, true, GlassMaterial::Clear) => (Rgb(40, 40, 44), 0.52),
@@ -388,7 +388,7 @@ pub fn menu_tint(glass_on: bool, dark: bool, mat: GlassMaterial) -> (Rgb, f32) {
     }
 }
 
-/// Tint dasar panel status/kontrol per material (sebelum "Glass transparency").
+/// Base tint of status/control panels per material (before "Glass transparency").
 pub fn panel_tint(glass_on: bool, dark: bool, mat: GlassMaterial) -> (Rgb, f32) {
     match (glass_on, dark, mat) {
         (true, true, GlassMaterial::Clear) => (Rgb(33, 33, 36), 0.42),
@@ -402,11 +402,11 @@ pub fn panel_tint(glass_on: bool, dark: bool, mat: GlassMaterial) -> (Rgb, f32) 
     }
 }
 
-/// Warna menu dropdown.
+/// Dropdown menu colors.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct MenuLook {
     pub dark: bool,
-    /// Blur DWM di belakang lapisan warna.
+    /// DWM blur behind the tint layer.
     pub blur: bool,
     pub glass: GlassMaterial,
     pub tint: (Rgb, f32),
@@ -417,7 +417,7 @@ pub struct MenuLook {
     pub border: (Rgb, f32),
     pub highlight: (Rgb, f32),
     pub highlight_text: Rgb,
-    /// Opasitas bayangan (0 = tanpa bayangan).
+    /// Shadow opacity (0 = no shadow).
     pub shadow: f32,
 }
 
@@ -473,7 +473,7 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         tint,
         text: (ink, if dark { 0.92 } else { 0.88 }),
         disabled: crate::tokens::disabled(ink),
-        // Kaca Clear lebih bening (P2): teks sekunder terang sedikit dipertebal agar terbaca.
+        // Clear glass is more transparent (P2): secondary text is slightly stronger to stay readable.
         secondary: (
             ink,
             if !dark && mat == GlassMaterial::Clear {
@@ -485,8 +485,8 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
         separator,
         border: separator,
         highlight,
-        // Biru/kustom: putih seperti semula. Aksen Windows: putih/hitam menurut latar efektif
-        // (aksen dicampur ke warna kaca menu).
+        // Blue/custom: white as before. Windows accent: white/black by the effective background (accent
+        // blended into the menu glass color).
         highlight_text: match menu.highlight {
             Highlight::Accent => text_on(blend(highlight.0, tint.0, highlight.1)),
             _ => WHITE,
@@ -495,8 +495,8 @@ pub fn menu_look(theme: &Theme, look: &Appearance, menu: &config::Menu, saver: b
     }
 }
 
-/// Warna panel status (Baterai, Suara, dan panel berikutnya: Wi-Fi, Bluetooth, Pusat Kontrol).
-/// Angka bawaan memakai gaya Classic.
+/// Colors of status panels (Battery, Sound, and later ones: Wi-Fi, Bluetooth, Control Center).
+/// Default values use the Classic look.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PanelLook {
     pub dark: bool,
@@ -505,22 +505,22 @@ pub struct PanelLook {
     pub tint: (Rgb, f32),
     pub text: (Rgb, f32),
     pub secondary: (Rgb, f32),
-    /// Teks/ikon nonaktif (`tokens::DISABLED_ALPHA`; kontras tinggi: warna GrayText).
+    /// Disabled text/icon (`tokens::DISABLED_ALPHA`; high contrast: the GrayText color).
     pub disabled: (Rgb, f32),
     pub separator: (Rgb, f32),
     pub hover: (Rgb, f32),
-    /// Biru aksen (0.04, 0.52, 1.0), atau aksen pengguna / kontras tinggi.
+    /// Accent blue (0.04, 0.52, 1.0), or the user's / high contrast accent.
     pub accent: Rgb,
     pub accent_text: Rgb,
-    /// Tepi luar (gelap) dan tepi dalam (terang tipis) ala Classic.
+    /// Outer (dark) and inner (thin light) edges, Classic style.
     pub border_outer: (Rgb, f32),
     pub border_inner: (Rgb, f32),
     pub shadow: f32,
-    /// Pusat Kontrol Clear/Frosted: modul kaca terpisah tanpa wadah (diatur oleh bar).
+    /// Clear/Frosted Control Center: separate glass modules without a container (set by the bar).
     pub floating: bool,
 }
 
-/// Opasitas teks sekunder panel (perkiraan kontras >= 4.5:1 di atas kaca gelap/terang pekat).
+/// Secondary text opacity on panels (estimated contrast >= 4.5:1 on dense dark/light glass).
 pub fn secondary_alpha(dark: bool, mat: GlassMaterial) -> f32 {
     match (dark, mat) {
         (true, _) => 0.62,
@@ -664,7 +664,7 @@ mod tests {
         };
         assert!(at(0.0) < at(0.5) && at(0.5) < at(1.0));
         assert!(close(at(0.5), 64.0 / 255.0));
-        // Clear dengan latar dipaksa: acrylic separuh lebih bening.
+        // Clear with a forced backdrop: acrylic twice as transparent.
         let clear = Appearance {
             look: LookStyle::Clear,
             backdrop: Backdrop::Acrylic,
@@ -708,7 +708,7 @@ mod tests {
             ((WHITE, 1.0), (BLACK, 1.0), false)
         );
 
-        // Tanpa latar: teks ikut wallpaper.
+        // No backdrop: text follows the wallpaper.
         let clear = Appearance {
             backdrop: Backdrop::None,
             ..appearance()
@@ -718,7 +718,7 @@ mod tests {
         let b = bar_look(&Theme::default(), &clear, &text, false, Some(0.5));
         assert_eq!(b.text.0, WHITE);
 
-        // Pilihan tetap mengabaikan latar; latar lain tidak terpengaruh pilihan ini.
+        // A fixed choice ignores the background; other backdrops aren't affected by it.
         for (choice, want) in [
             (config::ClearText::White, WHITE),
             (config::ClearText::Black, BLACK),
@@ -766,7 +766,7 @@ mod tests {
             dark: false,
             ..Theme::default()
         };
-        // Warna tetap menang atas tema; tanpa selubung, seperti versi lama.
+        // The color still beats the theme; no veil, as in the old version.
         let b = bar_look(&light, &old, &text, false, None);
         assert_eq!(b.material, Material::Acrylic(Rgb(0x14, 0x14, 0x14), 0.38));
         assert_eq!(b.fill.1, 0.0);
@@ -831,15 +831,15 @@ mod tests {
 
     #[test]
     fn text_on_accent_follows_contrast() {
-        // (aksen, teks yang diharapkan): gelap -> putih, terang -> hitam, tengah condong ke putih.
+        // (accent, expected text): dark -> white, light -> black, mid-tones lean to white.
         let table = [
             (Rgb(0, 0, 0), WHITE),
-            (Rgb(10, 133, 255), WHITE),  // biru bawaan
-            (Rgb(0, 120, 215), WHITE),   // aksen Windows klasik (putih 4.5:1)
-            (Rgb(128, 128, 128), WHITE), // abu tengah (putih 3.95:1)
-            (Rgb(0, 153, 188), BLACK),   // teal terang (putih < 3.5:1)
-            (Rgb(150, 150, 150), BLACK), // abu lebih terang
-            (Rgb(255, 185, 0), BLACK),   // emas
+            (Rgb(10, 133, 255), WHITE),  // default blue
+            (Rgb(0, 120, 215), WHITE),   // classic Windows accent (white 4.5:1)
+            (Rgb(128, 128, 128), WHITE), // mid gray (white 3.95:1)
+            (Rgb(0, 153, 188), BLACK),   // light teal (white < 3.5:1)
+            (Rgb(150, 150, 150), BLACK), // lighter gray
+            (Rgb(255, 185, 0), BLACK),   // gold
             (Rgb(255, 255, 255), BLACK),
         ];
         for (bg, want) in table {
@@ -861,7 +861,7 @@ mod tests {
             highlight: h,
             ..config::Menu::default()
         };
-        // Windows Accent terang: teks hitam di panel dan di sorotan menu (terang: aksen utuh).
+        // Light Windows Accent: black text in panels and on the menu highlight (light: full accent).
         let panel = panel_look(
             &light_accent,
             &appearance(),
@@ -875,14 +875,14 @@ mod tests {
         };
         let menu = menu_look(&light_menu, &appearance(), &pick(Highlight::Accent), false);
         assert_eq!(menu.highlight_text, BLACK);
-        // Aksen gelap: tetap putih.
+        // Dark accent: stays white.
         let dark_accent = Theme {
             accent: Rgb(0, 90, 158),
             ..Theme::default()
         };
         let p2 = panel_look(&dark_accent, &appearance(), &pick(Highlight::Accent), false);
         assert_eq!(p2.accent_text, WHITE);
-        // Biru bawaan dan warna kustom: selalu putih, walau warnanya terang.
+        // Default blue and custom colors: always white, even if light.
         for h in [Highlight::Blue, Highlight::Fixed(Rgb(255, 255, 0))] {
             let p = panel_look(&light_accent, &appearance(), &pick(h), false);
             let m = menu_look(&light_menu, &appearance(), &pick(h), false);
@@ -912,7 +912,7 @@ mod tests {
                     tint(true, dark, Frosted),
                 );
                 assert!(c != t && t != g && c != g);
-                // Clear paling bening, Classic di tengah, Frosted paling pekat.
+                // Clear is the most transparent, Classic in between, Frosted the densest.
                 assert!(
                     t.1 < c.1 - 0.15,
                     "Clear lebih bening dari Classic: {t:?} {c:?}"
@@ -924,7 +924,7 @@ mod tests {
                 assert!(g.1 > t.1 + 0.30);
             }
         }
-        // Mode gelap: Frosted lebih terang (susu) daripada Clear.
+        // Dark mode: Frosted is lighter (milky) than Clear.
         assert!(lum(menu_tint(true, true, Frosted).0) > lum(menu_tint(true, true, Clear).0) + 60);
         assert!(lum(panel_tint(true, true, Frosted).0) > lum(panel_tint(true, true, Clear).0) + 60);
     }
@@ -936,7 +936,7 @@ mod tests {
         assert_eq!(GlassMaterial::from_look(LookStyle::Classic, false), Classic);
         assert_eq!(GlassMaterial::from_look(LookStyle::Clear, false), Clear);
         assert_eq!(GlassMaterial::from_look(LookStyle::Frosted, false), Frosted);
-        // Kurangi transparansi mengembalikan semua ke kaca klasik.
+        // Reduce transparency returns everything to classic glass.
         assert_eq!(GlassMaterial::from_look(LookStyle::Clear, true), Classic);
         assert!(radius_for(Clear) > radius_for(Frosted));
         assert!(radius_for(Frosted) > radius_for(Classic));
@@ -953,7 +953,7 @@ mod tests {
                 assert!(secondary_alpha(dark, mat) >= 0.60, "{dark} {mat:?}");
             }
         }
-        // Teks utama tetap lebih kuat daripada sekunder.
+        // Primary text stays stronger than secondary.
         let l = panel_look(
             &Theme::default(),
             &appearance(),

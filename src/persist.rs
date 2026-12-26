@@ -1,9 +1,9 @@
-//! Lokasi dan penulisan file milik wictop (`config.toml`, `order.txt`).
+//! Location and writing of wictop's files (`config.toml`, `order.txt`).
 //!
-//! - Penulisan ATOMIK: tulis ke `<nama>.tmp` di folder yang sama, lalu rename (timpa). File lama
-//!   tidak pernah setengah tertulis, walau listrik mati atau penulisan gagal.
-//! - Folder exe tak bisa ditulis (mis. Program Files): config dibaca/ditulis di `%APPDATA%\wictop`.
-//! - Kegagalan tulis TIDAK diam-diam: `save_failed()` dipakai Settings untuk indikator kecil.
+//! - ATOMIC writes: write `<name>.tmp` in the same folder, then rename over. The old file is never half
+//!   written, even on power loss or a failed write.
+//! - Exe folder not writable (e.g. Program Files): config is read/written in `%APPDATA%\wictop`.
+//! - Write failures are NOT silent: Settings uses `save_failed()` for a small indicator.
 
 use std::fs;
 use std::io::Write;
@@ -13,12 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const CONFIG: &str = "config.toml";
 static SAVE_FAILED: AtomicBool = AtomicBool::new(false);
 
-/// Penyimpanan terakhir gagal (di semua lokasi).
+/// The last save failed (in every location).
 pub fn save_failed() -> bool {
     SAVE_FAILED.load(Ordering::Relaxed)
 }
 
-/// Tulis atomik: `.tmp` di folder yang sama lalu rename menimpa. Gagal = file lama utuh.
+/// Atomic write: `.tmp` in the same folder, then rename over. On failure the old file is intact.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -36,7 +36,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// Folder bisa ditulis (coba buat dan hapus file kecil).
+/// The folder is writable (tries creating and deleting a small file).
 fn dir_writable(dir: &Path) -> bool {
     let probe = dir.join(format!(".wictop-write-test-{}", std::process::id()));
     let ok = fs::File::create(&probe).is_ok();
@@ -54,9 +54,9 @@ fn appdata_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("wictop"))
 }
 
-/// Pilih lokasi config. Urutan: (1) sebelah exe bila file ada dan folder bisa ditulis; (2)
-/// `%APPDATA%\wictop` bila filenya ada; (3) sebelah exe bila filenya ada (hanya baca); (4) pasang baru:
-/// sebelah exe bila bisa ditulis, kalau tidak `%APPDATA%\wictop`.
+/// Picks the config location. Order: (1) next to the exe if the file exists and the folder is writable;
+/// (2) `%APPDATA%\wictop` if the file exists there; (3) next to the exe if it exists (read-only); (4) fresh
+/// install: next to the exe if writable, else `%APPDATA%\wictop`.
 pub fn pick(
     exe: Option<&Path>,
     appdata: Option<&Path>,
@@ -87,8 +87,8 @@ pub fn config_path() -> PathBuf {
     pick(exe_dir().as_deref(), appdata_dir().as_deref(), dir_writable)
 }
 
-/// Tulis `content` ke `path`; bila gagal dan `path` bukan di `%APPDATA%\wictop`, coba di sana.
-/// Mengembalikan lokasi yang berhasil ditulis. Hasil dicatat untuk `save_failed()`.
+/// Writes `content` to `path`; if that fails and `path` isn't in `%APPDATA%\wictop`, tries there.
+/// Returns the location written. The result is recorded for `save_failed()`.
 fn save_to(path: &Path, fallback_dir: Option<&Path>, content: &[u8]) -> std::io::Result<PathBuf> {
     let name = path.file_name().map(PathBuf::from).unwrap_or_default();
     let first = write_atomic(path, content);
@@ -106,12 +106,12 @@ fn save_to(path: &Path, fallback_dir: Option<&Path>, content: &[u8]) -> std::io:
     result
 }
 
-/// Simpan config (atomik, dengan cadangan `%APPDATA%\wictop`).
+/// Saves the config (atomic, with the `%APPDATA%\wictop` fallback).
 pub fn save_config(content: &str) -> std::io::Result<PathBuf> {
     save_to(&config_path(), appdata_dir().as_deref(), content.as_bytes())
 }
 
-/// Simpan file pendamping config (mis. `order.txt`) di folder config yang sama.
+/// Saves a companion file (e.g. `order.txt`) in the config folder.
 pub fn save_sibling(name: &str, content: &str) -> std::io::Result<PathBuf> {
     let dir = config_path()
         .parent()
@@ -124,7 +124,7 @@ pub fn save_sibling(name: &str, content: &str) -> std::io::Result<PathBuf> {
     )
 }
 
-/// Baca file pendamping: folder config dulu, lalu `%APPDATA%\wictop` (hasil cadangan tulis).
+/// Reads a companion file: config folder first, then `%APPDATA%\wictop` (where fallback writes land).
 pub fn read_sibling(name: &str) -> Option<String> {
     let dir = config_path().parent().map(Path::to_path_buf);
     dir.into_iter()
@@ -159,7 +159,7 @@ mod tests {
         let d = temp("fail");
         let f = d.join("config.toml");
         fs::write(&f, b"utuh").unwrap();
-        // `.tmp` berupa folder: File::create gagal, jadi penulisan gagal sebelum rename.
+        // `.tmp` is a folder: File::create fails, so the write fails before the rename.
         fs::create_dir(d.join("config.toml.tmp")).unwrap();
         assert!(write_atomic(&f, b"setengah").is_err());
         assert_eq!(fs::read(&f).unwrap(), b"utuh");
@@ -169,29 +169,29 @@ mod tests {
     #[test]
     fn unwritable_exe_dir_falls_back_to_appdata() {
         let (exe, app) = (temp("exe"), temp("app"));
-        // Pasang baru, folder exe tidak bisa ditulis -> APPDATA.
+        // Fresh install, exe folder not writable -> APPDATA.
         assert_eq!(
             pick(Some(&exe), Some(&app), |_| false),
             app.join("config.toml")
         );
-        // Pasang baru, bisa ditulis -> sebelah exe.
+        // Fresh install, writable -> next to the exe.
         assert_eq!(
             pick(Some(&exe), Some(&app), |_| true),
             exe.join("config.toml")
         );
-        // File ada sebelah exe tapi folder tak bisa ditulis, APPDATA kosong -> tetap dibaca dari exe.
+        // File next to the exe but folder not writable, APPDATA empty -> still read from next to the exe.
         fs::write(exe.join("config.toml"), "x").unwrap();
         assert_eq!(
             pick(Some(&exe), Some(&app), |_| false),
             exe.join("config.toml")
         );
-        // ...dan begitu APPDATA punya salinan, APPDATA menang.
+        // ...and once APPDATA has a copy, APPDATA wins.
         fs::write(app.join("config.toml"), "y").unwrap();
         assert_eq!(
             pick(Some(&exe), Some(&app), |_| false),
             app.join("config.toml")
         );
-        // Bisa ditulis dan ada di dua tempat -> sebelah exe.
+        // Writable and present in both places -> next to the exe.
         assert_eq!(
             pick(Some(&exe), Some(&app), |_| true),
             exe.join("config.toml")
@@ -202,13 +202,13 @@ mod tests {
     #[test]
     fn save_falls_back_when_the_first_location_fails() {
         let (blocked, app) = (temp("blocked"), temp("app2"));
-        // Target pertama gagal: `config.toml` adalah folder sehingga rename menimpanya gagal.
+        // First target fails: `config.toml` is a folder, so renaming over it fails.
         fs::create_dir(blocked.join("config.toml")).unwrap();
         let wrote = save_to(&blocked.join("config.toml"), Some(&app), b"isi").unwrap();
         assert_eq!(wrote, app.join("config.toml"));
         assert_eq!(fs::read(&wrote).unwrap(), b"isi");
         assert!(!save_failed());
-        // Kedua lokasi gagal -> error dan penanda gagal menyala.
+        // Both locations fail -> error and the failure flag is set.
         fs::create_dir(app.join("order.txt")).unwrap();
         fs::create_dir(blocked.join("order.txt")).unwrap();
         assert!(save_to(&blocked.join("order.txt"), Some(&app), b"x").is_err());

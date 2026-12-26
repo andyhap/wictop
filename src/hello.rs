@@ -1,10 +1,10 @@
-//! Sapaan "hello" saat wictop pertama kali jalan, sekaligus penutup loading: selama sapaan tampil
-//! di notch, bar disembunyikan lalu muncul sekaligus (fade + geser pendek).
+//! The "hello" greeting on wictop's first run, which also covers loading: while it plays in the notch the
+//! bar is hidden, then appears all at once (fade + short slide).
 //!
-//! Huruf digambar sendiri: outline glyph dari font skrip sistem (Segoe Script) lewat DirectWrite,
-//! selalu berupa isi putih solid; "ditulis pena" dengan sapuan kiri ke kanan bertepi lembut
-//! (gradien opasitas pada kuas isi). Tanpa aset gambar. Semua sumber daya dibuat saat sapaan mulai dan dilepas saat selesai.
-//! Logika waktu murni (`Timeline`, `reveal`) diuji tanpa grafik.
+//! The letters are drawn by us: glyph outlines of a system script font (Segoe Script) via DirectWrite,
+//! always a solid white fill, "written by pen" by a left-to-right wipe with a soft edge (an opacity gradient
+//! on the fill brush). No image assets. All resources are created when it starts and freed when it ends.
+//! The pure timing logic (`Timeline`, `reveal`) is tested without graphics.
 
 use windows::core::{Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -24,42 +24,42 @@ use windows_numerics::{Matrix3x2, Vector2};
 use crate::config::Rgb;
 use crate::render::{color, font_family};
 
-/// Font skrip sistem; kalau tidak ada, huruf miring biasa.
+/// System script font; if missing, ordinary italic.
 const SCRIPT_FONT: &str = "Segoe Script";
 const FALLBACK_FONT: &str = "Segoe UI";
 const WORD: &str = "hello";
-/// Ukuran em saat membangun outline (satuan geometri; diskalakan saat digambar).
+/// Em size used to build the outline (geometry units; scaled when drawn).
 const EM: f32 = 100.0;
 
-/// Durasi sapaan saat "Animation effects" Windows dimatikan: tanpa gerak menulis, tahan singkat.
+/// Duration when Windows "Animation effects" is off: no writing motion, a short hold.
 pub const REDUCED_MS: u32 = 700;
-/// Notch masih mengembang saat tulisan mulai; jeda sebelum pena mulai (ms).
+/// The notch is still expanding when the text starts; delay before the pen starts (ms).
 const WRITE_DELAY_MS: f32 = 320.0;
-/// Lama pena menulis satu kata (ms), dibatasi 45% durasi.
+/// Time the pen takes to write the word (ms), capped at 45% of the duration.
 const WRITE_MS: f32 = 1300.0;
-/// Tulisan memudar selama ini (ms) tepat sebelum notch menciut.
+/// The text fades over this long (ms) just before the notch shrinks.
 const FADE_MS: f32 = 450.0;
-/// Setelah `duration_ms`, notch menciut kembali; sapaan dianggap selesai sesudah ini (ms).
+/// After `duration_ms` the notch shrinks back; the greeting counts as done after this (ms).
 pub const SHRINK_TAIL_MS: u32 = 500;
-/// Lebar tepi lembut ujung pena, sebagai bagian lebar kata.
+/// Width of the pen tip's soft edge, as a fraction of the word width.
 const SOFT_EDGE: f32 = 0.10;
-/// Tinggi tinta huruf di notch (pt).
+/// Ink height of the letters in the notch (pt).
 pub const INK_HEIGHT: f32 = 24.0;
-/// Margin kiri/kanan tulisan terhadap tepi notch (pt).
+/// Left/right margin between the text and the notch edge (pt).
 pub const SIDE_PAD: f32 = 40.0;
-/// Batas durasi yang diterima dari config.
+/// Duration range accepted from config.
 pub const MIN_MS: u32 = 1200;
 pub const MAX_MS: u32 = 8000;
-/// Lama fade bar muncul (ms) dan jarak geser awalnya (pt).
+/// Length of the bar's fade-in (ms) and its initial slide distance (pt).
 pub const REVEAL_MS: f32 = 420.0;
 pub const REVEAL_REDUCED_MS: f32 = 120.0;
 pub const REVEAL_SLIDE: f32 = 6.0;
 
-/// Fase sapaan pada waktu `elapsed_ms` sejak mulai.
+/// Greeting phase at `elapsed_ms` since the start.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Phase {
-    /// `write` 0..1 = kemajuan pena (tulisan putih solid tersingkap dari kiri ke kanan);
-    /// `alpha` 0..1 = kepekatan keseluruhan (memudar di akhir).
+    /// `write` 0..1 = pen progress (solid white text revealed left to right);
+    /// `alpha` 0..1 = overall opacity (fades at the end).
     Drawing {
         write: f32,
         alpha: f32,
@@ -69,7 +69,7 @@ pub enum Phase {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Timeline {
-    /// Lama notch tetap mengembang; tulisan sudah pudar tepat saat ini.
+    /// How long the notch stays expanded; the text has fully faded by this point.
     pub duration_ms: u32,
     pub reduced: bool,
 }
@@ -86,7 +86,7 @@ impl Timeline {
         }
     }
 
-    /// Total sampai notch selesai menciut.
+    /// Total until the notch has finished shrinking.
     pub fn total_ms(&self) -> u32 {
         self.duration_ms + SHRINK_TAIL_MS
     }
@@ -99,12 +99,12 @@ impl Timeline {
         let fade_ms = if self.reduced { 150.0 } else { FADE_MS };
         let alpha = 1.0 - smooth(((elapsed_ms - (d - fade_ms)) / fade_ms).clamp(0.0, 1.0));
         if self.reduced {
-            // Tanpa gerak menulis: langsung tampil penuh.
+            // No writing motion: fully shown at once.
             return Phase::Drawing { write: 1.0, alpha };
         }
         let len = WRITE_MS.min(d * 0.45);
         let t = ((elapsed_ms - WRITE_DELAY_MS) / len).clamp(0.0, 1.0);
-        // Pena melaju cepat lalu melambat di ujung kata (ease-out kubik).
+        // The pen moves fast, then slows at the end of the word (ease-out cubic).
         let write = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
         Phase::Drawing { write, alpha }
     }
@@ -114,7 +114,7 @@ fn smooth(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-/// Item bar mulai sedikit tertunda setelah reveal dimulai (bagian dari total).
+/// Bar items start slightly after the reveal begins (fraction of the total).
 const ITEMS_DELAY: f32 = 0.15;
 
 fn reveal_total(reduced: bool) -> f32 {
@@ -125,7 +125,7 @@ fn reveal_total(reduced: bool) -> f32 {
     }
 }
 
-/// Kemajuan item bar 0..1 (ease-out kubik, mulai tertunda 15%) pada `elapsed_ms` sejak reveal.
+/// Bar item progress 0..1 (ease-out cubic, start delayed 15%) at `elapsed_ms` since the reveal.
 pub fn reveal(elapsed_ms: f32, reduced: bool) -> f32 {
     let total = reveal_total(reduced);
     let delay = if reduced { 0.0 } else { total * ITEMS_DELAY };
@@ -133,23 +133,23 @@ pub fn reveal(elapsed_ms: f32, reduced: bool) -> f32 {
     1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
 }
 
-/// Satu huruf: geometri outline dan geseran x di dalam kata.
+/// One letter: outline geometry and x offset within the word.
 struct Glyph {
     geometry: ID2D1PathGeometry,
     x: f32,
 }
 
-/// Kata "hello" sebagai deretan huruf siap digambar.
+/// The word "hello" as a row of letters ready to draw.
 pub struct Script {
     glyphs: Vec<Glyph>,
-    /// Kotak tinta seluruh kata (satuan em = `EM`, y ke bawah dari garis dasar).
+    /// Ink box of the whole word (em units = `EM`, y down from the baseline).
     ink: D2D_RECT_F,
 }
 
 impl Script {
     pub fn build(factory: &ID2D1Factory) -> Result<Self> {
-        // SAFETY: objek COM dibuat dan dipakai di satu thread; semua penunjuk menunjuk ke
-        // variabel lokal yang hidup selama pemanggilan.
+        // SAFETY: COM objects are created and used on one thread; all pointers refer to locals that live for
+        // the duration of the calls.
         unsafe {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let family = font_family(&dwrite, SCRIPT_FONT, FALLBACK_FONT);
@@ -198,7 +198,7 @@ impl Script {
                 let simple: ID2D1SimplifiedGeometrySink = sink.cast()?;
                 face.GetGlyphRunOutline(EM, id, None, None, 1, false, false, &simple)?;
                 sink.Close()?;
-                // Kotak tinta nyata (bukan kotak metrik font) supaya pemusatan tepat.
+                // The actual ink box (not the font metric box) so centering is exact.
                 let b = path.GetBounds(None)?;
                 if b.right > b.left {
                     ink.left = ink.left.min(x + b.left);
@@ -216,7 +216,7 @@ impl Script {
         }
     }
 
-    /// Lebar tinta untuk tinggi tinta `INK_HEIGHT` (pt): dipakai pill untuk menentukan lebar notch.
+    /// Ink width for ink height `INK_HEIGHT` (pt): the pill uses it to size the notch.
     pub fn ink_width(&self, ink_height: f32) -> f32 {
         let (w, h) = (
             self.ink.right - self.ink.left,
@@ -225,9 +225,9 @@ impl Script {
         ink_height * w / h
     }
 
-    /// Tulis kata di tengah `area` (tinta di tengah, horizontal dan vertikal), tinggi tinta
-    /// `ink_height` pt (diperkecil bila lebar tak muat). `write` 0..1 = kemajuan pena: huruf putih
-    /// solid tersingkap dari kiri ke kanan dengan tepi lembut di ujung pena.
+    /// Writes the word centered in `area` (ink centered both ways), ink height `ink_height` pt (shrunk if the
+    /// width doesn't fit). `write` 0..1 = pen progress: solid white letters revealed left to right with a
+    /// soft edge at the pen tip.
     pub fn draw(
         &self,
         dc: &ID2D1DeviceContext,
@@ -246,14 +246,14 @@ impl Script {
             self.ink.bottom - self.ink.top,
         );
         let s = (ink_height / ih).min(aw * 0.92 / iw).min(ah * 0.9 / ih);
-        // Pusat kotak tinta ke pusat area.
+        // Center of the ink box to the center of the area.
         let ox = area.left + aw / 2.0 - (self.ink.left + self.ink.right) / 2.0 * s;
         let oy = area.top + ah / 2.0 - (self.ink.top + self.ink.bottom) / 2.0 * s;
         let soft = iw * SOFT_EDGE;
-        // Ujung pena (koordinat kata); 0 -> sebelum huruf pertama, 1 -> lewat huruf terakhir.
+        // Pen tip (word coordinates); 0 -> before the first letter, 1 -> past the last.
         let edge = self.ink.left + write.clamp(0.0, 1.0) * (iw + soft);
 
-        // SAFETY: di antara BeginDraw dan EndDraw; transform dikembalikan sebelum keluar.
+        // SAFETY: between BeginDraw and EndDraw; the transform is restored before returning.
         unsafe {
             let mut base = Matrix3x2::default();
             dc.GetTransform(&mut base);
@@ -292,7 +292,7 @@ impl Script {
     }
 }
 
-/// `local` (skala `s`, geser `tx`,`ty`) dikalikan `base` (konvensi vektor-baris Direct2D).
+/// `local` (scale `s`, offset `tx`,`ty`) multiplied by `base` (Direct2D row-vector convention).
 fn compose(s: f32, tx: f32, ty: f32, base: &Matrix3x2) -> Matrix3x2 {
     Matrix3x2 {
         M11: s * base.M11,
@@ -333,7 +333,7 @@ mod tests {
             write > 0.1 && write < 1.0 && alpha == 1.0,
             "{write} {alpha}"
         );
-        // Setelah menulis: penuh dan masih pekat, lalu memudar tepat sebelum notch menciut.
+        // After writing: full and still opaque, then fades just before the notch shrinks.
         let Phase::Drawing { write, alpha } = t.phase(2000.0) else {
             panic!()
         };
@@ -390,13 +390,13 @@ mod tests {
             assert!(v >= last);
             last = v;
         }
-        // Reduce-motion: tanpa jeda, 120 ms.
+        // Reduced motion: no delay, 120 ms.
         assert!(reveal(1.0, true) > 0.0);
         assert_eq!(reveal(REVEAL_REDUCED_MS, true), 1.0);
     }
 
-    /// Render notch lengkap (garis merah = tepi layar atas) pada skala 100/125/150% dan beberapa
-    /// tinggi bar: `./build.sh test --release -- --ignored render_ --nocapture`
+    /// Renders the full notch (red line = screen top edge) at 100/125/150% scale and several bar heights:
+    /// `./build.sh test --release -- --ignored render_ --nocapture`
     #[test]
     #[ignore]
     fn render_hello_frames() {
@@ -420,7 +420,7 @@ mod tests {
                     bottom: oy + b,
                 };
                 dc.FillRectangle(&r(0.0, 0.0, w as f32, h as f32), &sky);
-                // Ukuran notch sama dengan Pill::start_hello (dalam pt, lalu diskalakan).
+                // Same notch size as Pill::start_hello (in pt, then scaled).
                 let nw = (script.ink_width(INK_HEIGHT) + SIDE_PAD * 2.0).clamp(200.0, 330.0);
                 let below = (INK_HEIGHT + 28.0 - strip).max(14.0);
                 let nh = strip + below;

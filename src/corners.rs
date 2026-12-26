@@ -1,8 +1,7 @@
-//! Sudut layar membulat: empat jendela kecil per monitor, masing-masing seperempat lingkaran hitam
-//! "di luar" busur, dipasang sekali lewat `UpdateLayeredWindow`. Setelah itu tidak ada gambar ulang,
-//! timer, atau GPU sampai monitor/DPI/radius berubah. Tembus klik (`WS_EX_TRANSPARENT` +
-//! `HTTRANSPARENT`), tidak pernah aktif, tidak tampil di taskbar/Alt+Tab. Tidak menyentuh jendela
-//! lain atau proses lain.
+//! Rounded screen corners: four small windows per monitor, each the black part of a quarter circle that lies
+//! outside the arc, painted once with `UpdateLayeredWindow`. After that there are no repaints, timers or GPU
+//! work until the monitor, DPI or radius changes. Click-through (`WS_EX_TRANSPARENT` + `HTTRANSPARENT`),
+//! never activated, not shown in the taskbar or Alt+Tab. Touches no other window or process.
 
 use std::sync::Once;
 
@@ -42,8 +41,8 @@ const ALL: [Corner; 4] = [
     Corner::BottomRight,
 ];
 
-/// Alpha (0..255) tiap piksel kotak `r` x `r` sudut kiri-atas: tertutup = di luar busur berpusat
-/// (r, r). Anti-alias 4x4 subsampel; dihitung sekali per radius.
+/// Alpha (0..255) of each pixel in the `r` x `r` top-left corner box: covered = outside the arc centered
+/// at (r, r). Anti-aliased with 4x4 subsamples; computed once per radius.
 fn mask(r: u32) -> Vec<u8> {
     let n = r as usize;
     let rf = r as f32;
@@ -67,7 +66,7 @@ fn mask(r: u32) -> Vec<u8> {
     out
 }
 
-/// Alpha piksel (x, y) untuk sudut `c` dari mask kiri-atas (dicerminkan).
+/// Alpha of pixel (x, y) for corner `c`, mirrored from the top-left mask.
 fn alpha_at(mask: &[u8], r: usize, c: Corner, x: usize, y: usize) -> u8 {
     let mx = match c {
         Corner::TopLeft | Corner::BottomLeft => x,
@@ -80,7 +79,7 @@ fn alpha_at(mask: &[u8], r: usize, c: Corner, x: usize, y: usize) -> u8 {
     mask[my * r + mx]
 }
 
-/// Posisi kiri-atas jendela sudut `c` di monitor `m`.
+/// Top-left position of the window for corner `c` on monitor `m`.
 fn origin(m: RECT, r: i32, c: Corner) -> POINT {
     let x = match c {
         Corner::TopLeft | Corner::BottomLeft => m.left,
@@ -93,7 +92,7 @@ fn origin(m: RECT, r: i32, c: Corner) -> POINT {
     POINT { x, y }
 }
 
-/// Radius fisik untuk radius logis dan DPI monitor; tidak melebihi separuh sisi pendek monitor.
+/// Physical radius for a logical radius and monitor DPI; at most half the monitor's shorter side.
 fn physical_radius(logical: u32, dpi: u32, m: RECT) -> u32 {
     let r = (logical * dpi.max(96) + 48) / 96;
     let half = ((m.right - m.left).min(m.bottom - m.top) / 2).max(1) as u32;
@@ -102,7 +101,7 @@ fn physical_radius(logical: u32, dpi: u32, m: RECT) -> u32 {
 
 fn dpi_of(m: RECT) -> u32 {
     let (mut x, mut y) = (96u32, 96u32);
-    // SAFETY: hanya membaca DPI monitor.
+    // SAFETY: only reads the monitor DPI.
     unsafe {
         let mon = MonitorFromRect(&m, MONITOR_DEFAULTTONEAREST);
         if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut x, &mut y).is_err() {
@@ -122,7 +121,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 fn register() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        // SAFETY: kelas statis, prosedur statis.
+        // SAFETY: static class, static procedure.
         unsafe {
             let Ok(module) = GetModuleHandleW(None) else {
                 return;
@@ -138,7 +137,7 @@ fn register() {
     });
 }
 
-/// Pasang gambar sudut ke jendela berlapis (salinan disimpan sistem; DIB langsung dilepas).
+/// Puts the corner image on the layered window (the system keeps a copy; the DIB is freed at once).
 fn paint(hwnd: HWND, at: POINT, r: u32, c: Corner, mask: &[u8]) {
     let n = r as usize;
     let bmi = BITMAPINFO {
@@ -153,7 +152,7 @@ fn paint(hwnd: HWND, at: POINT, r: u32, c: Corner, mask: &[u8]) {
         },
         ..Default::default()
     };
-    // SAFETY: DC/DIB lokal, dilepas di akhir; `bits` berukuran n*n*4 byte selama DIB hidup.
+    // SAFETY: local DC/DIB, freed at the end; `bits` is n*n*4 bytes while the DIB lives.
     unsafe {
         let dc = CreateCompatibleDC(None);
         let mut bits = std::ptr::null_mut();
@@ -164,7 +163,7 @@ fn paint(hwnd: HWND, at: POINT, r: u32, c: Corner, mask: &[u8]) {
         let px = std::slice::from_raw_parts_mut(bits.cast::<u8>(), n * n * 4);
         for y in 0..n {
             for x in 0..n {
-                // Hitam premultiplied: B=G=R=0, hanya alpha.
+                // Premultiplied black: B=G=R=0, alpha only.
                 let i = (y * n + x) * 4;
                 px[i..i + 3].fill(0);
                 px[i + 3] = alpha_at(mask, n, c, x, y);
@@ -198,13 +197,13 @@ fn paint(hwnd: HWND, at: POINT, r: u32, c: Corner, mask: &[u8]) {
     }
 }
 
-/// Empat jendela sudut satu monitor.
+/// The four corner windows of one monitor.
 struct Screen {
     device: String,
     rect: RECT,
     radius: u32,
     windows: Vec<HWND>,
-    /// Jendela fullscreen yang dilacak di monitor ini.
+    /// The fullscreen window tracked on this monitor.
     covered: Option<HWND>,
     shown: bool,
 }
@@ -214,7 +213,7 @@ impl Screen {
         register();
         let radius = physical_radius(logical, dpi_of(m.rect), m.rect);
         let mut windows = Vec::with_capacity(4);
-        // SAFETY: kelas terdaftar; jendela milik kita, dihancurkan di Drop.
+        // SAFETY: registered class; the windows are ours and destroyed in Drop.
         unsafe {
             let module = GetModuleHandleW(None).ok()?;
             for _ in ALL {
@@ -261,7 +260,7 @@ impl Screen {
         }
         self.shown = on;
         for &h in &self.windows {
-            // SAFETY: jendela milik kita; tanpa aktivasi.
+            // SAFETY: our own window; no activation.
             unsafe {
                 let _ = ShowWindow(h, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
             }
@@ -271,13 +270,13 @@ impl Screen {
         }
     }
 
-    /// Naik ke puncak lapisan topmost (di atas taskbar/bar yang baru saja naik). Tanpa aktivasi.
+    /// Move to the top of the topmost layer (above a taskbar/bar that just raised itself). No activation.
     fn raise(&self) {
         if !self.shown {
             return;
         }
         for &h in &self.windows {
-            // SAFETY: jendela milik kita; urutan z saja.
+            // SAFETY: our own window; z-order only.
             unsafe {
                 let _ = SetWindowPos(
                     h,
@@ -296,7 +295,7 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         for h in self.windows.drain(..) {
-            // SAFETY: jendela milik kita.
+            // SAFETY: our own window.
             unsafe {
                 let _ = DestroyWindow(h);
             }
@@ -304,7 +303,7 @@ impl Drop for Screen {
     }
 }
 
-/// Sudut semua monitor. Kosong saat fitur mati.
+/// Corners of all monitors. Empty when the feature is off.
 #[derive(Default)]
 pub struct Corners {
     screens: Vec<Screen>,
@@ -312,7 +311,7 @@ pub struct Corners {
 }
 
 impl Corners {
-    /// Samakan dengan config dan daftar monitor: buat/hapus/ganti hanya yang berubah.
+    /// Match the config and monitor list: create/remove/replace only what changed.
     pub fn sync(&mut self, cfg: &CornersConfig, monitors: &[Monitor]) {
         if !cfg.enabled {
             self.screens.clear();
@@ -342,12 +341,12 @@ impl Corners {
         self.screens.is_empty()
     }
 
-    /// (monitor, jendela fullscreen yang dilacak) untuk pembaruan pelacakan.
+    /// (monitor, tracked fullscreen window) for refreshing the tracking.
     pub fn tracked(&self) -> Vec<(RECT, Option<HWND>)> {
         self.screens.iter().map(|s| (s.rect, s.covered)).collect()
     }
 
-    /// Simpan hasil pelacakan (urutan sama dengan `tracked`) lalu tampilkan/sembunyikan.
+    /// Store tracking results (same order as `tracked`), then show or hide.
     pub fn set_tracked(&mut self, covered: &[Option<HWND>]) {
         for (s, &c) in self.screens.iter_mut().zip(covered) {
             s.covered = c;
@@ -363,8 +362,8 @@ impl Corners {
         }
     }
 
-    /// Jendela fullscreen yang perlu dipantau agar sudut kembali begitu jendela itu keluar dari
-    /// fullscreen (hanya mode Hide; Keep tidak mengubah apa pun saat fullscreen).
+    /// Fullscreen windows to watch so the corners come back once they leave fullscreen (Hide mode only;
+    /// Keep changes nothing during fullscreen).
     pub fn watched(&self) -> Vec<HWND> {
         if self.fullscreen != Some(CornerFullscreen::Hide) {
             return Vec::new();
@@ -396,12 +395,12 @@ mod tests {
         let n = r as usize;
         assert_eq!(m[0], 255, "pojok luar tertutup penuh");
         assert_eq!(m[(n - 1) * n + (n - 1)], 0, "dekat pusat busur bening");
-        // Tepi atas/kiri di ujung kotak berbatasan dengan bagian layar yang terlihat.
+        // The top/left edges at the far end of the box border the visible part of the screen.
         assert_eq!(m[n - 1], 0);
         assert_eq!(m[(n - 1) * n], 0);
-        // Ada piksel setengah (anti-alias) di sepanjang busur.
+        // There are partial (anti-aliased) pixels along the arc.
         assert!(m.iter().any(|&a| a > 0 && a < 255));
-        // Simetris terhadap diagonal.
+        // Symmetric about the diagonal.
         for y in 0..n {
             for x in 0..n {
                 assert_eq!(m[y * n + x], m[x * n + y]);

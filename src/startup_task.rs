@@ -1,10 +1,10 @@
-//! Startup prioritas tinggi: satu scheduled task per pengguna, trigger saat pengguna itu sendiri
-//! masuk (tanpa jeda), dijalankan dengan token interaktifnya (`InteractiveToken`, `LeastPrivilege`).
-//! Tanpa admin/UAC: pengguna non-admin boleh mendaftarkan task untuk dirinya sendiri asalkan trigger
-//! logon menunjuk dirinya (MS-TSCH 3.2.5.1.1). Run key dimulai Explorer setelah desktop siap dan
-//! diantrekan bersama aplikasi startup lain; task ini dimulai layanan Task Scheduler begitu logon.
+//! High-priority startup: one scheduled task per user, triggered when that user logs on (no delay), run with
+//! their interactive token (`InteractiveToken`, `LeastPrivilege`). No admin/UAC: a non-admin user may
+//! register a task for themselves as long as the logon trigger points to them (MS-TSCH 3.2.5.1.1). The Run
+//! key is started by Explorer after the desktop is ready and queued with other startup apps; this task is
+//! started by the Task Scheduler service right at logon.
 //!
-//! Hanya menyentuh task bernama [`name`] di folder akar. Tidak ada service, tidak ada SYSTEM.
+//! Only touches the task named [`name`] in the root folder. No service, no SYSTEM.
 
 use std::path::Path;
 
@@ -19,25 +19,25 @@ use windows::Win32::System::TaskScheduler::{
 };
 use windows::Win32::System::Variant::VARIANT;
 
-/// Status task yang terdaftar.
+/// State of the registered task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registered {
-    /// Dimatikan pengguna lewat Task Scheduler = `false`.
+    /// `false` if the user disabled it in Task Scheduler.
     pub enabled: bool,
-    /// Path exe di aksi task (kosong bila tidak terbaca).
+    /// Exe path in the task action (empty if unreadable).
     pub exe: String,
 }
 
-/// `DOMAIN\user` pengguna yang menjalankan proses ini.
+/// `DOMAIN\user` of the user running this process.
 fn account() -> Option<String> {
     let mut buf = [0u16; 512];
     let mut len = buf.len() as u32;
-    // SAFETY: buf dan len valid; len diisi jumlah karakter tanpa NUL.
+    // SAFETY: buf and len are valid; len receives the character count without the NUL.
     let ok = unsafe { GetUserNameExW(NameSamCompatible, Some(PWSTR(buf.as_mut_ptr())), &mut len) };
     (ok && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
 
-/// Nama task: per pengguna supaya akun lain di PC yang sama tidak bertabrakan.
+/// Task name: per user so other accounts on the same PC don't collide.
 fn name_for(account: &str) -> String {
     let user = account.rsplit('\\').next().unwrap_or(account);
     format!("wictop ({user})")
@@ -63,11 +63,11 @@ fn unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// Definisi task (skema Task Scheduler 1.2). Nilai yang sengaja diubah dari bawaan:
-/// - `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` = false (bawaan true: laptop di baterai
-///   tidak akan menjalankan wictop).
-/// - `ExecutionTimeLimit` = PT0S (bawaan PT72H: wictop dimatikan setelah 3 hari).
-/// - `Priority` = 5 (NORMAL_PRIORITY_CLASS; bawaan 7 = BELOW_NORMAL). Bukan High/Realtime.
+/// Task definition (Task Scheduler schema 1.2). Values deliberately changed from the defaults:
+/// - `DisallowStartIfOnBatteries`/`StopIfGoingOnBatteries` = false (default true: a laptop on battery
+///   wouldn't run wictop).
+/// - `ExecutionTimeLimit` = PT0S (default PT72H: wictop would be killed after 3 days).
+/// - `Priority` = 5 (NORMAL_PRIORITY_CLASS; default 7 = BELOW_NORMAL). Not High/Realtime.
 fn xml_for(exe: &Path, account: &str) -> String {
     let user = escape(account);
     let cmd = escape(&exe.display().to_string());
@@ -130,7 +130,7 @@ fn xml_for(exe: &Path, account: &str) -> String {
     )
 }
 
-/// Path exe dari XML task (isi `<Command>` pertama).
+/// Exe path from the task XML (content of the first `<Command>`).
 fn command_of(xml: &str) -> Option<String> {
     let start = xml.find("<Command>")? + "<Command>".len();
     let end = start + xml[start..].find("</Command>")?;
@@ -139,12 +139,12 @@ fn command_of(xml: &str) -> Option<String> {
     (!raw.is_empty()).then(|| unescape(raw))
 }
 
-/// Jalankan `f` dengan folder akar Task Scheduler di thread MTA tersendiri. Thread pemanggil (UI)
-/// hanya menunggu `join`, tidak memompa pesan, jadi tidak ada reentrancy.
+/// Runs `f` with the Task Scheduler root folder on its own MTA thread. The calling (UI) thread only waits on
+/// `join` and pumps no messages, so there is no reentrancy.
 fn with_root<R: Send>(f: impl FnOnce(&ITaskFolder) -> Result<R> + Send) -> Result<R> {
     std::thread::scope(|s| {
         s.spawn(|| {
-            // SAFETY: COM diinisialisasi dan dilepas di thread ini sendiri.
+            // SAFETY: COM is initialized and released on this thread.
             unsafe {
                 let init = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
                 let out = (|| {
@@ -174,11 +174,11 @@ fn is_not_found(e: &windows::core::Error) -> bool {
     e.code() == ERROR_FILE_NOT_FOUND.to_hresult()
 }
 
-/// Task milik pengguna ini, bila ada.
+/// This user's task, if any.
 pub fn query() -> Option<Registered> {
     let name = name()?;
     with_root(move |root| {
-        // SAFETY: panggilan COM biasa; objek dilepas oleh Drop.
+        // SAFETY: ordinary COM calls; objects are released by Drop.
         unsafe {
             let task = root.GetTask(&BSTR::from(name.as_str()))?;
             let enabled = task.Enabled().map(|v| v != VARIANT_FALSE).unwrap_or(true);
@@ -193,14 +193,14 @@ pub fn query() -> Option<Registered> {
     .ok()
 }
 
-/// Buat/perbarui task untuk `exe` (aktif).
+/// Create/update the task for `exe` (enabled).
 pub fn install(exe: &Path) -> Result<()> {
     let account = account().ok_or_else(windows::core::Error::from_win32)?;
     let name = name_for(&account);
     let xml = xml_for(exe, &account);
     with_root(move |root| {
         let none = VARIANT::default();
-        // SAFETY: semua argumen hidup selama panggilan.
+        // SAFETY: all arguments live for the duration of the call.
         unsafe {
             root.RegisterTask(
                 &BSTR::from(name.as_str()),
@@ -216,13 +216,13 @@ pub fn install(exe: &Path) -> Result<()> {
     })
 }
 
-/// Hapus task pengguna ini; tidak ada = sudah bersih.
+/// Delete this user's task; none = already clean.
 pub fn remove() -> Result<()> {
     let Some(name) = name() else {
         return Ok(());
     };
     with_root(move |root| {
-        // SAFETY: panggilan COM biasa.
+        // SAFETY: ordinary COM call.
         match unsafe { root.DeleteTask(&BSTR::from(name.as_str()), 0) } {
             Err(e) if !is_not_found(&e) => Err(e),
             _ => Ok(()),
@@ -245,13 +245,13 @@ mod tests {
     fn xml_targets_own_logon_without_limits() {
         let exe = PathBuf::from(r"C:\Users\a & b\wictop\wictop.exe");
         let x = xml_for(&exe, r"PC\a&b");
-        // Trigger logon dan principal = pengguna sendiri (syarat tanpa admin).
+        // Logon trigger and principal = the user themselves (required to work without admin).
         assert_eq!(x.matches("<UserId>PC\\a&amp;b</UserId>").count(), 2);
         assert!(x.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
         assert!(!x.contains("HighestAvailable"));
         assert!(!x.contains("<Delay>"));
-        // Bawaan yang berbahaya untuk aplikasi yang jalan terus di laptop.
+        // Defaults that are harmful for an app meant to keep running on a laptop.
         assert!(x.contains("<DisallowStartIfOnBatteries>false"));
         assert!(x.contains("<StopIfGoingOnBatteries>false"));
         assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
@@ -270,7 +270,7 @@ mod tests {
         assert!(command_of("<Exec/>").is_none());
     }
 
-    /// Menyentuh Task Scheduler sungguhan (membuat lalu menghapus task pengguna ini): hanya manual.
+    /// Touches the real Task Scheduler (creates then deletes this user's task): manual only.
     #[test]
     #[ignore]
     fn real_install_query_remove_roundtrip() {

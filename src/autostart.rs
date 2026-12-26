@@ -1,12 +1,12 @@
-//! Auto-start per pengguna, dua mode, tanpa admin/UAC:
-//! - **Normal**: `HKCU\...\Run`. Hanya menyentuh nilai "wictop" di Run dan di
-//!   `Explorer\StartupApproved\Run`; tidak pernah HKLM atau nilai aplikasi lain.
-//! - **High priority**: scheduled task milik pengguna ini (`startup_task`), dimulai saat logon tanpa
-//!   antrean startup Explorer. Saat mode ini aktif, nilai Run dihapus supaya wictop tidak dimulai dua kali.
+//! Per-user auto-start, two modes, no admin/UAC:
+//! - **Normal**: `HKCU\...\Run`. Only touches the "wictop" value in Run and in
+//!   `Explorer\StartupApproved\Run`; never HKLM or another app's values.
+//! - **High priority**: a scheduled task owned by this user (`startup_task`), started at logon without
+//!   waiting in Explorer's startup queue. In this mode the Run value is removed so wictop isn't started twice.
 //!
-//! `StartupApproved\Run` dipakai Windows (Task Manager > Startup) untuk menyala/matikan entri Run:
-//! nilai biner dengan byte pertama genap (02/06) = diaktifkan, ganjil (03/07) = dimatikan
-//! pengguna. Tanpa nilai = diaktifkan. `enabled()` mencerminkan itu.
+//! Windows uses `StartupApproved\Run` (Task Manager > Startup) to enable/disable Run entries: a binary value
+//! with an even first byte (02/06) = enabled, odd (03/07) = disabled by the user. No value = enabled.
+//! `enabled()` reflects that.
 
 use std::path::Path;
 
@@ -22,7 +22,7 @@ const APPROVED_KEY: &str =
     r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const VALUE: &str = "wictop";
 
-/// Lokasi registry; produksi memakai kunci Windows sungguhan, tes memakai kunci sementara.
+/// Registry locations; production uses the real Windows keys, tests use temporary ones.
 struct Target {
     run: HSTRING,
     approved: HSTRING,
@@ -39,12 +39,12 @@ impl Target {
     }
 }
 
-/// Perintah Run untuk `exe`: path diapit kutip supaya spasi aman.
+/// Run command for `exe`: the path is quoted so spaces are safe.
 fn command_for(exe: &Path) -> String {
     format!("\"{}\"", exe.display())
 }
 
-/// Path exe dari isi nilai Run (dengan atau tanpa kutip, argumen sesudahnya diabaikan).
+/// Exe path from a Run value (quoted or not; arguments after it are ignored).
 fn exe_of(command: &str) -> &str {
     let c = command.trim();
     if let Some(rest) = c.strip_prefix('"') {
@@ -59,14 +59,14 @@ fn same_path(a: &str, b: &str) -> bool {
         .eq_ignore_ascii_case(&b.replace('/', "\\"))
 }
 
-/// Byte pertama nilai StartupApproved ganjil = dimatikan pengguna.
+/// An odd first byte in the StartupApproved value = disabled by the user.
 fn approved_disabled(first_byte: Option<u8>) -> bool {
     first_byte.is_some_and(|b| b & 1 == 1)
 }
 
 fn read_string(key: &HSTRING, value: &HSTRING) -> Option<String> {
     let mut size = 0u32;
-    // SAFETY: hanya menanyakan ukuran; semua penunjuk valid selama pemanggilan.
+    // SAFETY: only queries the size; all pointers are valid for the duration of the call.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -82,7 +82,7 @@ fn read_string(key: &HSTRING, value: &HSTRING) -> Option<String> {
         return None;
     }
     let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-    // SAFETY: buf cukup besar untuk `size` byte.
+    // SAFETY: buf is large enough for `size` bytes.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -104,7 +104,7 @@ fn read_string(key: &HSTRING, value: &HSTRING) -> Option<String> {
 fn first_byte(key: &HSTRING, value: &HSTRING) -> Option<u8> {
     let mut buf = [0u8; 16];
     let mut size = buf.len() as u32;
-    // SAFETY: buf dan size valid; data lebih panjang dari buf menghasilkan error (diabaikan).
+    // SAFETY: buf and size are valid; data longer than buf yields an error (ignored).
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -120,7 +120,7 @@ fn first_byte(key: &HSTRING, value: &HSTRING) -> Option<u8> {
 }
 
 fn delete_value(key: &HSTRING, value: &HSTRING) -> Result<()> {
-    // SAFETY: string valid selama pemanggilan.
+    // SAFETY: the strings are valid for the duration of the call.
     let status = unsafe {
         RegDeleteKeyValueW(
             HKEY_CURRENT_USER,
@@ -128,7 +128,7 @@ fn delete_value(key: &HSTRING, value: &HSTRING) -> Result<()> {
             PCWSTR(value.as_ptr()),
         )
     };
-    // Tidak ada nilai/kunci = sudah bersih.
+    // No value/key = already clean.
     if status == ERROR_FILE_NOT_FOUND || status == ERROR_SUCCESS {
         Ok(())
     } else {
@@ -138,7 +138,7 @@ fn delete_value(key: &HSTRING, value: &HSTRING) -> Result<()> {
 
 fn write_run(t: &Target, command: &str) -> Result<()> {
     let wide: Vec<u16> = command.encode_utf16().chain([0]).collect();
-    // SAFETY: panjang dalam byte termasuk NUL penutup.
+    // SAFETY: the byte length includes the terminating NUL.
     unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -158,19 +158,18 @@ fn is_enabled(t: &Target) -> bool {
 
 fn set_for(t: &Target, on: bool, exe: &Path) -> Result<()> {
     if !on {
-        // Hanya nilai Run milik wictop; nilai StartupApproved dibiarkan (tidak berbahaya) tetapi
-        // dibersihkan juga supaya tidak tertinggal.
+        // Only wictop's Run value matters; a leftover StartupApproved value is harmless but is removed too.
         delete_value(&t.run, &t.value)?;
         return delete_value(&t.approved, &t.value);
     }
     write_run(t, &command_for(exe))?;
-    // Tanpa nilai = diaktifkan; ini juga membatalkan "Disabled" dari Task Manager untuk wictop.
+    // No value = enabled; this also undoes a Task Manager "Disabled" for wictop.
     delete_value(&t.approved, &t.value)
 }
 
-/// Perbarui Run hanya bila exe yang terdaftar sudah TIDAK ADA di disk (path usang, mis. exe
-/// dipindah). Exe terdaftar yang masih ada tidak diubah walau berbeda dengan exe yang berjalan,
-/// supaya build uji/salinan lain tidak membajak auto-start.
+/// Updates Run only if the registered exe no longer exists on disk (stale path, e.g. the exe was moved).
+/// A registered exe that still exists is kept even if it differs from the running one, so a test build or
+/// another copy doesn't take over auto-start.
 fn refresh_for(t: &Target, exe: &Path) -> Result<bool> {
     let Some(current) = read_string(&t.run, &t.value) else {
         return Ok(false);
@@ -183,7 +182,7 @@ fn refresh_for(t: &Target, exe: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Mode auto-start yang sedang berlaku.
+/// The auto-start mode in effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Off,
@@ -191,7 +190,7 @@ pub enum Mode {
     High,
 }
 
-/// Mode dari keadaan Windows: task aktif = High; nilai Run aktif = Normal.
+/// Mode from the Windows state: task enabled = High; Run value enabled = Normal.
 fn mode_from(task_enabled: bool, run_enabled: bool) -> Mode {
     if task_enabled {
         Mode::High
@@ -207,17 +206,17 @@ pub fn mode() -> Mode {
     mode_from(task, run_enabled())
 }
 
-/// Auto-start aktif (mode apa pun).
+/// Auto-start is on (either mode).
 pub fn enabled() -> bool {
     mode() != Mode::Off
 }
 
-/// Hanya nilai Run (dipakai pembaruan: pemasang hanya mengurus Run).
+/// Run value only (used by updates: the installer manages only Run).
 pub fn run_enabled() -> bool {
     is_enabled(&Target::system())
 }
 
-/// Nyala/mati dari menu: menyalakan memakai Normal, kecuali High sudah aktif.
+/// On/off from the menu: turning on uses Normal unless High is already active.
 pub fn set(on: bool) -> Result<()> {
     match (on, mode()) {
         (true, Mode::High) => Ok(()),
@@ -231,7 +230,7 @@ pub fn set_mode(m: Mode) -> Result<()> {
     let run = Target::system();
     match m {
         Mode::Off => {
-            // Run tetap dihapus walau task gagal dihapus; error task dilaporkan sesudahnya.
+            // Run is removed even if deleting the task fails; the task error is reported afterwards.
             let task = crate::startup_task::remove();
             set_for(&run, false, &exe)?;
             task
@@ -241,14 +240,14 @@ pub fn set_mode(m: Mode) -> Result<()> {
             crate::startup_task::remove()
         }
         Mode::High => {
-            // Run baru dihapus setelah task pasti terdaftar: gagal = mode lama tetap utuh.
+            // Remove Run only once the task is surely registered: on failure the old mode stays intact.
             crate::startup_task::install(&exe)?;
             set_for(&run, false, &exe)
         }
     }
 }
 
-/// Untuk pencopot: hapus task hanya bila menunjuk exe ini (task salinan lain dibiarkan).
+/// For the uninstaller: removes the task only if it points to this exe (another copy's task is left).
 pub fn remove_own_task() -> Result<()> {
     let exe = std::env::current_exe()?;
     match crate::startup_task::query() {
@@ -257,8 +256,8 @@ pub fn remove_own_task() -> Result<()> {
     }
 }
 
-/// Dipanggil saat start: perbarui path usang, dan rapikan Run bila mode High aktif (mis. pemasang
-/// manual mencentang "Run at login" lagi untuk exe yang sama).
+/// Called at startup: updates a stale path, and tidies Run while High is active (e.g. the manual installer
+/// ticked "Run at login" again for the same exe).
 pub fn refresh_path() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -268,7 +267,7 @@ pub fn refresh_path() {
         if !task.exe.is_empty() && !Path::new(&task.exe).exists() {
             let _ = crate::startup_task::install(&exe);
         }
-        // Hanya Run yang menunjuk exe yang sama dengan task: salinan uji tidak menyentuh milik lain.
+        // Only a Run value pointing to the same exe as the task: a test copy doesn't touch another's.
         let duplicate =
             read_string(&run.run, &run.value).is_some_and(|cmd| same_path(exe_of(&cmd), &task.exe));
         if duplicate {
@@ -285,7 +284,7 @@ mod tests {
     use std::path::PathBuf;
     use windows::Win32::System::Registry::RegDeleteTreeW;
 
-    /// Kunci uji sementara di HKCU\Software\wictop-test-<pid>; dihapus saat di-drop.
+    /// Temporary test key at HKCU\Software\wictop-test-<pid>; deleted on drop.
     struct TestKey(String);
 
     impl TestKey {
@@ -302,7 +301,7 @@ mod tests {
 
     impl Drop for TestKey {
         fn drop(&mut self) {
-            // SAFETY: string valid; hanya kunci uji milik tes ini.
+            // SAFETY: valid string; only this test's own key.
             unsafe {
                 let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(HSTRING::from(&self.0).as_ptr()));
             }
@@ -310,7 +309,7 @@ mod tests {
     }
 
     fn write_approved(t: &Target, bytes: &[u8]) {
-        // SAFETY: data valid selama pemanggilan.
+        // SAFETY: data is valid for the duration of the call.
         unsafe {
             RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -357,7 +356,7 @@ mod tests {
         let (_guard, t) = TestKey::new("onoff");
         let exe = PathBuf::from(r"C:\tools\wictop\wictop.exe");
         assert!(!is_enabled(&t));
-        set_for(&t, false, &exe).unwrap(); // tidak ada apa-apa: tidak error
+        set_for(&t, false, &exe).unwrap(); // nothing there: not an error
         set_for(&t, true, &exe).unwrap();
         set_for(&t, true, &exe).unwrap();
         assert!(is_enabled(&t));
@@ -381,14 +380,14 @@ mod tests {
         write_approved(&t, &[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(is_enabled(&t));
         write_approved(&t, &[0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        set_for(&t, true, &exe).unwrap(); // menyalakan lagi dari wictop
+        set_for(&t, true, &exe).unwrap(); // turned on again from wictop
         assert!(is_enabled(&t));
     }
 
     #[test]
     fn existing_registered_exe_is_not_hijacked() {
         let (_guard, t) = TestKey::new("keep");
-        // Exe terdaftar = exe tes ini (pasti ada), exe yang berjalan = path lain.
+        // Registered exe = this test exe (surely exists), running exe = another path.
         let registered = std::env::current_exe().unwrap();
         let other = PathBuf::from(r"D:\wictop-testoot\wictop.exe");
         set_for(&t, true, &registered).unwrap();

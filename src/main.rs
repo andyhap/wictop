@@ -40,7 +40,6 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
-/// `wictop [--quit | --autostart on|off|high | --remove-startup-task]`
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -61,13 +60,13 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        // Dipanggil pencopot sebelum exe dihapus; tanpa jendela.
+        // Called by the uninstaller before the exe is deleted; no window.
         ["--remove-startup-task"] => {
             if autostart::remove_own_task().is_err() {
                 std::process::exit(1);
             }
         }
-        // Diagnosis D (tanpa jendela, tanpa kunci instance): hasil ke %TEMP%\wictop-tray-probe.log.
+        // Diagnostic D (no window, no instance lock): output to %TEMP%\wictop-tray-probe.log.
         ["--tray-probe", "list"] => probe_log(&format!("{:?}", system::trayui::visible_names())),
         ["--tray-guard", pid, prev] => {
             if let (Ok(pid), Ok(prev)) = (pid.parse::<u32>(), prev.parse::<isize>()) {
@@ -113,11 +112,11 @@ fn probe_log(line: &str) {
     }
 }
 
-/// Tunggu taskbar Explorer ada (maks 10 dtk) sebelum mendaftarkan AppBar; kalau Explorer baru
-/// restart, bar mendaftar ulang sendiri lewat pesan "TaskbarCreated".
+/// Waits for the Explorer taskbar (max 10 s) before registering the AppBar; if Explorer restarts later, the
+/// bar re-registers itself on the "TaskbarCreated" message.
 fn wait_for_shell() {
     for _ in 0..40 {
-        // SAFETY: hanya mencari jendela menurut nama kelas.
+        // SAFETY: only looks up a window by class name.
         let found = unsafe { FindWindowW(windows::core::w!("Shell_TrayWnd"), None) };
         if found.is_ok_and(|h| !h.is_invalid()) {
             return;
@@ -130,13 +129,13 @@ fn start() {
     let Some(instance) = single_instance::acquire() else {
         return;
     };
-    // Dijalankan autostart saat login: exe mungkin sudah dipindah, dan shell bisa belum siap.
+    // May be launched by autostart at login: the exe may have moved and the shell may not be ready.
     autostart::refresh_path();
-    // Sisa pemasang pembaruan sebelumnya (%TEMP%\wictop-update); gagal diabaikan.
+    // Leftovers of an earlier update installer (%TEMP%\wictop-update); failures ignored.
     update_install::cleanup_leftovers();
     wait_for_shell();
 
-    // Panic (panic = "abort") tidak menjalankan Drop, jadi AppBar dilepas dari hook.
+    // A panic (panic = "abort") doesn't run Drop, so the AppBar is released from the hook.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         appbar::release();
@@ -146,7 +145,7 @@ fn start() {
         previous(info);
     }));
 
-    // SAFETY: dipanggil sebelum ada jendela.
+    // SAFETY: called before any window exists.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -156,7 +155,7 @@ fn start() {
     });
     match bar::run(config) {
         Ok(true) => {
-            // Restart wictop: kunci instance dilepas dulu supaya salinan baru bisa jalan.
+            // Restart wictop: release the instance lock first so the new copy can run.
             drop(instance);
             if let Ok(exe) = std::env::current_exe() {
                 let _ = std::process::Command::new(exe).spawn();
@@ -171,9 +170,9 @@ fn start() {
     }
 }
 
-/// Minta instance yang sedang jalan menutup diri (AppBar ikut dilepas).
+/// Asks the running instance to close (which releases its AppBar).
 fn quit() {
-    // SAFETY: hanya mengirim WM_CLOSE ke jendela dengan kelas kita.
+    // SAFETY: only sends WM_CLOSE to a window of our class.
     unsafe {
         if let Ok(hwnd) = FindWindowW(bar::CLASS, None) {
             let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
