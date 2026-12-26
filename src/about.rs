@@ -1,7 +1,7 @@
-//! Jendela "About wictop": kartu kecil bergaya Settings (Direct2D, tema terang/gelap, DPI-aware).
-//! Dibangun saat dibuka dan dibebaskan penuh saat ditutup: tanpa timer, thread, atau animasi.
-//! Jaringan hanya saat tombol "Check for Updates" diklik (thread latar, `update.rs`); tidak
-//! memblokir bar (jendela biasa di thread bar).
+//! The "About wictop" window: a small Settings-style card (Direct2D, light/dark theme, DPI aware).
+//! Built when opened and fully released on close: no timers, threads or animation.
+//! The network is used only when "Check for Updates" is clicked (background thread, `update.rs`); it does
+//! not block the bar (a normal window on the bar thread).
 
 use std::cell::{OnceCell, RefCell};
 
@@ -55,20 +55,20 @@ use crate::update_install;
 
 const CLASS: PCWSTR = w!("WictopAbout");
 const MOUSELEAVE: u32 = 0x02A3;
-/// Ukuran area klien (piksel logis).
+/// Client area size (logical pixels).
 const W: f32 = 380.0;
 const H: f32 = 464.0;
 const BTN_H: f32 = 32.0;
 const BTN_GAP: f32 = 10.0;
 const BTN_Y: f32 = 400.0;
 const FOOTER_Y: f32 = 366.0;
-/// Jumlah baris kartu (Build, Made by, Updates).
+/// Card rows: Build, Made by, Updates.
 const ROWS: usize = 3;
-/// Kolom nilai pada baris Updates mulai sedikit setelah label.
+/// The value column of the Updates row starts just after the label.
 const FIELD_X: f32 = MARGIN + 14.0 + TILE + 10.0 + 80.0;
-/// Kotak ikon berwarna di awal tiap baris kartu.
+/// Coloured icon box at the start of each card row.
 const TILE: f32 = 24.0;
-/// Titik penutup tampil paling banyak sebanyak ini di kolom token (sisanya terpotong dari kiri).
+/// At most this many mask dots show in the token field (the rest are clipped from the left).
 const SHOWN_DOTS: usize = 26;
 const ICON_PT: f32 = 72.0;
 const CARD_Y: f32 = 236.0;
@@ -76,9 +76,9 @@ const ROW_H: f32 = 40.0;
 use crate::tokens::{CARD_R, CTRL_R};
 const MARGIN: f32 = 24.0;
 
-// ---------- teks (murni) ----------
+// ---------- text (pure) ----------
 
-/// Semua string yang tampil, dibentuk dari data build.
+/// All visible strings, built from the build data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texts {
     pub version: String,
@@ -92,7 +92,7 @@ pub fn version_text(v: &str) -> String {
     format!("Version {v}")
 }
 
-/// "abc1234 · 2026-12-23"; sebagian bila hanya satu yang ada; "Built with Rust" bila tak ada.
+/// "abc1234 · 2026-12-23"; just one part if only one exists; "Built with Rust" if neither.
 pub fn build_text(git: Option<&str>, date: Option<&str>) -> String {
     fn clean(s: Option<&str>) -> Option<&str> {
         s.map(str::trim).filter(|s| !s.is_empty())
@@ -125,28 +125,28 @@ impl Texts {
     }
 }
 
-// ---------- tata letak (murni) ----------
+// ---------- layout (pure) ----------
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Btn {
-    /// Tombol utama kiri: Check for Updates / Open Release Page / Install Update (mode token: Save).
+    /// Left main button: Check for Updates / Open Release Page / Install Update (token mode: Save).
     Action,
-    /// Hanya di mode biasa setelah galat yang bisa diatasi token (401, 404, batas laju).
+    /// Only in normal mode after an error a token can fix (401, 404, rate limit).
     SetToken,
-    /// Hanya di mode token bila token tersimpan.
+    /// Only in token mode when a token is stored.
     Remove,
-    /// Close (mode token: Cancel).
+    /// Close (token mode: Cancel).
     Close,
 }
 
-/// Mode dialog: biasa, atau memasukkan token (baris Updates menjadi kolom isian tersamar).
+/// Dialog mode: normal, or token entry (the Updates row becomes a masked input).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Normal { offer_token: bool },
     Token { saved: bool },
 }
 
-/// Persegi tombol (piksel logis) untuk mode ini, terpusat di lebar `W`.
+/// Button rects (logical pixels) for this mode, centred within `W`.
 pub fn buttons(mode: Mode) -> Vec<(Btn, D2D_RECT_F)> {
     let specs: Vec<(Btn, f32)> = match mode {
         Mode::Normal { offer_token: false } => vec![(Btn::Action, 156.0), (Btn::Close, 100.0)],
@@ -180,7 +180,7 @@ pub fn button_rect(mode: Mode, b: Btn) -> Option<D2D_RECT_F> {
         .map(|x| x.1)
 }
 
-/// Tombol utama aktif? Mode biasa: tidak saat "Checking…"; mode token: hanya bila ada isian.
+/// Is the main button enabled? Normal mode: not while "Checking…"; token mode: only with input.
 pub fn action_enabled(mode: Mode, update: &UpdateState, token_len: usize) -> bool {
     match mode {
         Mode::Normal { .. } => update::button_enabled(update),
@@ -188,7 +188,7 @@ pub fn action_enabled(mode: Mode, update: &UpdateState, token_len: usize) -> boo
     }
 }
 
-/// Label (tombol utama, tombol kanan).
+/// Labels (main button, right button).
 pub fn labels(mode: Mode, update: &UpdateState) -> (&'static str, &'static str) {
     match mode {
         Mode::Normal { .. } => (update::button_label(update), "Close"),
@@ -196,7 +196,7 @@ pub fn labels(mode: Mode, update: &UpdateState) -> (&'static str, &'static str) 
     }
 }
 
-/// Tombol yang terkena titik (tombol utama yang nonaktif tidak bisa disentuh).
+/// The button under a point (a disabled main button cannot be hit).
 pub fn hit(mode: Mode, action_on: bool, x: f32, y: f32) -> Option<Btn> {
     buttons(mode).into_iter().find_map(|(b, r)| {
         let inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -204,7 +204,7 @@ pub fn hit(mode: Mode, action_on: bool, x: f32, y: f32) -> Option<Btn> {
     })
 }
 
-// ---------- gambar ----------
+// ---------- drawing ----------
 
 struct Fonts {
     name: IDWriteTextFormat,
@@ -213,13 +213,13 @@ struct Fonts {
     label: IDWriteTextFormat,
     value: IDWriteTextFormat,
     button: IDWriteTextFormat,
-    /// Glyph ikon di kotak berwarna pada baris kartu.
+    /// Icon glyph in the coloured box of a card row.
     glyph: IDWriteTextFormat,
 }
 
 impl Fonts {
     fn new(family: &str) -> windows::core::Result<Self> {
-        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        // SAFETY: the shared DirectWrite factory; the string lives for the duration of the call.
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let text = font_family(&factory, family, "Segoe UI");
@@ -328,16 +328,16 @@ struct View<'a> {
     texts: &'a Texts,
     mode: Mode,
     update: &'a UpdateState,
-    /// Jumlah karakter token yang diketik (isinya tidak pernah sampai ke sini).
+    /// Number of token characters typed (the content never reaches this code).
     token_len: usize,
 }
 
 fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Result<()> {
     let p: Pal = pal(v.dark);
-    // SAFETY: di antara BeginDraw dan EndDraw milik pemanggil.
+    // SAFETY: between the caller's BeginDraw and EndDraw.
     unsafe {
         let brush = dc.CreateSolidColorBrush(&color(p.bg, 1.0), None)?;
-        // Latar buram penuh (permukaan DComp beralpha pra-kali).
+        // Fully opaque background (premultiplied-alpha DComp surface).
         dc.FillRectangle(&rect(0.0, 0.0, W, H), &brush);
         let text = |s: &str, f: &IDWriteTextFormat, r: D2D_RECT_F, c: (Rgb, f32)| {
             let wide: Vec<u16> = s.encode_utf16().collect();
@@ -351,7 +351,6 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
                 DWRITE_MEASURING_MODE_NATURAL,
             );
         };
-        // Ikon.
         let ix = (W - ICON_PT) / 2.0;
         match v.icon {
             Some(bmp) => {
@@ -371,7 +370,7 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             }
         }
         text("wictop", &fonts.name, rect(0.0, 108.0, W, 34.0), p.text);
-        // Versi dalam kapsul tipis.
+        // Version in a thin capsule.
         let chip_w = (v.texts.version.chars().count() as f32 * 7.4 + 28.0).max(80.0);
         let chip = rect((W - chip_w) / 2.0, 147.0, chip_w, 22.0);
         brush.SetColor(&color(p.card_bg.0, p.card_bg.1 * 1.4));
@@ -385,7 +384,7 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             rect(MARGIN + 8.0, 174.0, W - 2.0 * (MARGIN + 8.0), 44.0),
             p.text,
         );
-        // Kartu info.
+        // Info card.
         let card = rect(MARGIN, CARD_Y, W - 2.0 * MARGIN, ROWS as f32 * ROW_H);
         brush.SetColor(&color(p.card_bg.0, p.card_bg.1));
         dc.FillRoundedRectangle(&rounded(card, CARD_R), &brush);
@@ -440,7 +439,7 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             );
             if i == ROWS - 1 {
                 if matches!(v.mode, Mode::Token { .. }) {
-                    // Kolom isian tersamar: hanya titik, tidak pernah isi token.
+                    // Masked input: dots only, never the token itself.
                     let f = rect(FIELD_X, ry + 6.0, W - MARGIN - 14.0 - FIELD_X, ROW_H - 12.0);
                     brush.SetColor(&color(p.bg, 1.0));
                     dc.FillRoundedRectangle(&rounded(f, CTRL_R), &brush);
@@ -471,7 +470,7 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
             rect(0.0, FOOTER_Y, W, 22.0),
             p.muted,
         );
-        // Tombol: yang beraksen = Close (mode biasa) atau Save (mode token); sisanya netral.
+        // Buttons: the accented one is Close (normal mode) or Save (token mode); the rest are neutral.
         let (action_label, close_label) = labels(v.mode, v.update);
         let accent_btn = match v.mode {
             Mode::Normal { .. } => Btn::Close,
@@ -527,10 +526,10 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
     Ok(())
 }
 
-/// Ikon aplikasi sebagai bitmap D2D piksel-murni; None bila gagal (pemanggil memakai pengganti).
+/// The app icon as a D2D premultiplied bitmap; None on failure (the caller draws a fallback).
 fn icon_bitmap(dc: &ID2D1DeviceContext, px: u32) -> Option<ID2D1Bitmap> {
     let hicon = load_icon(px)?;
-    // SAFETY: objek WIC lokal; COM aktif di thread UI. HICON dilepas setelah disalin.
+    // SAFETY: local WIC objects; COM is initialised on the UI thread. The HICON is destroyed after copying.
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -576,7 +575,7 @@ fn icon_bitmap(dc: &ID2D1DeviceContext, px: u32) -> Option<ID2D1Bitmap> {
 
 #[cfg(not(test))]
 fn load_icon(px: u32) -> Option<HICON> {
-    // SAFETY: ikon sumber daya exe (id 1); LR_DEFAULTCOLOR meminta ukuran terdekat.
+    // SAFETY: the exe's icon resource (id 1); LR_DEFAULTCOLOR asks for the closest size.
     unsafe {
         let module = GetModuleHandleW(None).ok()?;
         let h = LoadImageW(
@@ -592,12 +591,12 @@ fn load_icon(px: u32) -> Option<HICON> {
     }
 }
 
-/// Tes: exe pengujian tidak membawa sumber daya ikon, jadi muat dari berkas sementara.
+/// Tests: the test exe has no icon resource, so load it from a temporary file.
 #[cfg(test)]
 fn load_icon(px: u32) -> Option<HICON> {
     let path = std::env::temp_dir().join("wictop-about-test.ico");
     std::fs::write(&path, include_bytes!("../assets/wictop.ico")).ok()?;
-    // SAFETY: memuat ikon dari berkas.
+    // SAFETY: loads an icon from a file.
     unsafe {
         let h = LoadImageW(
             None,
@@ -612,7 +611,7 @@ fn load_icon(px: u32) -> Option<HICON> {
     }
 }
 
-// ---------- jendela ----------
+// ---------- window ----------
 
 struct State {
     hwnd: HWND,
@@ -627,15 +626,15 @@ struct State {
     pressed: Option<Btn>,
     tracking: bool,
     update: UpdateState,
-    /// Some = sedang memasukkan token (isian tersamar). Dinolkan saat dibuang.
+    /// Some = entering a token (masked input). Zeroed when dropped.
     token: Option<Secret>,
-    /// Ada token tersimpan di Credential Manager (hanya status, bukan isinya).
+    /// A token is stored in Credential Manager (only the fact, not the token).
     token_saved: bool,
-    /// Generasi cek yang sedang ditunggu; hasil generasi lain dibuang.
+    /// The check generation being awaited; results from others are discarded.
     gen: u64,
 }
 
-/// Tindak lanjut yang dijalankan SETELAH pinjaman state dilepas.
+/// Follow-up to run AFTER the state borrow is released.
 enum Outer {
     None,
     Close,
@@ -673,10 +672,10 @@ fn register() {
     });
 }
 
-/// Buka About (atau angkat yang sudah terbuka). `bar` menentukan monitor tempat jendela dipusatkan.
+/// Open About (or raise the open one). `bar` picks the monitor the window is centred on.
 pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
     if let Some(hwnd) = WINDOW.with(|w| w.try_borrow().ok()?.as_ref().map(|s| s.hwnd)) {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -690,7 +689,7 @@ pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
         return;
     };
     let sys = theme::read(config.appearance.theme);
-    // SAFETY: jendela overlapped tetap-ukuran, terpusat di monitor bar.
+    // SAFETY: a fixed-size overlapped window, centred on the bar's monitor.
     let hwnd = unsafe {
         let Ok(module) = GetModuleHandleW(None) else {
             return;
@@ -771,16 +770,16 @@ pub fn open(bar: HWND, gpu: &Gpu, config: &Config) {
             *slot = Some(st);
         }
     });
-    // SAFETY: jendela milik kita.
+    // SAFETY: our own window.
     unsafe {
         let _ = SetForegroundWindow(hwnd);
     }
 }
 
-/// Tutup About bila terbuka (dipanggil saat wictop keluar).
+/// Close About if open (called when wictop exits).
 pub fn close() {
     if let Some(h) = WINDOW.with(|w| w.try_borrow().ok()?.as_ref().map(|s| s.hwnd)) {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = DestroyWindow(h);
         }
@@ -828,7 +827,7 @@ impl State {
         Outer::Spawn(self.gen)
     }
 
-    /// Simpan token yang diketik lalu langsung cek; gagal simpan: tetap di mode token.
+    /// Save the typed token and check right away; if saving fails, stay in token mode.
     fn save_token(&mut self) -> Outer {
         let Some(secret) = self.token.take() else {
             return Outer::None;
@@ -885,7 +884,7 @@ impl State {
         }
     }
 
-    /// Hasil cek dari thread latar (dibuang bila bukan untuk cek yang sedang ditunggu).
+    /// Check result from the background thread (dropped if not for the check being awaited).
     fn finish_check(&mut self) {
         let Some(outcome) = update::take_result(self.gen) else {
             return;
@@ -904,7 +903,7 @@ impl State {
         self.paint();
     }
 
-    /// Kemajuan pemasangan dari thread latar (dibuang bila bukan untuk unduhan yang ditunggu).
+    /// Install progress from the background thread (dropped if not for the download being awaited).
     fn finish_install_step(&mut self) {
         let Some(step) = update_install::take_step(self.gen) else {
             return;
@@ -925,7 +924,7 @@ impl State {
     }
 
     fn scale(&self) -> f32 {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: our own hwnd.
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         if dpi == 0 {
             1.0
@@ -993,7 +992,7 @@ impl State {
                 hwndTrack: self.hwnd,
                 dwHoverTime: 0,
             };
-            // SAFETY: struct lokal.
+            // SAFETY: local struct.
             unsafe {
                 let _ = TrackMouseEvent(&mut t);
             }
@@ -1005,13 +1004,13 @@ impl State {
     }
 }
 
-/// Jalankan aksi tombol. Pinjaman state dilepas dulu (Close menghancurkan jendela).
+/// Run a button action. The state borrow is released first (Close destroys the window).
 fn run(hwnd: HWND, b: Btn) {
     match with_state(|st| st.on_action(b)).unwrap_or(Outer::None) {
         Outer::None => {}
         Outer::Close => close(),
         Outer::Open(url) => {
-            // Hanya HTTPS ke github.com (sudah disaring parser; dicek lagi di sini).
+            // Only HTTPS to github.com (already filtered by the parser; checked again here).
             if update::safe_release_url(&url) {
                 crate::system::open(&url, None);
             }
@@ -1021,10 +1020,10 @@ fn run(hwnd: HWND, b: Btn) {
     }
 }
 
-/// Tempel dari clipboard ke isian token: hanya karakter token yang sah (spasi/baris baru dibuang).
+/// Paste from the clipboard into the token field: only valid token characters (spaces/newlines dropped).
 fn paste_into(hwnd: HWND, token: &mut Secret) -> bool {
     let mut changed = false;
-    // SAFETY: OpenClipboard dipasangkan dengan CloseClipboard; GlobalLock dengan GlobalUnlock.
+    // SAFETY: OpenClipboard is paired with CloseClipboard; GlobalLock with GlobalUnlock.
     unsafe {
         if OpenClipboard(Some(hwnd)).is_err() {
             return false;
@@ -1114,7 +1113,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 down.filter(|d| Some(*d) == up)
             })
             .flatten();
-            // Aksi dijalankan setelah pinjaman state dilepas (Close menghancurkan jendela).
+            // The action runs after the state borrow is released (Close destroys the window).
             if let Some(b) = clicked {
                 run(hwnd, b);
             }
@@ -1170,7 +1169,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         WM_DESTROY => {
-            // Seluruh state (kanvas, bitmap ikon, huruf) dibuang; cache D2D dipangkas.
+            // All state (canvas, icon bitmap, fonts) is dropped; the D2D cache is trimmed.
             let gpu = WINDOW.with(|w| {
                 w.try_borrow_mut()
                     .ok()
@@ -1246,7 +1245,7 @@ mod tests {
                 "celah bukan tombol"
             );
         }
-        // Tombol utama nonaktif tidak bisa disentuh; Close tetap.
+        // A disabled main button cannot be hit; Close still can.
         let a = button_rect(NORMAL, Btn::Action).unwrap();
         assert_eq!(
             hit(NORMAL, false, (a.left + a.right) / 2.0, a.top + 2.0),
@@ -1260,7 +1259,7 @@ mod tests {
         assert!(button_rect(NORMAL, Btn::Remove).is_none());
     }
 
-    /// Tata letak vertikal harus muat di jendela (dicek saat kompilasi).
+    /// The vertical layout must fit the window (checked at compile time).
     const _: () = {
         assert!(FOOTER_Y > CARD_Y + ROWS as f32 * ROW_H);
         assert!(BTN_Y > FOOTER_Y + 22.0 && BTN_Y + BTN_H < H);
@@ -1313,7 +1312,7 @@ mod tests {
             labels(Mode::Token { saved: true }, &checking),
             ("Save", "Cancel")
         );
-        // Galat token: tombol utama tetap cek ulang; "Set Token" hanya tombol sampingan.
+        // Token errors: the main button still rechecks; "Set Token" is only a secondary button.
         assert_eq!(
             labels(OFFER, &UpdateState::Failed(CheckError::Unauthorized)).0,
             "Check for Updates"
@@ -1391,7 +1390,7 @@ mod tests {
         ]
     }
 
-    /// `./build.sh test --release -- --ignored render_about --nocapture`; PNG di %TEMP%.
+    /// `./build.sh test --release -- --ignored render_about --nocapture`; PNGs in %TEMP%.
     #[test]
     #[ignore]
     fn render_about() {
@@ -1412,7 +1411,7 @@ mod tests {
                         (W * scale) as u32,
                         (H * scale) as u32,
                         |dc| {
-                            // SAFETY: di antara BeginDraw dan EndDraw milik render_png.
+                            // SAFETY: between render_png's BeginDraw and EndDraw.
                             unsafe {
                                 use windows_numerics::Matrix3x2;
                                 dc.SetTransform(&Matrix3x2 {

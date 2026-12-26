@@ -1,7 +1,7 @@
-//! Jendela Pengaturan bawaan wictop (Direct2D murni, tanpa WebView/Electron).
-//! Dibangun saat dibuka dan dihancurkan penuh saat ditutup (0% CPU & 0 RAM tambahan saat tertutup).
-//! Setiap perubahan langsung disimpan ke `config.toml` (menjaga komentar pengguna) dan diterapkan
-//! secara langsung ke bar & pill lewat pesan `WM_RELOAD_CONFIG`.
+//! wictop's built-in Settings window (pure Direct2D, no WebView/Electron).
+//! Built when opened and fully destroyed on close (0% CPU and no extra RAM while closed).
+//! Every change is saved to `config.toml` at once (keeping the user's comments) and applied live to the
+//! bar and pill through `WM_RELOAD_CONFIG`.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -55,14 +55,14 @@ pub const CLASS: PCWSTR = w!("WictopSettings");
 const DEFAULT_W: i32 = 715;
 const DEFAULT_H: i32 = 640;
 const SIDEBAR_W: f32 = 200.0;
-/// Di bawah lebar ini sidebar menyusut jadi kolom ikon saja.
+/// Below this width the sidebar shrinks to an icon-only column.
 const COMPACT_BELOW: f32 = 600.0;
 const COMPACT_W: f32 = 64.0;
-/// Ukuran minimum jendela (piksel logis).
+/// Minimum window size (logical pixels).
 const MIN_W: i32 = 520;
 const MIN_H: i32 = 380;
 const CONTENT_MAX_W: f32 = 700.0;
-/// Grid spasi: 4 / 8 / 12 / 16 / 24.
+/// Spacing grid: 4 / 8 / 12 / 16 / 24.
 const S1: f32 = 4.0;
 const S2: f32 = 8.0;
 const S4: f32 = 16.0;
@@ -75,17 +75,17 @@ const ROW_H: f32 = 48.0;
 const NAV_TOP: f32 = 72.0;
 const NAV_STEP: f32 = 40.0;
 const NAV_H: f32 = 36.0;
-/// Tinggi baris judul grup (huruf tebal 13,5 pt).
+/// Height of a group heading row (13.5 pt bold).
 const SECTION_H: f32 = 22.0;
-/// Kotak ikon berwarna di sidebar dan judul halaman.
+/// Coloured icon box in the sidebar and page title.
 const TILE: f32 = 26.0;
-/// Laju pelunakan gulir (1/detik); konstanta waktu 50 ms (95% dalam ~150 ms).
+/// Scroll easing rate (1/s); 50 ms time constant (95% in ~150 ms).
 const SCROLL_RATE: f32 = 20.0;
-/// WM_MOUSELEAVE (ada di modul Controls; nilainya tetap).
+/// WM_MOUSELEAVE (lives in the Controls module; the value is fixed).
 const MOUSELEAVE: u32 = 0x02A3;
-/// Baris pemilih gaya: judul + tiga kartu pratinjau dengan label.
+/// Look picker row: title plus three labelled preview cards.
 const PICKER_ROW_H: f32 = 196.0;
-/// Tinggi nama + keterangan di bawah kartu pratinjau.
+/// Height of the name and description under a preview card.
 const PICKER_LABEL_H: f32 = 52.0;
 const PICKER_GAP: f32 = 12.0;
 const PREVIEW_RADIUS: f32 = 8.0;
@@ -94,11 +94,11 @@ const LOOKS: [(LookStyle, &str, &str); 3] = [
     (LookStyle::Clear, "Clear", "See-through glass"),
     (LookStyle::Frosted, "Frosted", "Soft milky glass"),
 ];
-/// Kolom kode warna: lebar kolom, diameter kotak pratinjau warna, dan lebar ruang kotak itu (+ jarak).
+/// Colour code field: field width, swatch diameter, and the space the swatch takes (with gap).
 const HEX_W: f32 = 92.0;
 const HEX_SWATCH_D: f32 = 18.0;
 const HEX_SWATCH_W: f32 = HEX_SWATCH_D + S2;
-/// Kolom angka (radius sudut) + satuan "px" di kanannya.
+/// Number field (corner radius) with its "px" unit on the right.
 const NUM_W: f32 = 56.0;
 const NUM_UNIT_W: f32 = 26.0;
 const TOGGLE_W: f32 = 40.0;
@@ -146,38 +146,38 @@ enum Control {
         section: &'static str,
         key: &'static str,
     },
-    /// Pilihan bernilai dinamis (tabel opsi, format jam, bar mengambang): klik menulis `writes`
-    /// (satu atau beberapa kunci sekaligus) lalu memuat ulang. `id` menjadi kunci animasi denyut.
+    /// A choice with dynamic values (option table, clock format, floating bar): a click writes `writes`
+    /// (one or more keys at once) and reloads. `id` is the key of its pulse animation.
     Choice {
         label: String,
         id: &'static str,
         writes: Vec<(&'static str, &'static str, String)>,
-        /// Nonaktif: digambar redup (`tokens::DISABLED_ALPHA`), tanpa hit/hover/tekan.
+        /// Disabled: drawn dimmed (`tokens::DISABLED_ALPHA`), with no hit/hover/press.
         enabled: bool,
     },
-    /// Sakelar auto-start. `high` = baris "High Priority Startup" (Task Scheduler); selain itu baris
-    /// "Open at Login" (mode apa pun).
+    /// Autostart switch. `high` = the "High Priority Startup" row (Task Scheduler); otherwise the
+    /// "Open at Login" row (any mode).
     Autostart {
         on: bool,
         high: bool,
     },
-    /// Pilih gambar logo kustom lewat dialog berkas. Tombol selalu "Choose…"; `name` = nama berkas
-    /// terpasang (kosong = tidak ada) yang tampil di subjudul baris.
+    /// Pick a custom logo image with a file dialog. The button always reads "Choose…"; `name` = the
+    /// installed file name (empty = none), shown in the row subtitle.
     PickLogo {
         name: String,
     },
     OpenConfig,
-    /// Tiga kartu pratinjau gaya visual; klik kartu memilih gaya itu.
+    /// Three look preview cards; clicking one selects that look.
     LookPicker {
         current: LookStyle,
     },
-    /// Warna aksen: tombol siklus Blue -> Windows Accent -> Custom (menulis `[menu] highlight`).
+    /// Accent colour: the button cycles Blue -> Windows Accent -> Custom (writes `[menu] highlight`).
     AccentMode {
         current: AccentChoice,
     },
-    /// Kolom kode warna `#RRGGBB` (hanya saat Custom). `text` = isi (config, atau ketikan bila `editing`),
-    /// `selected` = isi terpilih semua (ketikan pertama menggantinya), `error` = indikator galat,
-    /// `swatch` = warna yang ditampilkan di kotak pratinjau.
+    /// `#RRGGBB` field (Custom only). `text` = contents (from config, or the typed text while `editing`),
+    /// `selected` = contents all selected (the first keystroke replaces them), `error` = error indicator,
+    /// `swatch` = the colour shown in the preview box.
     HexField {
         text: String,
         editing: bool,
@@ -185,7 +185,7 @@ enum Control {
         error: bool,
         swatch: Rgb,
     },
-    /// Kolom angka radius sudut layar (px). Bidang sama dengan `HexField`, tanpa kotak warna.
+    /// Screen corner radius field (px). Same fields as `HexField`, without the swatch.
     RadiusField {
         text: String,
         editing: bool,
@@ -219,7 +219,7 @@ enum HitKind {
 }
 
 struct Fonts {
-    /// Pabrik DirectWrite untuk mengukur teks (pemotongan nama berkas).
+    /// DirectWrite factory for measuring text (file name truncation).
     factory: IDWriteFactory,
     app: IDWriteTextFormat,
     page_title: IDWriteTextFormat,
@@ -313,7 +313,7 @@ impl Fonts {
     }
 }
 
-/// Penanda tampilan sidebar: bila sama dengan frame sebelumnya, sidebar tidak perlu digambar ulang.
+/// Snapshot of what the sidebar shows: if unchanged from the last frame, the sidebar is not redrawn.
 #[derive(Clone, Copy, PartialEq)]
 struct ChromeSig {
     pw: u32,
@@ -341,41 +341,41 @@ struct State {
     content_h: f32,
     hits: Vec<HitItem>,
     hover_idx: Option<usize>,
-    /// Nyala hover tiap item (0..1) untuk transisi halus; entri dibuang saat padam.
+    /// Hover level of each item (0..1) for a smooth transition; an entry is dropped once it fades out.
     hover_amt: HashMap<usize, f32>,
     pressed: Option<usize>,
-    /// Fokus keyboard (Tab); cincin hanya terlihat setelah pengguna memakai keyboard.
+    /// Keyboard focus (Tab); the ring only shows once the user has used the keyboard.
     focus: Option<usize>,
     kbd: bool,
     tracking: bool,
-    /// Posisi mouse terakhir (dp) untuk memperbarui hover saat isi bergerak di bawah kursor.
+    /// Last mouse position (dp), to update hover when content moves under the cursor.
     mouse: Option<(f32, f32)>,
-    /// Offset genggaman (dp) saat menyeret thumb scrollbar.
+    /// Grab offset (dp) while dragging the scrollbar thumb.
     drag: Option<f32>,
     cache: Option<ContentCache>,
-    /// Naik tiap `groups` dibangun ulang; membatalkan cache isi.
+    /// Bumped each time `groups` is rebuilt; invalidates the content cache.
     gen: u64,
     last_chrome: Option<ChromeSig>,
     dark: bool,
     accent: Rgb,
     config: Config,
-    /// Baris halaman aktif; dibangun ulang hanya saat halaman, config, atau autostart berubah
-    /// (bukan tiap frame animasi: halaman General membaca registry autostart).
+    /// Rows of the active page; rebuilt only when the page, config or autostart changes
+    /// (not every animation frame: the General page reads the autostart registry).
     groups: Vec<SettingGroup>,
-    /// Animasi halus: posisi pil sidebar, fade+slide halaman, posisi tiap sakelar, pulse tombol cycle.
+    /// Animation state: sidebar pill position, page fade+slide, each switch position, cycle button pulse.
     sidebar_y: Spring,
     page_anim: f32,
     toggles: HashMap<String, f32>,
     pulses: HashMap<String, f32>,
     animating: bool,
     last_tick: f64,
-    /// Ketikan kolom kode warna aksen; `None` bila tidak sedang mengedit.
+    /// Text typed into the accent colour field; `None` when not editing.
     edit: Option<FieldEdit>,
 }
 
 thread_local! {
     static WINDOW: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
-    /// HWND jendela yang terbuka (0 = tidak ada); bisa dibaca walau `WINDOW`/state sedang dipinjam.
+    /// HWND of the open window (0 = none); readable even while `WINDOW`/the state is borrowed.
     static OPEN_HWND: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
@@ -404,18 +404,18 @@ fn register() {
     });
 }
 
-/// HWND jendela yang terbuka. Tidak meminjam state: pesan yang datang sinkron saat state sedang
-/// dipinjam (mis. klik ganda tombol taskbar) tidak boleh panic (panic = abort) maupun membuat
-/// jendela kedua.
+/// HWND of the open window. Does not borrow the state: a message that arrives synchronously while the
+/// state is borrowed (e.g. a double click on the taskbar button) must not panic (panic = abort) or
+/// create a second window.
 fn current_hwnd() -> Option<HWND> {
     let raw = OPEN_HWND.with(|c| c.get());
     (raw != 0).then_some(HWND(raw as *mut _))
 }
 
-/// Buka jendela Settings (atau fokuskan yang sudah terbuka).
+/// Open the Settings window (or focus the one already open).
 pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
     if let Some(hwnd) = current_hwnd() {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -431,7 +431,7 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
     let sys_theme = theme::read(config.appearance.theme);
     let dark = sys_theme.dark;
 
-    // SAFETY: buat jendela overlapped standar terpusat di layar utama.
+    // SAFETY: creates a standard overlapped window centred on the primary screen.
     let hwnd = unsafe {
         let Ok(module) = GetModuleHandleW(None) else {
             return;
@@ -518,8 +518,8 @@ pub fn open(owner: HWND, reload_msg: u32, gpu: &Gpu, config: &Config) {
     state.borrow_mut().paint();
 }
 
-/// Muat ulang config dari disk ke jendela Settings yang terbuka (perubahan dari luar jendela, mis.
-/// tombol lirik di notch, atau Reload Config). Tanpa jendela terbuka: tidak melakukan apa pun.
+/// Reload the config from disk into the open Settings window (changes made outside it, e.g. the lyrics
+/// button in the notch, or Reload Config). Does nothing if no window is open.
 pub fn sync_config() {
     if current_hwnd().is_none() {
         return;
@@ -535,10 +535,10 @@ pub fn sync_config() {
     });
 }
 
-/// Tutup jendela Settings bila sedang terbuka (dipanggil saat wictop keluar).
+/// Close the Settings window if open (called when wictop exits).
 pub fn close() {
     if let Some(h) = current_hwnd() {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = DestroyWindow(h);
         }
@@ -547,7 +547,7 @@ pub fn close() {
 
 impl State {
     fn scale(&self) -> f32 {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: our own hwnd.
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         if dpi == 0 {
             1.0
@@ -558,7 +558,7 @@ impl State {
 
     fn client_size(&self) -> (f32, f32, u32, u32) {
         let mut r = RECT::default();
-        // SAFETY: hwnd milik kita.
+        // SAFETY: our own hwnd.
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut r);
         }
@@ -574,7 +574,7 @@ impl State {
     }
 
     fn build_groups(&self) -> Vec<SettingGroup> {
-        // Task Scheduler/registry hanya dibaca untuk halaman yang menampilkan sakelar startup.
+        // Task Scheduler and the registry are only read for the page that shows the startup switches.
         let startup = if self.page == Page::General {
             autostart::mode()
         } else {
@@ -587,7 +587,7 @@ impl State {
         groups
     }
 
-    /// Mulai mengedit kolom (isi awal = nilai sekarang, terpilih semua).
+    /// Start editing the field (seeded with the current value, all selected).
     fn begin_edit(&mut self, kind: FieldKind, current: &str) {
         if self.edit.as_ref().is_none_or(|ed| ed.kind != kind) {
             self.edit = Some(FieldEdit::new(kind, current));
@@ -595,15 +595,15 @@ impl State {
         }
     }
 
-    /// Akhiri pengeditan; ketikan yang belum sah dibuang (config tidak pernah berisi kode tak sah).
+    /// End editing; input that is not yet valid is discarded (the config never holds an invalid code).
     fn end_edit(&mut self) {
         if self.edit.take().is_some() {
             self.refresh_groups();
         }
     }
 
-    /// Isi kolom berubah: nilai sah langsung disimpan lewat jalur simpan + reload biasa, selain itu
-    /// hanya indikator yang diperbarui (tanpa menulis apa pun).
+    /// Field contents changed: a valid value is saved at once through the usual save + reload path; otherwise
+    /// only the indicator is updated (nothing is written).
     fn edit_changed(&mut self) {
         let Some(ed) = self.edit.as_ref() else {
             return;
@@ -631,14 +631,14 @@ impl State {
         self.paint();
     }
 
-    /// Karakter diketik (WM_CHAR).
+    /// A typed character (WM_CHAR).
     fn edit_char(&mut self, ch: char) {
         if self.edit.as_mut().is_some_and(|ed| ed.type_char(ch)) {
             self.edit_changed();
         }
     }
 
-    /// Tombol saat mengedit; true = sudah ditangani. Tab mengakhiri edit lalu diteruskan.
+    /// A key while editing; true = handled. Tab ends the edit and is passed on.
     fn edit_key(&mut self, vk: VIRTUAL_KEY, ctrl: bool) -> bool {
         if self.edit.is_none() {
             return false;
@@ -649,7 +649,7 @@ impl State {
                 self.paint();
             }
             VK_RETURN => {
-                // Kode sah sudah tersimpan saat lengkap: edit selesai. Selain itu tetap mengedit.
+                // A valid code is already saved once complete: the edit is done. Otherwise keep editing.
                 if self.edit.as_mut().is_some_and(FieldEdit::enter) {
                     self.end_edit();
                 } else {
@@ -686,14 +686,14 @@ impl State {
                 self.end_edit();
                 return false;
             }
-            // Spasi tidak mengaktifkan ulang baris; tombol lain (gulir) tetap berjalan.
+            // Space does not re-activate the row; other keys (scrolling) still work.
             VK_SPACE => {}
             _ => return false,
         }
         true
     }
 
-    /// "Tampilkan animasi di Windows" dimatikan: semua nilai langsung ke tujuan, tanpa detak frame.
+    /// "Show animations in Windows" is off: all values jump to their targets, with no frame ticks.
     fn snap_anim(&mut self) {
         let target_y = nav_y(
             PAGES
@@ -726,21 +726,21 @@ impl State {
         }
         if !self.animating {
             self.animating = true;
-            // Detak per vblank layar (mengikuti refresh rate), berhenti begitu animasi selesai.
+            // One tick per screen vblank (follows the refresh rate), stops as soon as the animation ends.
             self.last_tick = frame::now_ms();
-            // Settings tetap di laju vblank: animasinya berbasis dt dan menggulir bitmap cache yang murah.
+            // Settings stays at vblank rate: animations are dt based and scrolling a cached bitmap is cheap.
             frame::start_uncapped(self.hwnd);
         }
     }
 
     fn tick_anim(&mut self) {
-        // Satu langkah per vblank (tanpa batas 60 fps): semua animasi berbasis dt waktu nyata,
-        // jadi sama halusnya di 60/144/180 Hz. Gulir hanya menyalin bitmap cache (murah).
+        // One step per vblank (no 60 fps cap): every animation uses real-time dt,
+        // so it is equally smooth at 60/144/180 Hz. Scrolling only copies the cached bitmap (cheap).
         let dt_ms = frame::step(&mut self.last_tick);
         let dt = dt_ms / 1000.0;
         let mut busy = false;
 
-        // 1. Pegas pil sidebar.
+        // 1. Sidebar pill spring.
         let target_y = nav_y(
             PAGES
                 .iter()
@@ -752,7 +752,7 @@ impl State {
             busy = true;
         }
 
-        // 2. Transisi konten halaman (0 -> 1 dalam ~200 ms).
+        // 2. Page content transition (0 -> 1 in ~200 ms).
         if self.page_anim < 1.0 {
             self.page_anim = (self.page_anim + dt / 0.20).min(1.0);
             if self.page_anim < 1.0 {
@@ -760,15 +760,15 @@ impl State {
             }
         }
 
-        // 3. Gulir halus.
-        // Posisi tampil mengejar target dengan pelunakan eksponensial berbasis waktu
-        // (konstanta waktu 50 ms); berhenti total begitu selisih di bawah 1/4 piksel fisik.
+        // 3. Smooth scroll.
+        // The shown position chases the target with time-based exponential easing
+        // (50 ms time constant); it stops once the difference is under 1/4 of a physical pixel.
         let scrolling = self.scroll_target != self.scroll;
         let (next, moving) = ease_scroll(self.scroll, self.scroll_target, dt, self.scale());
         self.scroll = next;
         busy |= moving;
 
-        // 4. Animasi posisi sakelar (0 <-> 1 dalam ~165 ms).
+        // 4. Switch position animation (0 <-> 1 in ~165 ms).
         for g in &self.groups {
             for row in &g.rows {
                 if let Some((key, on)) = toggle_key_state(&row.control) {
@@ -790,7 +790,7 @@ impl State {
             }
         }
 
-        // 4b. Transisi hover (nyala/padam ~120 ms).
+        // 4b. Hover transition (in/out ~120 ms).
         if let Some(i) = self.hover_idx {
             self.hover_amt.entry(i).or_insert(0.0);
         }
@@ -808,7 +808,7 @@ impl State {
             *a > 0.0
         });
 
-        // 5. Pulse tombol cycle / Open File (1 -> 0 dalam ~180 ms).
+        // 5. Cycle / Open File button pulse (1 -> 0 in ~180 ms).
         self.pulses.retain(|_, v| {
             *v = (*v - dt / 0.18).max(0.0);
             if *v > 0.005 {
@@ -820,7 +820,7 @@ impl State {
         });
 
         self.paint();
-        // Isi bergerak di bawah kursor diam: perbarui hover dari kotak hit frame ini.
+        // Content moved under a still cursor: update hover from this frame's hit boxes.
         if scrolling {
             if let Some((x, y)) = self.mouse {
                 let next = self.hit_at(x, y);
@@ -876,7 +876,7 @@ impl State {
                     autostart::set(!on)
                 };
                 if let Err(e) = result {
-                    // Di thread lain: kotak pesan modal di thread UI akan memompa pesan Settings.
+                    // On another thread: a modal message box on the UI thread would pump Settings messages.
                     let msg = format!("Couldn't change startup: {}", e.message());
                     std::thread::spawn(move || crate::system::error_box(&msg));
                 }
@@ -901,7 +901,7 @@ impl State {
             }
             Control::AccentMode { current } => {
                 self.pulses.insert("menu.highlight".into(), 1.0);
-                // Custom dimulai dari warna yang sedang tampil, jadi pindah ke Custom tidak mengubah tampilan.
+                // Custom starts from the colour now shown, so switching to Custom does not change the look.
                 let windows = theme::read(self.config.appearance.theme).accent;
                 let seed = opts::custom_seed(self.config.menu.highlight, windows);
                 let value = opts::accent_toml(current.next(), seed);
@@ -929,7 +929,7 @@ impl State {
         self.write_many_and_reload(&[(section, key, value)]);
     }
 
-    /// Tulis beberapa kunci dalam satu simpan atomik, lalu muat ulang sekali.
+    /// Write several keys in one atomic save, then reload once.
     fn write_many_and_reload(&mut self, items: &[(&str, &str, &str)]) {
         let path = Config::path();
         let existing = fs::read_to_string(&path).unwrap_or_default();
@@ -942,7 +942,7 @@ impl State {
                 self.dark = sys_theme.dark;
                 self.config = fresh;
                 self.refresh_groups();
-                // SAFETY: jendela milik kita.
+                // SAFETY: our own window.
                 unsafe {
                     let dm = BOOL::from(self.dark);
                     let _ = DwmSetWindowAttribute(
@@ -959,7 +959,7 @@ impl State {
     }
 
     fn paint(&mut self) {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: our own hwnd.
         let minimized = unsafe { IsIconic(self.hwnd).as_bool() };
         let (w, h, pw, ph) = self.client_size();
         if !paintable(pw, ph, minimized) {
@@ -987,7 +987,7 @@ impl State {
 
         let sb = sidebar_w(w);
         let l_px = ((sb * scale).round() as i32).clamp(0, pw as i32 - 1);
-        // Gulir dibulatkan ke piksel fisik: isi dan sorotan selalu sejajar.
+        // Scroll is rounded to physical pixels: content and highlights always line up.
         let scroll_eff = (self.scroll * scale).round() / scale;
         let nav = nav_hit_items(sb);
         let view = View {
@@ -1087,14 +1087,14 @@ impl State {
         let (w, h, _, _) = self.client_size();
         if let Some((ty, thumb)) = thumb_geom(h, self.content_h, self.scroll) {
             if x >= w - 14.0 && x >= sidebar_w(w) {
-                // Thumb: genggam di titik klik; trek: tengahkan thumb di titik klik.
+                // Thumb: grab at the click point; track: centre the thumb on the click point.
                 let grab = if y >= ty && y <= ty + thumb {
                     y - ty
                 } else {
                     thumb / 2.0
                 };
                 self.drag = Some(grab);
-                // SAFETY: jendela milik kita; dilepas di click()/WM_CAPTURECHANGED.
+                // SAFETY: our own window; released in click()/WM_CAPTURECHANGED.
                 unsafe {
                     let _ = SetCapture(self.hwnd);
                 }
@@ -1106,7 +1106,7 @@ impl State {
         self.paint();
     }
 
-    /// Seret thumb: isi langsung mengikuti (tanpa pelunakan).
+    /// Drag the thumb: the content follows directly (no easing).
     fn drag_to(&mut self, thumb_top: f32) {
         let (_, h, _, _) = self.client_size();
         let to = scroll_for_thumb(h, self.content_h, thumb_top);
@@ -1117,7 +1117,7 @@ impl State {
 
     fn end_drag(&mut self) {
         if self.drag.take().is_some() {
-            // SAFETY: melepas capture milik kita.
+            // SAFETY: releases our own capture.
             unsafe {
                 let _ = ReleaseCapture();
             }
@@ -1188,7 +1188,7 @@ impl State {
                 hwndTrack: self.hwnd,
                 dwHoverTime: 0,
             };
-            // SAFETY: struct lokal valid, hwnd milik kita.
+            // SAFETY: valid local struct, our own hwnd.
             unsafe {
                 let _ = TrackMouseEvent(&mut t);
             }
@@ -1232,7 +1232,7 @@ impl State {
         self.scroll_by(-(delta / 120.0) * 60.0);
     }
 
-    /// Keyboard: Tab/Shift+Tab pindah fokus, Spasi/Enter mengaktifkan, panah/PgUp/PgDn/Home/End menggulir.
+    /// Keyboard: Tab/Shift+Tab moves focus, Space/Enter activates, arrows/PgUp/PgDn/Home/End scroll.
     fn key(&mut self, vk: VIRTUAL_KEY, shift: bool) -> bool {
         let (_, h, _, _) = self.client_size();
         match vk {
@@ -1268,7 +1268,7 @@ impl State {
         true
     }
 
-    /// Gulir seperlunya supaya item berfokus tidak tersembunyi di luar jendela.
+    /// Scroll as needed so the focused item is not hidden outside the window.
     fn reveal_focus(&mut self, h: f32) {
         let Some(it) = self.focus.and_then(|i| self.hits.get(i)) else {
             return;
@@ -1921,7 +1921,7 @@ fn groups_for(c: &Config, page: Page, startup: autostart::Mode) -> Vec<SettingGr
             let secs = |on: bool| if on { "On" } else { "Off" };
             let next_date = |d: DateFmt| match (d, notch_clock) {
                 (DateFmt::Short, _) => DateFmt::Long,
-                // Dengan jam di notch, bar selalu menampilkan tanggal; "Off" hanya untuk jam di bar.
+                // With the clock in the notch the bar always shows the date; "Off" is only for the bar clock.
                 (DateFmt::Long, true) => DateFmt::Short,
                 (DateFmt::Long, false) => DateFmt::Off,
                 (DateFmt::Off, _) => DateFmt::Short,
@@ -2087,8 +2087,8 @@ fn groups_for(c: &Config, page: Page, startup: autostart::Mode) -> Vec<SettingGr
     }
 }
 
-/// Subjudul baris yang lebih panjang dari ruangnya: potong di tengah dengan "…" dan pertahankan
-/// ekstensi (mis. "avatars-XF0Q…iFZ.png"). `max` = jumlah karakter (bukan byte) maksimum hasil.
+/// A row subtitle longer than its space: elide the middle with "…" and keep the extension
+/// (e.g. "avatars-XF0Q…iFZ.png"). `max` = maximum result length in characters (not bytes).
 fn middle_ellipsis(name: &str, max: usize) -> String {
     let chars: Vec<char> = name.chars().collect();
     if chars.len() <= max {
@@ -2099,14 +2099,14 @@ fn middle_ellipsis(name: &str, max: usize) -> String {
         1 => return "…".to_string(),
         _ => {}
     }
-    // Ekstensi: titik terakhir (bukan di awal) dengan paling banyak 5 karakter sesudahnya.
+    // Extension: the last dot (not at the start) with at most 5 characters after it.
     let ext_at = chars
         .iter()
         .rposition(|&c| c == '.')
         .filter(|&i| i > 0 && chars.len() - i <= 6);
     if let Some(i) = ext_at {
         let ext = &chars[i..];
-        // Sisa untuk bagian depan + belakang batang (minimal 2 karakter agar masih bermakna).
+        // Space left for the front and back of the stem (at least 2 characters to stay meaningful).
         if let Some(keep) = max.checked_sub(1 + ext.len()).filter(|&k| k >= 2) {
             let stem = &chars[..i];
             let (head, tail) = (keep.div_ceil(2), keep / 2);
@@ -2125,13 +2125,13 @@ fn middle_ellipsis(name: &str, max: usize) -> String {
     out
 }
 
-/// Potong `name` di tengah sampai `fits` (pengukur lebar nyata) menerimanya; hasil terpanjang yang muat.
+/// Elide the middle of `name` until `fits` (a real width measurer) accepts it; longest that fits.
 fn fit_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
     if fits(name) {
         return name.to_string();
     }
     let (mut lo, mut hi) = (0usize, name.chars().count());
-    // lo selalu muat (0 karakter = kosong), hi tidak.
+    // lo always fits (0 characters = empty), hi does not.
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
         if fits(&middle_ellipsis(name, mid)) {
@@ -2143,10 +2143,10 @@ fn fit_middle(name: &str, fits: impl Fn(&str) -> bool) -> String {
     middle_ellipsis(name, lo)
 }
 
-/// Lebar teks (px logis) menurut DirectWrite untuk format `fmt`.
+/// Text width (logical px) according to DirectWrite for format `fmt`.
 fn text_width(factory: &IDWriteFactory, fmt: &IDWriteTextFormat, s: &str) -> f32 {
     let wide: Vec<u16> = s.encode_utf16().collect();
-    // SAFETY: objek DirectWrite lokal.
+    // SAFETY: local DirectWrite object.
     unsafe {
         factory
             .CreateTextLayout(&wide, fmt, 10_000.0, 100.0)
@@ -2159,8 +2159,8 @@ fn text_width(factory: &IDWriteFactory, fmt: &IDWriteTextFormat, s: &str) -> f32
     }
 }
 
-/// Subjudul yang ditampilkan: nama berkas logo kustom (dipotong di tengah agar muat) bila terpasang,
-/// selain itu subjudul biasa.
+/// The subtitle shown: the custom logo file name (elided to fit) if one is installed,
+/// otherwise the normal subtitle.
 fn row_subtitle(row: &SettingRow, fonts: &Fonts, width: f32) -> String {
     match &row.control {
         Control::PickLogo { name } if !name.is_empty() => {
@@ -2170,7 +2170,7 @@ fn row_subtitle(row: &SettingRow, fonts: &Fonts, width: f32) -> String {
     }
 }
 
-/// "Bar Text": warna teks bar tanpa latar. Nonaktif (redup) bila bar memakai latar.
+/// "Bar Text": bar text colour with no background. Disabled (dimmed) when the bar has a background.
 fn clear_text_row(c: &Config) -> SettingRow {
     let clear = c.appearance.effective_backdrop() == crate::config::Backdrop::None;
     let current = opts::index_of_str(
@@ -2199,7 +2199,7 @@ fn clear_text_row(c: &Config) -> SettingRow {
     row
 }
 
-/// Baris yang mengosongkan logo kustom (kembali ke logo Windows). Nonaktif bila tidak ada logo kustom.
+/// The row that clears the custom logo (back to the Windows logo). Disabled when there is none.
 fn reset_logo_row(has_custom: bool) -> SettingRow {
     SettingRow {
         title: "Reset Logo",
@@ -2213,7 +2213,7 @@ fn reset_logo_row(has_custom: bool) -> SettingRow {
     }
 }
 
-/// (teks tombol, kunci denyut) untuk kontrol bertipe siklus.
+/// (button text, pulse key) for a cycle control.
 fn cycle_view(ctrl: &Control) -> (String, String) {
     match ctrl {
         Control::Cycle {
@@ -2231,8 +2231,8 @@ fn cycle_view(ctrl: &Control) -> (String, String) {
     }
 }
 
-/// Baris siklus dari tabel opsi: tombol memperlihatkan opsi sekarang ("Custom" bila nilai di config
-/// tidak ada di tabel) dan klik menulis opsi berikutnya (dari awal tabel bila Custom).
+/// A cycle row from an option table: the button shows the current option ("Custom" if the config value
+/// is not in the table) and a click writes the next one (from the table start if Custom).
 fn opt_row(
     title: &'static str,
     subtitle: &'static str,
@@ -2254,7 +2254,7 @@ fn opt_row(
     }
 }
 
-/// Terapkan ketikan yang sedang berjalan ke baris kolom yang sejenis (isi, pilihan, galat, pratinjau).
+/// Apply the in-progress typing to the field row of the same kind (text, selection, error, preview).
 fn apply_edit(groups: &mut [SettingGroup], ed: &FieldEdit) {
     for row in groups.iter_mut().flat_map(|g| g.rows.iter_mut()) {
         match (&mut row.control, ed.kind) {
@@ -2295,8 +2295,8 @@ fn apply_edit(groups: &mut [SettingGroup], ed: &FieldEdit) {
     }
 }
 
-/// Baris "Accent Color" (+ "Custom Color" bila Custom). Nilai config tak dikenali tidak sampai di sini
-/// (config yang gagal dibaca tidak pernah menjadi `Config`).
+/// The "Accent Color" row (plus "Custom Color" when Custom). An unrecognised config value never reaches
+/// here (a config that fails to load never becomes a `Config`).
 fn accent_rows(h: Highlight) -> Vec<SettingRow> {
     let mut rows = vec![SettingRow {
         title: "Accent Color",
@@ -2321,7 +2321,7 @@ fn accent_rows(h: Highlight) -> Vec<SettingRow> {
     rows
 }
 
-/// Kunci denyut statis per (bagian, kunci) yang dipakai baris siklus.
+/// Static pulse key per (section, key) used by cycle rows.
 fn key_id(section: &'static str, key: &'static str) -> &'static str {
     match (section, key) {
         ("bar", "logo") => "bar.logo",
@@ -2365,7 +2365,7 @@ fn toggle_row(
     }
 }
 
-/// Keadaan tampilan satu frame (nilai turunan dari `State`; juga dipakai tes render offscreen).
+/// What one frame shows (derived from `State`; also used by the offscreen render tests).
 struct View<'a> {
     w: f32,
     h: f32,
@@ -2376,16 +2376,16 @@ struct View<'a> {
     scroll: f32,
     sidebar_y: f32,
     page_anim: f32,
-    /// Seberapa "menyala" sorotan hover tiap item (0..1), untuk transisi halus.
+    /// How "lit" each item's hover highlight is (0..1), for a smooth transition.
     hover: &'a HashMap<usize, f32>,
     pressed: Option<usize>,
-    /// Item berfokus keyboard; cincin fokus hanya digambar bila `Some`.
+    /// Keyboard-focused item; the focus ring is drawn only when `Some`.
     focus: Option<usize>,
     save_failed: bool,
     dragging_bar: bool,
 }
 
-/// Warna ikon tiap halaman (kotak berwarna, glyph putih).
+/// Icon colour of each page (coloured box, white glyph).
 fn page_tint(page: Page) -> Rgb {
     match page {
         Page::Bar => Rgb(10, 132, 255),
@@ -2396,7 +2396,7 @@ fn page_tint(page: Page) -> Rgb {
     }
 }
 
-/// Kotak ikon berwarna dengan glyph putih di tengahnya.
+/// Coloured icon box with a centred white glyph.
 unsafe fn draw_tile(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,
@@ -2446,7 +2446,7 @@ pub(crate) fn pal(dark: bool) -> Pal {
     }
 }
 
-/// Geometri panel konten (satu sumber untuk menggambar dan hit-test).
+/// Content panel geometry (one source for drawing and hit testing).
 #[derive(Clone, Copy)]
 struct Pane {
     avail: f32,
@@ -2458,7 +2458,7 @@ struct Pane {
 }
 
 impl Pane {
-    /// (x kiri kartu relatif panel, lebar kartu, padding).
+    /// (card left x relative to the panel, card width, padding).
     fn layout(&self) -> (f32, f32, f32) {
         let pad = if self.compact { S4 } else { S6 };
         let cw = (self.avail - 2.0 * pad).clamp(180.0, CONTENT_MAX_W);
@@ -2466,7 +2466,7 @@ impl Pane {
     }
 }
 
-/// Tinggi total isi halaman (dp), termasuk jarak bawah.
+/// Total page content height (dp), including the bottom margin.
 fn content_height(groups: &[SettingGroup]) -> f32 {
     let mut y = S6 + 32.0 + S4;
     for g in groups {
@@ -2476,25 +2476,25 @@ fn content_height(groups: &[SettingGroup]) -> f32 {
     y
 }
 
-/// Ukuran klien minimum (piksel fisik) agar menggambar masuk akal; di bawahnya (jendela
-/// diminimalkan = klien 0x0) frame dilewati dan digambar ulang saat dipulihkan.
+/// Smallest client size (physical pixels) worth drawing; below it (window
+/// minimized = 0x0 client) the frame is skipped and redrawn on restore.
 const MIN_PAINT_PX: u32 = 64;
 
-/// Layak digambar? Tidak saat diminimalkan atau klien terlalu kecil.
+/// Worth drawing? Not when minimized or the client area is too small.
 fn paintable(pw: u32, ph: u32, minimized: bool) -> bool {
     !minimized && pw >= MIN_PAINT_PX && ph >= MIN_PAINT_PX
 }
 
-/// Tinggi minimum thumb scrollbar (dp).
+/// Minimum scrollbar thumb height (dp).
 const THUMB_MIN: f32 = 28.0;
 
-/// Geometri thumb scrollbar (y, tinggi) bila konten lebih tinggi dari jendela.
+/// Scrollbar thumb geometry (y, height) when the content is taller than the window.
 fn thumb_geom(h: f32, total: f32, scroll: f32) -> Option<(f32, f32)> {
     if total <= h + 1.0 {
         return None;
     }
     let track = h - 2.0 * S2;
-    // Jendela kecil/diminimalkan: tidak ada tempat untuk thumb (clamp akan panic bila min > max).
+    // Small or minimized window: no room for a thumb (clamp would panic if min > max).
     if track < THUMB_MIN {
         return None;
     }
@@ -2503,7 +2503,7 @@ fn thumb_geom(h: f32, total: f32, scroll: f32) -> Option<(f32, f32)> {
     Some((y, thumb))
 }
 
-/// Posisi gulir untuk thumb yang bagian atasnya berada di `thumb_top`.
+/// Scroll position for a thumb whose top is at `thumb_top`.
 fn scroll_for_thumb(h: f32, total: f32, thumb_top: f32) -> f32 {
     let Some((_, thumb)) = thumb_geom(h, total, 0.0) else {
         return 0.0;
@@ -2512,9 +2512,9 @@ fn scroll_for_thumb(h: f32, total: f32, thumb_top: f32) -> f32 {
     (((thumb_top - S2) / (track - thumb).max(1.0)).clamp(0.0, 1.0)) * (total - h)
 }
 
-/// Satu langkah pelunakan gulir berbasis waktu: komposisi langkah-langkah kecil sama persis dengan
-/// satu langkah besar (hasil identik di 60/144/180 Hz). Mengembalikan (posisi baru, masih bergerak);
-/// berhenti tepat di target bila selisih < 1/4 piksel fisik (`scale` = piksel fisik per dp).
+/// One time-based scroll easing step: many small steps compose to exactly one large step
+/// (same result at 60/144/180 Hz). Returns (new position, still moving);
+/// snaps to the target when the difference is < 1/4 physical pixel (`scale` = physical pixels per dp).
 fn ease_scroll(cur: f32, target: f32, dt: f32, scale: f32) -> (f32, bool) {
     let diff = target - cur;
     if diff.abs() * scale > 0.25 {
@@ -2524,7 +2524,7 @@ fn ease_scroll(cur: f32, target: f32, dt: f32, scale: f32) -> (f32, bool) {
     }
 }
 
-/// Kotak hit item sidebar (tetap; tidak bergantung pada gulir).
+/// Hit boxes of the sidebar items (fixed; independent of scroll).
 fn nav_hit_items(sb: f32) -> Vec<HitItem> {
     PAGES
         .iter()
@@ -2560,7 +2560,7 @@ unsafe fn focus_ring(
     );
 }
 
-/// Sidebar: latar, logo, pil aktif, item (dengan hover/tekan/fokus). `nav` = kotak hit item.
+/// Sidebar: background, logo, active pill, items (with hover/press/focus). `nav` = item hit boxes.
 fn draw_chrome(
     dc: &ID2D1DeviceContext,
     fonts: &Fonts,
@@ -2575,7 +2575,7 @@ fn draw_chrome(
     };
     unsafe {
         let brush = dc.CreateSolidColorBrush(&color(p.sidebar_bg, 1.0), None)?;
-        // +1 dp: tidak ada celah buram-sebagian di batas sidebar/panel pada DPI pecahan.
+        // +1 dp: no half-transparent seam at the sidebar/panel edge at fractional DPI.
         dc.FillRectangle(&rect(0.0, 0.0, sb + 1.0, v.h), &brush);
         brush.SetColor(&color(p.border.0, p.border.1));
         dc.FillRectangle(&rect(sb - 1.0, 0.0, 1.0, v.h), &brush);
@@ -2602,7 +2602,7 @@ fn draw_chrome(
             );
         }
 
-        // Pil indikator halaman aktif yang meluncur mulus dengan pegas.
+        // Active page indicator pill, sliding on a spring.
         brush.SetColor(&color(p.hover_bg.0, p.hover_bg.1 * 1.9));
         dc.FillRoundedRectangle(
             &rounded(rect(10.0, v.sidebar_y, sb - 20.0, NAV_H), CTRL_R + 1.0),
@@ -2657,9 +2657,9 @@ fn draw_chrome(
     Ok(())
 }
 
-/// Isi halaman (judul, kartu grup, baris, kontrol) TANPA sorotan hover/fokus. `x0` = tepi kiri panel
-/// di `dc`, `origin_y` = y awal judul, `clip` = area yang boleh digambar. Kotak hit (koordinat `dc`)
-/// ditambahkan ke `hits`. Tidak bergantung pada posisi gulir: gulir hanya menggeser `origin_y`.
+/// Page content (title, group cards, rows, controls) WITHOUT hover/focus highlights. `x0` = the panel's
+/// left edge in `dc`, `origin_y` = title start y, `clip` = drawable area. Hit boxes (`dc` coordinates)
+/// are appended to `hits`. Independent of the scroll position: scrolling only shifts `origin_y`.
 #[allow(clippy::too_many_arguments)]
 fn draw_content(
     dc: &ID2D1DeviceContext,
@@ -2778,7 +2778,7 @@ fn draw_content(
                             kind: HitKind::Control(Control::LookPicker { current: *look }),
                         });
                         let selected = *look == current;
-                        // Kartu terpilih sedikit "membal" saat baru dipilih.
+                        // The selected card bounces slightly when newly selected.
                         let grow = if selected { pulse * 2.0 } else { 0.0 };
                         let pr = rect(
                             r.left - grow,
@@ -3025,8 +3025,8 @@ fn draw_content(
     Ok(())
 }
 
-/// Lapisan di atas isi: sorotan hover/tekan, cincin fokus, scrollbar, dan indikator gagal-simpan.
-/// `hits` = SEMUA kotak hit (koordinat jendela); item sidebar digambar oleh `draw_chrome`.
+/// Layer above the content: hover/press highlight, focus ring, scrollbar and the save-failed indicator.
+/// `hits` = ALL hit boxes (window coordinates); sidebar items are drawn by `draw_chrome`.
 fn draw_overlays(
     dc: &ID2D1DeviceContext,
     fonts: &Fonts,
@@ -3057,7 +3057,7 @@ fn draw_overlays(
                 continue;
             }
             if let HitKind::Control(Control::LookPicker { current: look }) = &it.kind {
-                // Hit = kartu + 4 px (kiri/kanan/atas) + label di bawah; kembalikan rect kartu.
+                // Hit = card + 4 px (left/right/top) + the label below; return the card rect.
                 let card = rect(
                     r.left + 4.0,
                     r.top + 4.0,
@@ -3126,7 +3126,7 @@ fn draw_overlays(
             }
         }
 
-        // Scrollbar tipis, hanya bila konten lebih tinggi dari jendela.
+        // Thin scrollbar, only when the content is taller than the window.
         if let Some((ty, thumb)) = thumb_geom(v.h, total_h, v.scroll) {
             let a = if v.dragging_bar { 0.45 } else { 0.22 };
             brush.SetColor(&color(
@@ -3140,7 +3140,7 @@ fn draw_overlays(
             dc.FillRoundedRectangle(&rounded(rect(v.w - 7.0, ty, 3.0, thumb), 1.5), &brush);
         }
 
-        // Indikator halus (tanpa dialog) bila penyimpanan terakhir gagal.
+        // Subtle indicator (no dialog) when the last save failed.
         if v.save_failed {
             let (cx_rel, _, _) = pane.layout();
             let plate = rect(x0 + cx_rel, v.h - 40.0, 176.0, 26.0);
@@ -3174,12 +3174,12 @@ fn draw_overlays(
     Ok(())
 }
 
-/// Bitmap isi halaman yang sudah digambar (pada gulir 0). Menggulir = menggeser jendela salin
-/// bitmap ini; tidak ada yang digambar ulang selama isi tidak berubah.
+/// Bitmap of the page content drawn at scroll 0. Scrolling shifts the window copied out of it;
+/// nothing is redrawn while the content is unchanged.
 struct ContentCache {
     bmp: ID2D1Bitmap,
     key: CacheKey,
-    /// Kotak hit isi, koordinat panel (x relatif panel, y relatif awal isi).
+    /// Content hit boxes, panel coordinates (x relative to the panel, y to the content start).
     hits: Vec<HitItem>,
 }
 
@@ -3194,8 +3194,8 @@ struct CacheKey {
     gen: u64,
 }
 
-/// Satu frame: sidebar (bila `full`), isi dari cache (atau digambar langsung bila cache tidak
-/// tersedia), lalu lapisan sorotan.
+/// One frame: sidebar (if `full`), content from the cache (or drawn directly if no cache is
+/// available), then the highlight layer.
 struct Scene<'a> {
     fonts: &'a Fonts,
     view: &'a View<'a>,
@@ -3204,18 +3204,18 @@ struct Scene<'a> {
     groups: &'a [SettingGroup],
     nav: &'a [HitItem],
     cache: &'a mut Option<ContentCache>,
-    /// Tidak ada animasi yang mengubah isi (halaman, sakelar, pulse) -> cache boleh dipakai.
+    /// No animation is changing the content (page, switch, pulse) -> the cache may be used.
     settled: bool,
     gen: u64,
     scale: f32,
-    /// Tepi kiri panel dalam piksel fisik dan lebar panel (piksel fisik).
+    /// Panel left edge and width (physical pixels).
     l_px: i32,
     pane_w_px: u32,
-    /// Keluaran: kotak hit isi dalam koordinat jendela.
+    /// Output: content hit boxes in window coordinates.
     hits_out: &'a mut Vec<HitItem>,
 }
 
-/// Batas tinggi bitmap cache (piksel); di atasnya isi digambar langsung.
+/// Maximum cache bitmap height (pixels); beyond it the content is drawn directly.
 const CACHE_MAX_PX: u32 = 8192;
 
 impl Scene<'_> {
@@ -3238,10 +3238,10 @@ impl Scene<'_> {
         if full {
             draw_chrome(dc, self.fonts, v, self.nav)?;
         }
-        // Latar halaman BURAM di setiap frame (jangan andalkan isi permukaan sebelumnya): permukaan
-        // DComp beralpha pra-kali, jadi piksel yang tidak digambar buram membuat wallpaper tembus.
-        // Kartu semi-transparan dan bitmap cache (transparan di luar isi) ditumpuk di atasnya.
-        // SAFETY: di antara BeginDraw dan EndDraw milik pemanggil.
+        // The page background is OPAQUE on every frame (never rely on the surface's previous contents): the
+        // DComp surface is premultiplied alpha, so pixels not drawn opaque let the wallpaper show through.
+        // Semi-transparent cards and the cache bitmap (transparent outside content) are layered on top.
+        // SAFETY: between the caller's BeginDraw and EndDraw.
         unsafe {
             let brush = dc.CreateSolidColorBrush(&color(pal(v.dark).bg, 1.0), None)?;
             dc.FillRectangle(&rect(x0, 0.0, avail, v.h), &brush);
@@ -3261,7 +3261,7 @@ impl Scene<'_> {
             let stale = !self.settled || self.cache.as_ref().is_none_or(|c| c.key != key);
             if stale {
                 *self.cache = None;
-                // SAFETY: render target kompatibel dibuat dan dipakai di thread ini.
+                // SAFETY: the compatible render target is created and used on this thread.
                 let built = unsafe {
                     dc.CreateCompatibleRenderTarget(
                         None,
@@ -3276,7 +3276,7 @@ impl Scene<'_> {
                 if let Ok(brt) = built {
                     let bdc: ID2D1DeviceContext = brt.cast()?;
                     let mut hits = Vec::new();
-                    // SAFETY: BeginDraw dipasangkan dengan EndDraw (hasil gambar dicek sesudahnya).
+                    // SAFETY: BeginDraw is paired with EndDraw (the drawing result is checked afterwards).
                     let drawn = unsafe {
                         brt.BeginDraw();
                         bdc.SetDpi(96.0, 96.0);
@@ -3310,7 +3310,7 @@ impl Scene<'_> {
                             if self.settled {
                                 *self.cache = Some(ContentCache { bmp, key, hits });
                             } else {
-                                // Animasi berjalan: pakai sekali lalu buang.
+                                // Animation running: use once, then discard.
                                 self.blit(dc, &bmp, x0, avail, total, &hits);
                                 blitted = true;
                             }
@@ -3327,7 +3327,7 @@ impl Scene<'_> {
             }
         }
         if !blitted {
-            // Cadangan: gambar langsung (isi terlalu tinggi, atau pembuatan cache gagal).
+            // Fallback: draw directly (content too tall, or the cache could not be created).
             let mut hits = Vec::new();
             draw_content(
                 dc,
@@ -3348,7 +3348,7 @@ impl Scene<'_> {
         draw_overlays(dc, self.fonts, v, &pane, x0, &all, total)
     }
 
-    /// Salin jendela bitmap isi (digeser sebesar gulir, dibulatkan ke piksel fisik) ke panel.
+    /// Copy a window of the content bitmap (offset by the scroll, rounded to physical pixels) to the panel.
     fn blit(
         &mut self,
         dc: &ID2D1DeviceContext,
@@ -3365,7 +3365,7 @@ impl Scene<'_> {
         let rows = (v.h * scale).min(bh - top);
         let dest = rect(x0, 0.0, avail, rows / scale);
         let src = rect(0.0, top, self.pane_w_px as f32, rows);
-        // SAFETY: di antara BeginDraw dan EndDraw milik pemanggil.
+        // SAFETY: between the caller's BeginDraw and EndDraw.
         unsafe {
             dc.DrawBitmap(
                 bmp,
@@ -3389,10 +3389,10 @@ impl Scene<'_> {
     }
 }
 
-/// Pratinjau mini satu gaya visual: desktop, bar, notch, dan panel Pusat Kontrol dengan material
-/// khas gaya itu (Classic: bar dan panel buram; Clear: bar tanpa latar dan ubin kaca bening yang
-/// melayang; Frosted: kaca frosted terang). Bentuk sederhana saja, tanpa gradien atau bitmap,
-/// supaya murah digambar tiap frame.
+/// Mini preview of one look: desktop, bar, notch and Control Center panel in that look's material
+/// (Classic: opaque bar and panels; Clear: bar without a background and floating clear-glass tiles;
+/// Frosted: light frosted glass). Simple shapes only, no gradients or bitmaps,
+/// so it is cheap to draw every frame.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_look_preview(
     dc: &ID2D1DeviceContext,
@@ -3423,7 +3423,7 @@ unsafe fn draw_look_preview(
         );
     };
 
-    // Desktop: warna dasar + dua bercak lembut (tetap di dalam kartu).
+    // Desktop: base colour plus two soft blobs (kept inside the card).
     let white = Rgb(255, 255, 255);
     let black = Rgb(0, 0, 0);
     if dark {
@@ -3436,7 +3436,7 @@ unsafe fn draw_look_preview(
         blob(Rgb(150, 220, 210), 0.55, 0.74, 0.70, 0.22, 0.24);
     }
 
-    // Bar menu.
+    // Menu bar.
     let bar_h = (h * 0.11).max(7.0);
     let bar = rect(r.left, r.top, w, bar_h);
     let fg = if dark { white } else { black };
@@ -3459,7 +3459,7 @@ unsafe fn draw_look_preview(
             }
             dc.PopAxisAlignedClip();
         }
-        // Clear: bar tanpa latar, hanya isi.
+        // Clear: bar without a background, contents only.
         LookStyle::Clear => {}
     }
     let cy = r.top + bar_h / 2.0;
@@ -3473,7 +3473,7 @@ unsafe fn draw_look_preview(
         let x = r.right - 6.0 - (i as f32 + 1.0) * dot * 2.0;
         fill(fg, 0.70, rect(x, cy - dot / 2.0, dot, dot), dot / 2.0);
     }
-    // Notch/island di tengah atas.
+    // Notch/island at top centre.
     let nw = w * 0.24;
     fill(
         black,
@@ -3482,7 +3482,7 @@ unsafe fn draw_look_preview(
         (bar_h - 1.0) / 2.0,
     );
 
-    // Panel Pusat Kontrol di kanan atas.
+    // Control Center panel at top right.
     let pw = w * 0.44;
     let ph = h * 0.58;
     let px = r.right - pw - 5.0;
@@ -3518,7 +3518,7 @@ unsafe fn draw_look_preview(
             }
         }
         LookStyle::Clear => {
-            // Ubin kaca jernih melayang tanpa wadah: hampir tembus, tepi terang, kilau atas.
+            // Clear glass tiles floating without a container: nearly transparent, bright edge, top sheen.
             for k in 0..6 {
                 let t = tile(k);
                 fill(white, if dark { 0.07 } else { 0.18 }, t, 6.5);
@@ -3532,7 +3532,7 @@ unsafe fn draw_look_preview(
             }
         }
         LookStyle::Frosted => {
-            // Kaca susu: wadah pekat dan terang, ubin putih lembut, tepi halus.
+            // Milky glass: dense light container, soft white tiles, fine edge.
             let (c, a) = if dark {
                 (Rgb(92, 90, 92), 0.90)
             } else {
@@ -3546,7 +3546,7 @@ unsafe fn draw_look_preview(
             rim(panel, 6.0, if dark { 0.22 } else { 0.60 });
         }
     }
-    // Satu sakelar aktif berwarna aksen di ubin pertama.
+    // One switch on, in the accent colour, on the first tile.
     let t0 = tile(0);
     let d = th * 0.55;
     brush.SetColor(&color(accent, ease));
@@ -3562,12 +3562,12 @@ unsafe fn draw_look_preview(
         brush,
     );
 
-    // Garis tepi kartu.
+    // Card outline.
     brush.SetColor(&color(if dark { white } else { black }, 0.12 * ease));
     dc.DrawRoundedRectangle(&rounded(r, PREVIEW_RADIUS), brush, 1.0, None);
 }
 
-/// Isi dan keadaan kolom ketik yang digambar.
+/// Contents and state of the input field being drawn.
 struct FieldLook<'a> {
     text: &'a str,
     editing: bool,
@@ -3575,7 +3575,7 @@ struct FieldLook<'a> {
     error: bool,
 }
 
-/// Bidang kolom ketik (kode warna, radius): latar, garis fokus/galat, sorotan pilihan, kursor statis.
+/// Input field body (colour code, radius): background, focus/error outline, selection highlight, caret.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_field(
     dc: &ID2D1DeviceContext,
@@ -3623,7 +3623,7 @@ unsafe fn draw_field(
     };
     draw_text(dc, brush, f.text, &fonts.pill, field, ink);
     if f.editing && !f.selected {
-        // Kursor statis di ujung isi (tanpa timer kedip).
+        // Static caret at the end of the text (no blink timer).
         brush.SetColor(&color(ink.0, ink.1));
         dc.FillRectangle(
             &rect(tx + tw + 1.0, field.top + 7.0, 1.0, CTRL_H - 14.0),
@@ -3680,7 +3680,7 @@ unsafe fn draw_toggle(
     brush.SetColor(&bg);
     dc.FillRoundedRectangle(&rounded(rect(x, y, TOGGLE_W, TOGGLE_H), r), brush);
 
-    // Kenop putih meluncur mulus + sedikit memanjang saat bergerak (umpan balik gerak).
+    // White knob slides and stretches slightly while moving (motion feedback).
     let travel = TOGGLE_W - TOGGLE_H;
     let kx = x + r + travel * t;
     let stretch = (4.0 * t * (1.0 - t)) * 3.0;
@@ -3695,7 +3695,7 @@ unsafe fn draw_toggle(
     dc.FillRoundedRectangle(&rounded(knob, kr), brush);
 }
 
-/// Jalankan `f` pada state Settings bila tidak sedang dipinjam (reentrancy aman).
+/// Run `f` on the Settings state if it is not currently borrowed (reentrancy safe).
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     WINDOW.with(|w| {
         let rc = w.try_borrow().ok()?.as_ref().cloned()?;
@@ -3704,7 +3704,7 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
     })
 }
 
-/// Pesan dari thread dialog: pengguna memilih gambar logo.
+/// Message from the dialog thread: the user picked a logo image.
 const WM_LOGO_PICKED: u32 = WM_APP + 1;
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -3725,7 +3725,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         WM_DPICHANGED => {
-            // Pakai rect yang disarankan Windows supaya ukuran logis jendela tetap sama.
+            // Use the rect Windows suggests so the window keeps the same logical size.
             let r = &*(lparam.0 as *const RECT);
             let _ = SetWindowPos(
                 hwnd,
@@ -3798,7 +3798,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_KEYDOWN => {
             let vk = VIRTUAL_KEY(wparam.0 as u16);
             let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
-            // Saat mengedit kode warna, Esc membatalkan edit (bukan menutup jendela).
+            // While editing a colour code, Esc cancels the edit (it does not close the window).
             if with_state(|st| st.edit_key(vk, ctrl)).unwrap_or(false) {
                 return LRESULT(0);
             }
@@ -3819,7 +3819,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let gpu = rc.try_borrow().ok().map(|s| s.gpu.clone());
                 gpu
             });
-            // Cache D2D dibuang; working set tidak dipaksa turun (hanya memicu page fault ulang).
+            // D2D cache is dropped; the working set is not forced down (that only causes new page faults).
             if let Some(gpu) = gpu {
                 gpu.trim();
             }
@@ -3830,10 +3830,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-/// Perbarui satu kunci di dalam `[section]` file `config.toml` sambil mempertahankan komentar
-/// dan format baris lain. Jika kunci/bagian belum ada, ditambahkan secara rapi.
-/// Posisi `#` pertama yang BUKAN di dalam teks bertanda kutip ("..." dengan escape `\`, atau '...'):
-/// itulah awal komentar TOML. Nilai seperti `"#FF7A00"` memuat `#` tetapi bukan komentar.
+/// Update one key inside a `[section]` of `config.toml`, keeping the comments
+/// and formatting of other lines. A missing key or section is added tidily.
+/// Position of the first `#` that is NOT inside a quoted string ("..." with `\` escapes, or '...'):
+/// that is where a TOML comment starts. A value such as `"#FF7A00"` contains `#` but is not a comment.
 pub fn comment_start(line: &str) -> Option<usize> {
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -3917,7 +3917,7 @@ mod tests {
 
     use crate::testutil::render_png;
 
-    /// Gambar langsung (tanpa cache): latar + sidebar + isi + lapisan, seperti frame penuh.
+    /// Draw directly (no cache): background + sidebar + content + layer, like a full frame.
     #[allow(clippy::too_many_arguments)]
     fn draw_ui(
         dc: &ID2D1DeviceContext,
@@ -3959,7 +3959,7 @@ mod tests {
         draw_overlays(dc, fonts, v, &pane, sb, hits, *total_h)
     }
 
-    /// Frame lewat jalur cache (Scene) pada target WIC; `scroll` dp.
+    /// A frame through the cache path (Scene) on a WIC target; `scroll` in dp.
     #[allow(clippy::too_many_arguments)]
     fn scene_frame(
         dc: &ID2D1DeviceContext,
@@ -4009,14 +4009,14 @@ mod tests {
             hits_out: &mut hits,
         };
         if full {
-            // Como Canvas::frame: permukaan dimulai TRANSPARAN; latar buram harus digambar Scene.
+            // Like Canvas::frame: the surface starts TRANSPARENT; Scene must draw the opaque background.
             crate::render::prepare(dc, 1.0, Default::default());
         }
         scene.paint(dc, full).unwrap();
     }
 
-    /// Satu frame lewat Scene pada Target yang bertahan. `partial` meniru Canvas::frame_rect
-    /// (hanya panel kanan dikosongkan transparan lalu digambar); selain itu meniru Canvas::frame.
+    /// One frame through Scene on a persistent Target. `partial` mimics Canvas::frame_rect
+    /// (only the right panel is cleared to transparent and redrawn); otherwise Canvas::frame.
     #[allow(clippy::too_many_arguments)]
     fn scene_pass(
         t: &crate::testutil::Target,
@@ -4075,7 +4075,7 @@ mod tests {
                     right: t.w as i32,
                     bottom: t.h as i32,
                 };
-                // Meniru BeginDraw(update)+Clear(None): hanya panel kanan menjadi transparan.
+                // Mimic BeginDraw(update)+Clear(None): only the right panel becomes transparent.
                 unsafe {
                     use windows::Win32::Graphics::Direct2D::D2D1_PRIMITIVE_BLEND_COPY;
                     let clear = dc
@@ -4104,8 +4104,8 @@ mod tests {
         });
     }
 
-    /// Seluruh piksel permukaan harus buram (alpha 255) di SEMUA jalur: permukaan DComp memakai alpha
-    /// pra-kali, jadi piksel yang tidak digambar buram membuat wallpaper tembus.
+    /// Every surface pixel must be opaque (alpha 255) on ALL paths: the DComp surface uses premultiplied
+    /// alpha, so pixels not drawn opaque let the wallpaper show through.
     #[test]
     fn every_pixel_is_opaque_on_all_paths() {
         let fonts = Fonts::new("Segoe UI").unwrap();
@@ -4125,17 +4125,17 @@ mod tests {
                             ));
                         }
                     };
-                    // 1) frame penuh pertama (cache dibangun)
+                    // 1) first full frame (cache built)
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 0.0, true, false,
                     );
                     check("penuh", &t);
-                    // 2) gulir lewat update parsial dari cache
+                    // 2) scroll through partial updates from the cache
                     for sc in [37.0, 211.0, 400.0] {
                         scene_pass(&t, &fonts, &groups, &mut cache, page, dark, sc, true, true);
                         check(&format!("parsial scroll={sc}"), &t);
                     }
-                    // 3) animasi isi (tidak settled): cache dibuang, gambar sekali pakai
+                    // 3) content animation (not settled): cache dropped, drawn once
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 120.0, false, true,
                     );
@@ -4144,7 +4144,7 @@ mod tests {
                         &t, &fonts, &groups, &mut cache, page, dark, 0.0, false, false,
                     );
                     check("animasi penuh", &t);
-                    // 4) scroll melewati ujung bawah (bitmap lebih pendek dari jendela)
+                    // 4) scroll past the bottom (bitmap shorter than the window)
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 99999.0, true, true,
                     );
@@ -4155,7 +4155,7 @@ mod tests {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
-    /// Jalur cache harus menghasilkan tata letak yang sama dengan gambar langsung.
+    /// The cache path must produce the same layout as direct drawing.
     #[test]
     #[ignore]
     fn render_scroll_cached() {
@@ -4200,7 +4200,7 @@ mod tests {
         });
     }
 
-    /// ms/frame jalur cache saat menggulir (hanya blit + lapisan; sidebar tidak digambar ulang).
+    /// ms/frame of the cache path while scrolling (blit and layer only; the sidebar is not redrawn).
     #[test]
     #[ignore]
     fn bench_settings_scroll_cached() {
@@ -4253,7 +4253,7 @@ mod tests {
         });
     }
 
-    /// Render semua halaman (terang/gelap) ke %TEMP%; `WICTOP_PREVIEW_TAG` memberi awalan nama.
+    /// Render every page (light/dark) to %TEMP%; `WICTOP_PREVIEW_TAG` adds a name prefix.
     /// `./build.sh test --release -- --ignored render_settings --nocapture`
     #[test]
     #[ignore]
@@ -4265,7 +4265,7 @@ mod tests {
             .unwrap_or(715.0);
         let fonts = Fonts::new("Segoe UI").unwrap();
         let mut cfg = Config::default();
-        // Pratinjau baris Custom Logo dengan nama berkas tertentu (hanya teks; berkas tak dibuka).
+        // Preview of the Custom Logo row with a given file name (text only; the file is not opened).
         if let Ok(p) = std::env::var("WICTOP_PREVIEW_LOGO") {
             cfg.bar.logo_path = p;
         }
@@ -4319,7 +4319,7 @@ mod tests {
         }
     }
 
-    /// Ukur ms/frame draw_ui saat menggulir (offset berubah tiap frame).
+    /// Measure draw_ui ms/frame while scrolling (the offset changes every frame).
     /// `./build.sh test --release -- --ignored bench_settings --nocapture`
     #[test]
     #[ignore]
@@ -4368,7 +4368,7 @@ mod tests {
 
     #[test]
     fn scroll_easing_is_frame_rate_independent_and_settles() {
-        // 100 ms dari 0 menuju 600 dp: 60 Hz, 144 Hz, dan 180 Hz harus berakhir sama.
+        // 100 ms from 0 towards 600 dp: 60 Hz, 144 Hz and 180 Hz must end up the same.
         let run = |hz: f32| {
             let mut pos = 0.0;
             for _ in 0..(hz / 10.0).round() as u32 {
@@ -4378,7 +4378,7 @@ mod tests {
         };
         let (a, b, c) = (run(60.0), run(120.0), run(180.0));
         assert!((a - b).abs() < 3.0 && (b - c).abs() < 3.0, "{a} {b} {c}");
-        // Selalu berhenti total di target (tanpa merayap tak hingga).
+        // Always comes to a full stop at the target (no endless creeping).
         let mut pos = 0.0;
         let mut steps = 0;
         loop {
@@ -4420,7 +4420,7 @@ mod tests {
 
     #[test]
     fn thumb_geom_never_panics_on_tiny_heights() {
-        // Jendela diminimalkan: h ~ 1 dp, konten jauh lebih tinggi (dulu clamp min > max).
+        // Minimized window: h ~ 1 dp, content much taller (clamp used to get min > max).
         for h in [0.0_f32, 0.5, 1.0, 10.0, 16.0, 40.0, 43.9, 44.0, 60.0] {
             let _ = thumb_geom(h, 1500.0, 0.0);
             let _ = scroll_for_thumb(h, 1500.0, 100.0);
@@ -4440,7 +4440,7 @@ mod tests {
             let (t, _) = thumb_geom(h, total, s).unwrap();
             assert!((scroll_for_thumb(h, total, t) - s).abs() < 0.01);
         }
-        // Di luar jangkauan dijepit ke [0, max].
+        // Out of range is clamped to [0, max].
         assert_eq!(scroll_for_thumb(h, total, -50.0), 0.0);
         assert!((scroll_for_thumb(h, total, 9999.0) - (total - h)).abs() < 0.01);
     }
@@ -4518,7 +4518,7 @@ mod tests {
         assert_eq!(sidebar_w(715.0), SIDEBAR_W);
         assert_eq!(sidebar_w(COMPACT_BELOW), SIDEBAR_W);
         assert_eq!(sidebar_w(COMPACT_BELOW - 1.0), COMPACT_W);
-        // Ukuran minimum tetap menyisakan ruang konten yang layak.
+        // The minimum size still leaves a usable content area.
         assert!(MIN_W as f32 - COMPACT_W - 2.0 * S4 >= 360.0);
         assert!(nav_y(PAGES.len() - 1) + NAV_H < MIN_H as f32);
     }
@@ -4535,7 +4535,7 @@ mod tests {
         let c = update_toml_key(&b, "weather", "unit", "\"f\"");
         assert!(c.contains("[weather]\nunit = \"f\""));
 
-        // Pastikan config.toml bawaan tetap valid setelah diperbarui di bagian berkomentar.
+        // The default config.toml stays valid after updates in commented sections.
         let real = include_str!("../config.toml");
         let u1 = update_toml_key(real, "items", "bluetooth", "true");
         let parsed: Config = toml::from_str(&u1).expect("updated items still valid TOML");
@@ -4545,7 +4545,7 @@ mod tests {
         assert_eq!(parsed2.appearance.look, LookStyle::Clear);
     }
 
-    /// Setiap tulisan baris Choice (untuk config bawaan dan config "Custom") harus diterima Config::parse.
+    /// Every write of a Choice row (default config and a "Custom" config) must pass Config::parse.
     #[test]
     fn every_choice_write_parses_and_custom_values_are_not_overwritten() {
         let make_custom = || {
@@ -4576,7 +4576,7 @@ mod tests {
                 }
             }
         }
-        // Nilai kustom tampil "Custom" dan belum ditimpa (baris hanya menawarkan preset pertama).
+        // A custom value shows as "Custom" and is not overwritten yet (the row only offers the first preset).
         let labels: Vec<(String, String)> = groups_for(&custom, Page::Layout, autostart::Mode::Off)
             .into_iter()
             .chain(groups_for(&custom, Page::Appearance, autostart::Mode::Off))
@@ -4599,7 +4599,7 @@ mod tests {
             let l = labels.iter().find(|(t, _)| t == title).expect(title);
             assert_eq!(l.1, "Custom", "{title}");
         }
-        // Bawaan: label opsi bernama.
+        // Default: the label of the named option.
         let d: Vec<(String, String)> =
             groups_for(&Config::default(), Page::Layout, autostart::Mode::Off)
                 .into_iter()
@@ -4701,7 +4701,7 @@ mod tests {
                             .join("+"),
                         _ => continue,
                     };
-                    // Tiga baris jam sah berbagi satu kunci (format).
+                    // The three clock rows legitimately share one key (format).
                     if id == "clock.format" {
                         continue;
                     }
@@ -4738,16 +4738,16 @@ mod tests {
                 })
                 .unwrap()
         };
-        // Classic = acrylic: redup.
+        // Classic = acrylic: dimmed.
         assert!(!state("").1);
-        // Clear tanpa latar: aktif, siklus Automatic -> White -> Black -> Automatic.
+        // Clear with no background: enabled, cycles Automatic -> White -> Black -> Automatic.
         let clear = "[appearance]\nlook = \"clear\"\n";
         assert_eq!(state(clear), ("Automatic".into(), true, "\"white\"".into()));
         let white = format!("{clear}clear_text = \"white\"\n");
         assert_eq!(state(&white), ("White".into(), true, "\"black\"".into()));
         let black = format!("{clear}clear_text = \"black\"\n");
         assert_eq!(state(&black), ("Black".into(), true, "\"auto\"".into()));
-        // Latar dipaksa acrylic di Clear: redup lagi.
+        // Background forced to acrylic in Clear: dimmed again.
         assert!(!state(&format!("{clear}backdrop = \"acrylic\"\n")).1);
     }
 
@@ -4771,11 +4771,11 @@ mod tests {
             });
             (mode, field)
         };
-        // Bawaan = Blue, tanpa kolom kode.
+        // Default = Blue, with no code field.
         assert_eq!(find(&Config::default()), (Some(AccentChoice::Blue), None));
         let accent = Config::parse("[menu]\nhighlight = \"accent\"").unwrap();
         assert_eq!(find(&accent), (Some(AccentChoice::Windows), None));
-        // "#RRGGBB" di config: Custom + kodenya (huruf besar) + kotak pratinjau warna itu.
+        // "#RRGGBB" in config: Custom + its code (uppercased) + a swatch of that colour.
         for v in ["#ff7a00", "#FF7A00"] {
             let c = Config::parse(&format!("[menu]\nhighlight = \"{v}\"")).unwrap();
             assert_eq!(
@@ -4790,7 +4790,7 @@ mod tests {
 
     #[test]
     fn unknown_highlight_value_never_reaches_the_settings_rows() {
-        // Nilai tak dikenali = config tak terbaca (galat parse), bukan crash dan bukan baris Custom.
+        // An unrecognised value = unreadable config (parse error), not a crash and not a Custom row.
         for bad in ["purple", "#12345", "#GGGGGG", "", "#ff7a00ff", "accent "] {
             let src = format!("[menu]\nhighlight = \"{bad}\"");
             assert!(Config::parse(&src).is_err(), "{bad:?}");
@@ -4813,8 +4813,8 @@ mod tests {
         assert_eq!(comment_start("a = \"tak tertutup #x"), None);
     }
 
-    /// Bug v0.2.0: berpindah Custom <-> pilihan lain menumpuk potongan `#XXXXXX"` di komentar baris
-    /// `highlight`, karena `#` di dalam "#RRGGBB" dikira awal komentar.
+    /// v0.2.0 bug: switching Custom <-> another choice piled `#XXXXXX"` fragments into the `highlight`
+    /// line comment, because the `#` inside "#RRGGBB" was taken as the start of a comment.
     #[test]
     fn highlight_cycle_keeps_the_comment_intact() {
         let note = "# \"blue\" (bawaan) | \"accent\" (warna aksen Windows) | \"#RRGGBB\"";
@@ -4833,11 +4833,11 @@ mod tests {
             text = update_toml_key(&text, "menu", "highlight", v);
             assert_eq!(text, want(v), "setelah {v}");
         }
-        // Tetap berupa config yang bisa dibaca.
+        // Still a readable config.
         assert!(Config::parse(&text).is_ok());
     }
 
-    /// Baris yang sudah terlanjur kotor (dari v0.2.0) tidak membengkak lagi dan nilainya benar.
+    /// A line already corrupted by v0.2.0 stops growing and holds the right value.
     #[test]
     fn already_dirty_comment_does_not_grow() {
         let dirty = "[menu]\nhighlight = \"accent\"  #4A5459\"  #4A5459\"  # \"blue\" (bawaan)\n";
@@ -4873,7 +4873,7 @@ mod tests {
 
     #[test]
     fn accent_row_keys_do_not_clash_and_fit_the_budget() {
-        // "Custom Color" menambah satu baris; halaman Appearance tetap dalam anggaran tinggi.
+        // "Custom Color" adds one row; the Appearance page stays within its height budget.
         let cfg = Config::parse("[menu]\nhighlight = \"#FF7A00\"").unwrap();
         let groups = groups_for(&cfg, Page::Appearance, autostart::Mode::Off);
         assert!(content_height(&groups) <= 1500.0);
@@ -4886,8 +4886,8 @@ mod tests {
         );
     }
 
-    /// Halaman Appearance dengan tiap pilihan aksen (Blue, Windows Accent, Custom, Custom sedang
-    /// diedit dengan kode benar/tak sah). Berkas `wictop-accent-<kasus>-<terang|gelap>.png` di %TEMP%.
+    /// The Appearance page with each accent choice (Blue, Windows Accent, Custom, Custom being edited with a
+    /// valid/invalid code). Files `wictop-accent-<case>-<light|dark>.png` in %TEMP%.
     #[test]
     #[ignore]
     fn render_accent_rows() {

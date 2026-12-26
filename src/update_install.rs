@@ -1,17 +1,17 @@
-//! Pasang pembaruan dari About: unduh `wictop-setup.exe` rilis (tanpa token pada repo publik; token
-//! tersimpan ikut dipakai seperti pada cek versi), periksa, lalu jalankan senyap (`/S --run`). Pemasang yang menutup wictop,
-//! menimpa exe, dan menjalankannya lagi; wictop sendiri tidak pernah menulis ke exe-nya.
+//! Update from About: download the release's `wictop-setup.exe` (no token for a public repo; a stored token
+//! is used as in the version check), verify it, then run it silently (`/S --run`). The installer closes
+//! wictop, overwrites the exe and starts it again; wictop itself never writes to its own exe.
 //!
-//! Aturan keamanan:
-//! - Hanya wictop yang terpasang OLEH pemasang (folder exe = `InstallLocation` di registry) yang
-//!   menawarkan "Install Update"; salinan portabel/dev tetap membuka halaman rilis, jadi tidak ada
-//!   jalan untuk menimpa pemasangan lain dari salinan itu.
-//! - Token hanya dikirim ke `api.github.com`. Aset di-redirect GitHub ke CDN bertanda tangan; redirect
-//!   dibaca manual, host-nya harus `*.githubusercontent.com` (HTTPS), dan permintaan ke CDN TIDAK
-//!   membawa token.
-//! - Berkas harus berukuran persis seperti di rilis, berawalan `MZ`, dan (bila rilis menyertakan
-//!   `digest`) SHA-256-nya cocok. Pemasang ditulis ke `%TEMP%\wictop-update` lewat berkas sementara.
-//! - Bagian murni (SHA-256, validasi redirect, argumen, perbandingan folder) teruji tanpa jaringan.
+//! Security rules:
+//! - Only a wictop installed BY the installer (exe folder = `InstallLocation` in the registry) offers
+//!   "Install Update"; portable/dev copies still open the release page, so such a copy has no way to
+//!   overwrite another installation.
+//! - The token is only sent to `api.github.com`. GitHub redirects the asset to a signed CDN URL; the redirect
+//!   is read manually, its host must be `*.githubusercontent.com` (HTTPS), and the CDN request carries NO
+//!   token.
+//! - The file must be exactly the size listed in the release, start with `MZ`, and (when the release has a
+//!   `digest`) match its SHA-256. The installer is written to `%TEMP%\wictop-update` via a temporary file.
+//! - The pure parts (SHA-256, redirect validation, arguments, folder comparison) need no network to test.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -25,7 +25,7 @@ use crate::secret::wipe_u16;
 use crate::system::{cred, http};
 use crate::update::{self, Asset, CheckError};
 
-/// Pesan "ada kemajuan/hasil pemasangan" ke jendela About.
+/// Posted to the About window when there is install progress or a result.
 pub const WM_INSTALL_STEP: u32 = WM_APP + 22;
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\wictop";
@@ -46,7 +46,7 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-/// SHA-256 (FIPS 180-4) sebagai 64 digit hex huruf kecil.
+/// SHA-256 (FIPS 180-4) as 64 lowercase hex digits.
 pub fn sha256_hex(data: &[u8]) -> String {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -107,9 +107,9 @@ pub fn sha256_hex(data: &[u8]) -> String {
     h.iter().map(|x| format!("{x:08x}")).collect()
 }
 
-// ---------- pemeriksaan murni ----------
+// ---------- pure checks ----------
 
-/// Berkas unduhan sah: ukuran persis, berawalan `MZ` (exe Windows), dan SHA-256 cocok bila diketahui.
+/// A download is valid when the size matches exactly, it starts with `MZ` and the SHA-256 (if known) matches.
 pub fn verify(bytes: &[u8], asset: &Asset) -> bool {
     bytes.len() as u64 == asset.size
         && bytes.starts_with(b"MZ")
@@ -119,7 +119,7 @@ pub fn verify(bytes: &[u8], asset: &Asset) -> bool {
             .is_none_or(|want| sha256_hex(bytes) == want)
 }
 
-/// Host CDN aset yang boleh dituju: subdomain `githubusercontent.com`.
+/// Allowed asset CDN hosts: subdomains of `githubusercontent.com`.
 pub fn is_cdn_host(host: &str) -> bool {
     host.strip_suffix(".githubusercontent.com")
         .is_some_and(|label| {
@@ -130,7 +130,7 @@ pub fn is_cdn_host(host: &str) -> bool {
         })
 }
 
-/// Alamat redirect aset -> (host, path+query) bila HTTPS ke CDN GitHub tanpa port/userinfo/fragmen.
+/// Asset redirect URL -> (host, path+query) if it is HTTPS to the GitHub CDN with no port/userinfo/fragment.
 pub fn cdn_target(location: &str) -> Option<(String, String)> {
     let rest = location.strip_prefix("https://")?;
     let (host, tail) = rest.split_once('/')?;
@@ -141,9 +141,9 @@ pub fn cdn_target(location: &str) -> Option<(String, String)> {
     .then(|| (host.to_string(), path))
 }
 
-/// Argumen pemasang senyap. `--run` = jalankan wictop lagi setelah selesai. Pilihan pengguna dipertahankan:
-/// autostart/pintasan yang mati tidak dinyalakan oleh pembaruan. `autostart` = nilai Run saja: pada mode
-/// High priority pemasang tidak menulis Run, task-nya tetap (exe diganti di path yang sama).
+/// Silent installer arguments. `--run` relaunches wictop afterwards. User choices are kept: an update does
+/// not re-enable autostart or the shortcut if they are off. `autostart` is the Run value only: in High
+/// priority mode the installer writes no Run value and the task stays (the exe is replaced at the same path).
 pub fn installer_args(autostart: bool, shortcut: bool) -> Vec<&'static str> {
     let mut a = vec!["/S", "--run"];
     if !autostart {
@@ -155,7 +155,7 @@ pub fn installer_args(autostart: bool, shortcut: bool) -> Vec<&'static str> {
     a
 }
 
-/// Dua folder sama (tanpa membedakan huruf besar/kecil, `/` = `\`, garis miring akhir diabaikan).
+/// Same folder, ignoring case, `/` vs `\` and a trailing slash.
 pub fn same_dir(a: &str, b: &str) -> bool {
     let norm = |s: &str| {
         s.replace('/', "\\")
@@ -166,12 +166,12 @@ pub fn same_dir(a: &str, b: &str) -> bool {
     !a.is_empty() && a == b
 }
 
-// ---------- registry / sistem ----------
+// ---------- registry / system ----------
 
 fn reg_str(key: &str, name: &str) -> Option<String> {
     let (k, n) = (HSTRING::from(key), HSTRING::from(name));
     let mut size = 0u32;
-    // SAFETY: hanya menanyakan ukuran.
+    // SAFETY: size query only.
     let st = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -187,7 +187,7 @@ fn reg_str(key: &str, name: &str) -> Option<String> {
         return None;
     }
     let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-    // SAFETY: buf cukup untuk `size` byte.
+    // SAFETY: buf holds `size` bytes.
     let st = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -206,7 +206,7 @@ fn reg_str(key: &str, name: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
-/// wictop ini berjalan dari folder yang dicatat pemasang? Hanya itu yang boleh memperbarui lewat pemasang.
+/// Is this wictop running from the folder the installer recorded? Only then may it update via the installer.
 pub fn installable() -> bool {
     let Some(loc) = reg_str(UNINSTALL_KEY, "InstallLocation") else {
         return false;
@@ -226,32 +226,32 @@ fn update_dir() -> PathBuf {
     std::env::temp_dir().join(TEMP_DIR_NAME)
 }
 
-/// Hapus sisa pemasang di %TEMP% (dipanggil saat start; gagal diabaikan, mis. pemasang masih berjalan).
+/// Remove leftover installers in %TEMP% (at start; failures ignored, e.g. the installer is still running).
 pub fn cleanup_leftovers() {
     let _ = std::fs::remove_dir_all(update_dir());
 }
 
-// ---------- hasil dari thread pekerja ----------
+// ---------- worker thread results ----------
 
-/// Kemajuan/hasil dari thread pemasangan.
+/// Progress or result from the install thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Unduhan lolos pemeriksaan dan pemasang sudah dijalankan.
+    /// The download passed verification and the installer was started.
     Launched,
-    /// Selesai: Ok = pemasang keluar dengan kode 0 (wictop biasanya sudah ditutup olehnya).
+    /// Ok means the installer exited with code 0 (it has usually closed wictop by then).
     Done(Result<(), CheckError>),
 }
 
 static STEP: Mutex<Option<(u64, Step)>> = Mutex::new(None);
 
-/// Buang kemajuan yang tertinggal (About ditutup/dibuka ulang).
+/// Drop stale progress (About closed or reopened).
 pub fn clear() {
     if let Ok(mut s) = STEP.lock() {
         *s = None;
     }
 }
 
-/// Ambil kemajuan terbaru bila milik generasi `gen`.
+/// Take the latest progress if it belongs to generation `gen`.
 pub fn take_step(gen: u64) -> Option<Step> {
     let mut g = STEP.lock().ok()?;
     match g.take() {
@@ -264,7 +264,7 @@ fn publish(hwnd: isize, gen: u64, step: Step) {
     if let Ok(mut s) = STEP.lock() {
         *s = Some((gen, step));
     }
-    // SAFETY: PostMessageW aman lintas thread; handle mati hanya membuat gagal.
+    // SAFETY: PostMessageW is thread safe; a dead handle only makes it fail.
     unsafe {
         let _ = PostMessageW(
             Some(HWND(hwnd as *mut core::ffi::c_void)),
@@ -275,13 +275,13 @@ fn publish(hwnd: isize, gen: u64, step: Step) {
     }
 }
 
-// ---------- jaringan + pemasangan ----------
+// ---------- network + install ----------
 
 fn agent() -> String {
     format!("wictop/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Unduh aset: API (token bila ada, redirect dibaca manual) lalu CDN (tanpa token).
+/// Download the asset: API (token if any, redirect read manually), then the CDN (no token).
 fn download(asset: &Asset) -> Result<Vec<u8>, CheckError> {
     let max = asset.size as usize;
     let token = cred::load(cred::GITHUB_TARGET);
@@ -314,7 +314,7 @@ fn download(asset: &Asset) -> Result<Vec<u8>, CheckError> {
     }
 }
 
-/// Tulis pemasang ke %TEMP%\wictop-update lewat berkas sementara lalu rename.
+/// Write the installer to %TEMP%\wictop-update via a temporary file and a rename.
 fn stage(bytes: &[u8]) -> std::io::Result<PathBuf> {
     let dir = update_dir();
     let _ = std::fs::remove_dir_all(&dir);
@@ -336,9 +336,9 @@ fn run_installer(exe: &Path) -> std::io::Result<std::process::ExitStatus> {
     child.wait()
 }
 
-/// Unduh, periksa, jalankan pemasang di thread latar; kemajuan dikirim lewat `WM_INSTALL_STEP`.
-/// Pemasang menutup wictop (`--quit`); bila wictop masih hidup saat pemasang keluar dengan galat,
-/// hasilnya `Done(Err(Install))`.
+/// Download, verify and run the installer on a background thread, reporting through `WM_INSTALL_STEP`.
+/// The installer closes wictop (`--quit`); if wictop is still alive when the installer exits with an error,
+/// the result is `Done(Err(Install))`.
 pub fn spawn_install(hwnd: HWND, gen: u64, asset: Asset) {
     let target = hwnd.0 as isize;
     let _ = std::thread::Builder::new()
@@ -379,17 +379,17 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
-        // 56 byte: padding meluber ke blok kedua.
+        // 56 bytes: the padding spills into a second block.
         assert_eq!(
             sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
-        // Beberapa blok penuh.
+        // Several full blocks.
         assert_eq!(
             sha256_hex(&vec![b'a'; 1_000_000]),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
-        // Tepat 64 byte.
+        // Exactly 64 bytes.
         assert_eq!(sha256_hex(&[0u8; 64]).len(), 64);
         assert_ne!(sha256_hex(&[0u8; 63]), sha256_hex(&[0u8; 64]));
     }
@@ -408,13 +408,13 @@ mod tests {
         let hash = sha256_hex(&good);
         assert!(verify(&good, &asset(good.len() as u64, Some(&hash))));
         assert!(verify(&good, &asset(good.len() as u64, None)));
-        // ukuran salah (terpotong / kebanyakan)
+        // wrong size (truncated / too long)
         assert!(!verify(&good, &asset(good.len() as u64 + 1, Some(&hash))));
         assert!(!verify(&good[..5], &asset(good.len() as u64, None)));
-        // digest salah
+        // wrong digest
         let wrong = "0".repeat(64);
         assert!(!verify(&good, &asset(good.len() as u64, Some(&wrong))));
-        // bukan exe
+        // not an exe
         let html = b"<html>Not Found</html>".to_vec();
         assert!(!verify(&html, &asset(html.len() as u64, None)));
     }

@@ -1,12 +1,12 @@
-//! Cek versi baru lewat rilis GitHub (hanya saat tombol di About diklik; tanpa polling latar). wictop
-//! tidak mengganti exe-nya sendiri: pemasangan memakai `wictop-setup.exe` rilis (lihat `update_install`).
-//! Bagian murni (versi, JSON rilis, galat, status/tombol) dipisah dari bagian jaringan supaya teruji
-//! tanpa jaringan dan tanpa token.
+//! Version check against GitHub releases (only when the About button is clicked; no background polling).
+//! wictop does not replace its own exe: installing uses the release's `wictop-setup.exe` (`update_install`).
+//! The pure parts (version, release JSON, errors, status/button) are kept apart from the network part so they
+//! can be tested without a network or token.
 //!
-//! Token GitHub opsional: repo publik dicek tanpa token. Bila ada token tersimpan (Credential
-//! Manager, lihat `system::cred`), token ikut dikirim (repo tertutup, batas laju lebih longgar).
-//! Token dibaca di thread pekerja, dipakai untuk satu permintaan, lalu dinolkan; tidak pernah
-//! diformat ke teks/log.
+//! The GitHub token is optional: a public repo is checked without one. If a token is stored (Credential
+//! Manager, see `system::cred`), it is sent too (private repo, looser rate limit).
+//! It is read on the worker thread, used for one request, then zeroed; it is never
+//! formatted into text or logs.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -17,16 +17,16 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use crate::secret::{wipe_u16, Secret};
 use crate::system::{cred, http};
 
-/// Pembuat (username GitHub) yang tampil di About; konstanta, bukan dari komputer.
+/// Author (GitHub username) shown in About; a constant, not read from the computer.
 pub const AUTHOR: &str = "@andyhap";
 pub(crate) const REPO: &str = "andyhap/wictop";
 pub(crate) const API_HOST: &str = "api.github.com";
-/// Pesan "hasil cek siap" ke jendela About.
+/// Posted to the About window when a check result is ready.
 pub const WM_UPDATE_DONE: u32 = WM_APP + 21;
 
-// ---------- versi ----------
+// ---------- version ----------
 
-/// major.minor.patch; urutan bawaan tuple = urutan semver sederhana.
+/// major.minor.patch; the tuple's derived order is plain semver order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(pub u32, pub u32, pub u32);
 
@@ -36,7 +36,7 @@ impl Version {
     }
 }
 
-/// "v0.1.1" / "0.1" / "1" -> Version. None untuk tag aneh (huruf, akhiran pra-rilis, kosong, ...).
+/// "v0.1.1" / "0.1" / "1" -> Version. None for odd tags (letters, pre-release suffix, empty, ...).
 pub fn parse_version(tag: &str) -> Option<Version> {
     let t = tag.trim();
     let t = t.strip_prefix(['v', 'V']).unwrap_or(t);
@@ -54,14 +54,14 @@ pub fn parse_version(tag: &str) -> Option<Version> {
     Some(Version(n[0], n[1], n[2]))
 }
 
-// ---------- JSON rilis ----------
+// ---------- release JSON ----------
 
-/// Nama berkas pemasang di aset rilis (dibuat `installer/build.sh`, diunggah sesuai docs/rilis.md).
+/// Installer file name among the release assets (built by `installer/build.sh`, uploaded per docs/rilis.md).
 pub const SETUP_ASSET: &str = "wictop-setup.exe";
-/// Batas ukuran pemasang yang mau diunduh (exe wictop sekitar beberapa MB).
+/// Largest installer we will download (the wictop exe is a few MB).
 pub const MAX_SETUP_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Aset pemasang pada rilis: id API, ukuran, dan SHA-256 (hex kecil) bila GitHub menyertakan `digest`.
+/// The installer asset of a release: API id, size, and SHA-256 (lowercase hex) if GitHub provides a `digest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Asset {
     pub id: u64,
@@ -69,7 +69,7 @@ pub struct Asset {
     pub sha256: Option<String>,
 }
 
-/// Rilis terbaru yang dipahami: tag, alamat halamannya, dan aset pemasang (bila ada).
+/// The parts of the latest release we use: tag, page URL and installer asset (if any).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
@@ -84,7 +84,7 @@ fn skip_ws(b: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// Baca string JSON mulai tepat setelah tanda kutip pembuka; kembalikan (isi, indeks sesudah kutip).
+/// Read a JSON string just after the opening quote; returns (content, index after the closing quote).
 fn read_string(b: &[u8], mut i: usize) -> Option<(String, usize)> {
     let mut out: Vec<u8> = Vec::new();
     while i < b.len() {
@@ -135,7 +135,7 @@ fn read_string(b: &[u8], mut i: usize) -> Option<(String, usize)> {
     None
 }
 
-/// Lewati satu nilai JSON mulai di `i`; kembalikan indeks sesudahnya.
+/// Skip one JSON value starting at `i`; returns the index after it.
 fn skip_value(b: &[u8], mut i: usize) -> Option<usize> {
     match *b.get(i)? {
         b'"' => read_string(b, i + 1).map(|(_, e)| e),
@@ -169,8 +169,8 @@ fn skip_value(b: &[u8], mut i: usize) -> Option<usize> {
     }
 }
 
-/// Nilai string pada kunci TINGKAT-ATAS objek JSON (kunci bersarang, mis. `author.html_url`, tidak
-/// dihitung). None bila bukan objek JSON yang utuh.
+/// String value of a TOP-LEVEL key of a JSON object (nested keys such as `author.html_url` do not
+/// count). None if this is not a complete JSON object.
 pub fn top_level_strings(json: &str, keys: &[&str]) -> Option<Vec<Option<String>>> {
     let b = json.as_bytes();
     let mut found: Vec<Option<String>> = vec![None; keys.len()];
@@ -211,7 +211,7 @@ pub fn top_level_strings(json: &str, keys: &[&str]) -> Option<Vec<Option<String>
     }
 }
 
-/// (kunci, awal nilai, akhir nilai) tiap anggota objek JSON tingkat-atas; None bila bukan objek utuh.
+/// (key, value start, value end) of each top-level member; None if this is not a complete object.
 fn members(json: &str) -> Option<Vec<(String, usize, usize)>> {
     let b = json.as_bytes();
     let mut out = Vec::new();
@@ -245,7 +245,7 @@ fn members(json: &str) -> Option<Vec<(String, usize, usize)>> {
     }
 }
 
-/// Teks tiap elemen larik JSON (None bila bukan larik utuh).
+/// Text of each element of a JSON array (None if this is not a complete array).
 fn array_items(json: &str) -> Option<Vec<&str>> {
     let b = json.as_bytes();
     let mut out = Vec::new();
@@ -270,7 +270,7 @@ fn array_items(json: &str) -> Option<Vec<&str>> {
     }
 }
 
-/// Nilai kolom objek sebagai teks: string didekode, angka/literal apa adanya.
+/// An object field as text: strings are decoded, numbers and literals are returned as is.
 fn field_text(json: &str, key: &str) -> Option<String> {
     let (_, s, e) = members(json)?.into_iter().find(|(k, _, _)| k == key)?;
     let raw = json.get(s..e)?.trim();
@@ -281,14 +281,14 @@ fn field_text(json: &str, key: &str) -> Option<String> {
     }
 }
 
-/// "sha256:<64 hex>" -> hex huruf kecil; None untuk bentuk lain.
+/// "sha256:<64 hex>" -> lowercase hex; None for any other shape.
 pub fn parse_digest(d: &str) -> Option<String> {
     let h = d.strip_prefix("sha256:")?;
     (h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit())).then(|| h.to_ascii_lowercase())
 }
 
-/// Aset `wictop-setup.exe` yang sudah terunggah dari larik `assets`. Digest yang ada tetapi cacat
-/// membuat aset ditolak (lebih aman daripada diam-diam melewati pemeriksaan).
+/// The uploaded `wictop-setup.exe` asset from the `assets` array. A digest that is present but malformed
+/// rejects the asset (safer than silently skipping the check).
 pub fn parse_setup_asset(assets_json: &str) -> Option<Asset> {
     for item in array_items(assets_json)? {
         if field_text(item, "name").as_deref() != Some(SETUP_ASSET) {
@@ -311,7 +311,7 @@ pub fn parse_setup_asset(assets_json: &str) -> Option<Asset> {
     None
 }
 
-/// Alamat halaman rilis yang boleh dibuka: HTTPS ke github.com, tanpa spasi/kutip/kontrol.
+/// A release page URL that may be opened: HTTPS to github.com, with no spaces, quotes or control characters.
 pub fn safe_release_url(url: &str) -> bool {
     url.starts_with("https://github.com/")
         && url.len() <= 300
@@ -320,7 +320,7 @@ pub fn safe_release_url(url: &str) -> bool {
             .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '<' | '>' | '\\' | '^' | '`'))
 }
 
-/// Ambil `tag_name` dan `html_url` dari respons `releases/latest`; None bila bentuknya tak terduga.
+/// Take `tag_name` and `html_url` from a `releases/latest` response; None if the shape is unexpected.
 pub fn parse_release(json: &str) -> Option<Release> {
     let v = top_level_strings(json, &["tag_name", "html_url"])?;
     let tag = v[0].clone().filter(|t| !t.is_empty() && t.len() <= 64)?;
@@ -332,7 +332,7 @@ pub fn parse_release(json: &str) -> Option<Release> {
     Some(Release { tag, url, asset })
 }
 
-// ---------- galat dan status ----------
+// ---------- errors and status ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckError {
@@ -341,18 +341,18 @@ pub enum CheckError {
     NotFound,
     Network,
     Unexpected,
-    /// Token tak bisa disimpan di Credential Manager.
+    /// The token could not be stored in Credential Manager.
     Storage,
-    /// Unduhan pemasang gagal (jaringan, status, redirect tak sah).
+    /// Installer download failed (network, status, invalid redirect).
     Download,
-    /// Berkas unduhan tidak cocok dengan ukuran/SHA-256 rilis.
+    /// The downloaded file does not match the release's size or SHA-256.
     Verify,
-    /// Pemasang tak bisa ditulis/dijalankan atau berhenti dengan galat.
+    /// The installer could not be written or run, or it exited with an error.
     Install,
 }
 
 impl CheckError {
-    /// Teks pendek dan jujur untuk baris "Updates".
+    /// Short, honest text for the "Updates" row.
     pub fn text(self) -> &'static str {
         match self {
             Self::Unauthorized => "Token rejected or expired",
@@ -368,7 +368,7 @@ impl CheckError {
     }
 }
 
-/// Kode status HTTP -> galat (None = 200, lanjut). 429 = batas laju, diperlakukan seperti 403.
+/// HTTP status -> error (None = 200, carry on). 429 = rate limit, treated like 403.
 pub fn http_error(status: u32) -> Option<CheckError> {
     match status {
         200 => None,
@@ -384,14 +384,14 @@ pub enum UpdateState {
     NotChecked,
     Checking,
     UpToDate,
-    /// `asset` hanya terisi bila wictop ini terpasang lewat pemasang DAN rilis membawa pemasangnya.
+    /// `asset` is set only if this wictop was installed by the installer AND the release ships one.
     Available {
         version: String,
         url: String,
         asset: Option<Asset>,
     },
     Downloading,
-    /// Pemasang sudah berjalan; wictop akan ditutup dan dibuka lagi olehnya.
+    /// The installer is running; it will close wictop and reopen it.
     Installing,
     Failed(CheckError),
 }
@@ -414,7 +414,7 @@ impl UpdateState {
     }
 }
 
-/// Apa yang terjadi bila tombol utama diklik.
+/// What a click on the main button does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Click {
     Check,
@@ -441,8 +441,8 @@ impl UpdateState {
         }
     }
 
-    /// Tawarkan tombol sampingan "Set Token": hanya bila token bisa membantu (401, 404, atau 403/429
-    /// batas laju).
+    /// Offer the secondary "Set Token" button only when a token can help (401, 404, or a 403/429
+    /// rate limit).
     pub fn offers_token(&self) -> bool {
         matches!(
             self,
@@ -451,7 +451,7 @@ impl UpdateState {
     }
 }
 
-/// Tombol dimatikan selama "Checking…", "Downloading…" dan "Installing…".
+/// The button is disabled during "Checking…", "Downloading…" and "Installing…".
 pub fn button_enabled(s: &UpdateState) -> bool {
     !matches!(
         s,
@@ -459,9 +459,9 @@ pub fn button_enabled(s: &UpdateState) -> bool {
     )
 }
 
-/// Bandingkan versi lokal dengan rilis: hanya "available" bila remote LEBIH BARU. `installable` =
-/// wictop ini terpasang oleh pemasang (lihat `update_install::installable`); bila tidak, tombolnya
-/// tetap membuka halaman rilis.
+/// Compare the local version with the release: "available" only if the remote is NEWER. `installable` =
+/// wictop was installed by the installer (see `update_install::installable`); otherwise the button
+/// still opens the release page.
 pub fn decide(local: &str, rel: &Release, installable: bool) -> UpdateState {
     let (Some(l), Some(r)) = (parse_version(local), parse_version(&rel.tag)) else {
         return UpdateState::Failed(CheckError::Unexpected);
@@ -477,7 +477,7 @@ pub fn decide(local: &str, rel: &Release, installable: bool) -> UpdateState {
     }
 }
 
-/// Respons HTTP -> rilis atau galat (murni; dipakai jalur jaringan dan tes).
+/// HTTP response -> release or error (pure; used by the network path and tests).
 pub fn interpret(reply: Option<(u32, Option<String>)>) -> Result<Release, CheckError> {
     let (status, body) = reply.ok_or(CheckError::Network)?;
     if let Some(e) = http_error(status) {
@@ -488,18 +488,18 @@ pub fn interpret(reply: Option<(u32, Option<String>)>) -> Result<Release, CheckE
         .ok_or(CheckError::Unexpected)
 }
 
-// ---------- jaringan (thread pekerja) ----------
+// ---------- network (worker thread) ----------
 
 static GEN: AtomicU64 = AtomicU64::new(0);
 type Outcome = Result<Release, CheckError>;
 static RESULT: Mutex<Option<(u64, Outcome)>> = Mutex::new(None);
 
-/// Nomor generasi baru; hasil dari generasi lama dibuang (jendela dibuka ulang, cek ulang).
+/// New generation number; results from older ones are discarded (window reopened, check repeated).
 pub fn next_generation() -> u64 {
     GEN.fetch_add(1, Ordering::SeqCst) + 1
 }
 
-/// Buang hasil yang tertinggal (About ditutup saat cek berjalan).
+/// Drop a stale result (About closed while a check was running).
 pub fn reset() -> u64 {
     if let Ok(mut r) = RESULT.lock() {
         *r = None;
@@ -508,7 +508,7 @@ pub fn reset() -> u64 {
     next_generation()
 }
 
-/// Ambil hasil bila milik generasi `gen`; hasil generasi lain dibuang.
+/// Take the result if it belongs to generation `gen`; other generations are discarded.
 pub fn take_result(gen: u64) -> Option<Outcome> {
     let mut g = RESULT.lock().ok()?;
     match g.take() {
@@ -517,10 +517,10 @@ pub fn take_result(gen: u64) -> Option<Outcome> {
     }
 }
 
-/// Header permintaan API; `accept` = nilai Accept (JSON API, atau `application/octet-stream`
-/// untuk unduhan aset). `Authorization` hanya ada bila ada token.
+/// API request headers; `accept` is the Accept value (API JSON, or `application/octet-stream`
+/// for asset downloads). `Authorization` is present only with a token.
 pub(crate) fn build_headers(token: Option<&Secret>, accept: &str) -> Vec<u16> {
-    // Kapasitas cukup sejak awal: tidak ada realokasi yang meninggalkan salinan token.
+    // Enough capacity up front: no reallocation that would leave a copy of the token behind.
     let mut h: Vec<u16> = Vec::with_capacity(256 + token.map_or(0, Secret::len));
     if let Some(token) = token {
         h.extend("Authorization: Bearer ".encode_utf16());
@@ -542,8 +542,8 @@ fn run_check() -> Outcome {
     interpret(reply.map(|r| (r.status, r.body)))
 }
 
-/// Mulai cek di thread latar; hasil dikirim lewat PostMessage ke `hwnd` (dibuang bila jendelanya
-/// sudah tutup atau generasinya berganti).
+/// Start a check on a background thread; the result arrives by PostMessage to `hwnd` (dropped if the
+/// window has closed or the generation changed).
 pub fn spawn_check(hwnd: HWND, gen: u64) {
     let target = hwnd.0 as isize;
     let _ = std::thread::Builder::new()
@@ -553,7 +553,7 @@ pub fn spawn_check(hwnd: HWND, gen: u64) {
             if let Ok(mut r) = RESULT.lock() {
                 *r = Some((gen, outcome));
             }
-            // SAFETY: PostMessageW aman dipanggil lintas thread; handle mati hanya membuat gagal.
+            // SAFETY: PostMessageW is safe to call across threads; a dead handle only makes it fail.
             unsafe {
                 let _ = PostMessageW(
                     Some(HWND(target as *mut core::ffi::c_void)),
@@ -637,7 +637,7 @@ mod tests {
             r.url,
             "https://github.com/andyhap/wictop/releases/tag/v0.2.0"
         );
-        // Tanpa html_url tingkat-atas, html_url bersarang TIDAK dipakai.
+        // Without a top-level html_url, a nested html_url is NOT used.
         assert!(
             parse_release(r#"{"tag_name":"v1","author":{"html_url":"https://github.com/a"}}"#)
                 .is_none()
@@ -723,7 +723,7 @@ mod tests {
         assert!(!button_enabled(&UpdateState::Checking));
         assert_eq!(UpdateState::Checking.click(), Click::Ignore);
         assert!(button_enabled(&UpdateState::UpToDate) && button_enabled(&avail));
-        // Set Token hanya tombol sampingan; tombol utama tetap mengecek ulang.
+        // Set Token is only a secondary button; the main button still checks again.
         for e in [
             CheckError::Unauthorized,
             CheckError::Forbidden,
@@ -789,7 +789,7 @@ mod tests {
             a.sha256.as_deref(),
             Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
         );
-        // Tanpa digest (aset lama): tetap diterima, hanya ukuran yang diperiksa.
+        // No digest (old asset): still accepted, only the size is checked.
         let no_digest = r#"[{"name":"wictop-setup.exe","id":7,"size":10,"state":"uploaded"}]"#;
         assert_eq!(
             parse_setup_asset(no_digest),
@@ -828,17 +828,17 @@ mod tests {
         );
         let r = parse_release(&json).unwrap();
         assert_eq!(r.asset.as_ref().map(|a| a.id), Some(22));
-        // Terpasang lewat pemasang: tombol Install; selain itu (portabel/dev): buka halaman rilis.
+        // Installed by the installer: Install button; otherwise (portable/dev): open the release page.
         let st = decide("0.2.2", &r, true);
         assert!(matches!(st.click(), Click::Install(ref a) if a.id == 22));
         assert_eq!(button_label(&st), "Install Update");
         let st = decide("0.2.2", &r, false);
         assert!(matches!(st.click(), Click::OpenRelease(_)));
-        // Rilis tanpa pemasang: tetap membuka halaman rilis.
+        // A release without an installer still opens the release page.
         let no_asset = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/a/b","assets":[]}"#;
         let st = decide("0.2.2", &parse_release(no_asset).unwrap(), true);
         assert!(matches!(st.click(), Click::OpenRelease(_)));
-        // `assets` yang cacat tidak menggagalkan cek versi.
+        // Malformed `assets` does not fail the version check.
         let bad = r#"{"tag_name":"v0.3.0","html_url":"https://github.com/a/b","assets":"x"}"#;
         assert_eq!(parse_release(bad).unwrap().asset, None);
     }
