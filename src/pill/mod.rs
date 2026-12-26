@@ -1,4 +1,4 @@
-//! Pill ala Dynamic Island: jendela sendiri (dimiliki bar, jadi selalu di atasnya), animasi pegas
+//! Pill (notch/island): jendela sendiri (dimiliki bar, jadi selalu di atasnya), animasi pegas
 //! antarkeadaan dalam satu gaya (notch / pulau / notification), dan input. Logika keadaan ada di `state`, geometri di `shape`; di sini hanya Win32.
 //! Timer hanya hidup selama ada yang bergerak atau terlihat berubah; diam berarti nol kerja.
 
@@ -869,7 +869,7 @@ impl Pill {
     fn refresh(&mut self) {
         let next = self.machine.mode();
         if self.mode != Mode::Open && next == Mode::Open {
-            // Membuka dari timer yang berjalan langsung mendarat di tab Timer (spesifikasi 4.3).
+            // Membuka dari timer yang berjalan langsung mendarat di tab Timer.
             if self.countdown.is_running() && self.settings.timer {
                 self.tab = Tab::Timer;
             }

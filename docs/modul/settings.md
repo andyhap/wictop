@@ -5,7 +5,7 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
 
 ## Struktur
 
-- **Halaman** (`enum Page`, `PAGES`): Menu Bar, Dynamic Island, Appearance, Layout & Clock, General.
+- **Halaman** (`enum Page`, `PAGES`): Menu Bar, Island, Appearance, Layout & Clock, General.
   `groups_for(config, page, startup_mode)` mengembalikan `Vec<SettingGroup { header, rows }>`; header
   grup (Title Case, huruf tebal 13,5 pt) mis. `Menu Bar Items`, `Behavior`, `System Stats`, `Style`, `Alerts`, `Lyrics`, `Island Tabs`,
   `Style & Glass`, `Accent`, `Menu Bar`, `Clock`, `Text`, `Weather`, `General`.
@@ -13,11 +13,9 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
   hijau; glyph putih) dengan penanda halaman aktif netral (bukan penuh aksen); judul halaman memakai kotak ikon
   yang sama. Kartu About: kotak ikon berwarna per baris (Build biru, Made by merah muda, Updates hijau/oranye
   bila galat), versi dalam kapsul, nilai berwarna redup.
-- **Pratinjau gaya** (`LookPicker`): tiga gambar JPEG 480x300 (`assets/look-*.jpg`, tangkapan layar desktop asli,
-  sekitar 18 KB per gambar) ditanam di exe lewat `include_bytes!`, didekode sekali per perangkat D2D oleh
-  `look_art.rs` (WIC) lalu digambar lewat kuas bitmap (potong tengah, sudut membulat). Satu gambar untuk tema
-  terang dan gelap. Bila dekode gagal, jatuh ke pratinjau buatan kode `draw_look_preview`. Folder `assets/`
-  hanya dibutuhkan saat kompilasi; exe jadi tidak bergantung pada berkas lain.
+- **Pratinjau gaya** (`LookPicker`): tiga kartu (Classic, Clear, Frosted). Pratinjaunya digambar kode
+  (`draw_look_preview`): desktop, bar, notch, dan panel mini dengan bahan khas gaya itu, mengikuti tema terang/gelap
+  dan warna aksen. Tanpa berkas gambar.
 - **Jenis kontrol** (`enum Control`): `Toggle { on, section, key }`, `Cycle { label, next_toml, section, key }`,
   `Choice { label, id, writes }` (pilihan bernilai dinamis; satu klik bisa menulis beberapa kunci sekaligus),
   `Autostart { on, high }` (dua baris: "Open at Login" dan "High Priority Startup"), `OpenConfig`, `LookPicker` (tiga kartu pratinjau gaya), `AccentMode` (tombol siklus warna
@@ -69,8 +67,8 @@ dipusatkan di area kerja monitor tempat bar berada, tombol taskbar seperti Setti
 menutup (saat memasukkan token: Enter = Save, Esc = Cancel). Isi: ikon aplikasi (sumber daya exe),
 "wictop", versi (`CARGO_PKG_VERSION`), deskripsi, kartu tiga baris: Build (hash git 7 digit · tanggal build UTC),
 Made by (`@andyhap`, konstanta `update::AUTHOR`, bukan dari komputer), dan Updates (status cek versi), lalu
-"Made for personal use · Built with Rust". Tombol: "Check for Updates" (berubah menjadi "Open Release Page" atau
-"Set Token" sesuai status) dan "Close". Jaringan hanya saat tombol cek diklik: lihat [about-update.md](about-update.md).
+"MIT License · Built with Rust". Tombol: "Check for Updates" (berubah menjadi "Open Release Page" atau
+"Install Update" sesuai status) dan "Close"; "Set Token" muncul di antaranya setelah galat 401/404/batas laju. Jaringan hanya saat tombol cek diklik: lihat [about-update.md](about-update.md).
 `build.rs` mengisi `WICTOP_GIT` (`git rev-parse --short=7 HEAD`) dan `WICTOP_BUILD_DATE`; bila git tak ada, variabel
 tidak diset dan kartu menampilkan "Built with Rust" (build tidak pernah gagal karenanya). `build.rs` dijalankan ulang
 saat `src/` atau `.git/HEAD` berubah, jadi tanggal = build terakhir yang menyentuh sumber. Dibangun saat dibuka, dibuang

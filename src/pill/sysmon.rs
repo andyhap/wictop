@@ -1,4 +1,4 @@
-//! Tab System di pill: CPU %, Memory %, Network down/up + sparkline 40 sampel (spesifikasi 4.5).
+//! Tab System di pill: CPU %, Memory %, Network down/up + sparkline 40 sampel.
 //! Hanya disampel sekali per detik saat tab System terlihat; 0% CPU saat tab lain atau tertutup.
 
 use std::collections::VecDeque;

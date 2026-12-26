@@ -1,4 +1,4 @@
-//! Isi menu, ukuran baris (Sequoia), tata letak, hit test, navigasi keyboard, dan penempatan di
+//! Isi menu, ukuran baris (Classic), tata letak, hit test, navigasi keyboard, dan penempatan di
 //! layar. Logika murni: satuan piksel logis kecuali penempatan (piksel layar).
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,7 +112,7 @@ impl Menu {
     }
 }
 
-/// Ukuran menu, piksel logis (Sequoia).
+/// Ukuran menu, piksel logis (Classic).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub row: f32,

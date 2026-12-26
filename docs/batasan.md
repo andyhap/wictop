@@ -56,13 +56,13 @@ Perilaku yang disengaja atau keterbatasan dari Windows/aplikasi lain. Fitur dan 
 ## Tampilan
 
 - Kaca: tidak ada refraksi latar yang sebenarnya; tepi dan kilau adalah tiruan visual ([modul/tema.md](modul/tema.md)).
-- Warna aksen: aksen sangat terang (mis. emas) kurang kontras pada simbol aktif Tahoe/Golden Gate; "Custom" dan "Blue"
+- Warna aksen: aksen sangat terang (mis. emas) kurang kontras pada simbol aktif Clear/Frosted; "Custom" dan "Blue"
   selalu memakai teks putih di atas aksen. Kolom kode warna memakai kursor statis dan hanya mendukung mengetik di ujung.
 
 ## Update dan installer
 
-- Cek versi memerlukan token fine-grained (repo privat) dan rilis bertag; tidak ada jalan ke "Set Token" saat status
-  "Up to date" (muncul setelah galat). Riwayat clipboard Windows bisa merekam token yang ditempel.
+- Cek versi memerlukan rilis bertag. Tanpa token, GitHub membatasi jumlah permintaan per alamat IP. "Set Token"
+  hanya muncul setelah galat 401, 404, atau batas laju. Riwayat clipboard Windows bisa merekam token yang ditempel.
 - Install Update hanya untuk pemasangan lewat `wictop-setup.exe`; pemasang tidak ditandatangani (SmartScreen).
 - Penyebab crash yang terjadi sebelum `crash.log` ada tidak bisa diketahui; sejak itu tiap panic tercatat.
 

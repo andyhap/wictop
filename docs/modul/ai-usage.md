@@ -70,7 +70,7 @@ daemon. Mati bawaan (`[ai] enabled = false`). Kode: `src/ai/` (inti) dan `src/ba
 - Widget baru di `menu/widgets.rs`: `Heading`, `StatPair`, `KeyValue`, `Meter` (+ font `heading_large`, `heading`,
   `stat`; tinggi tetap, diuji). Ukuran font mengikuti `[menu] font_size` dan DPI seperti panel lain.
 - Radius sudut: spec memakai 12 seperti panel Baterai/Background Apps; radius efektif = `max(spec, minimum gaya)`
-  (Sequoia 0, Tahoe 20, Golden Gate 14) lewat `menu::panel::effective_radius`, dipakai untuk spec awal **dan** setiap
+  (Classic 0, Clear 20, Frosted 14) lewat `menu::panel::effective_radius`, dipakai untuk spec awal **dan** setiap
   `Outcome::Update`/`update()`. Sebelumnya minimum hanya diterapkan saat membuka panel, sehingga pembaruan berkala
   (1 dtk) mengembalikan radius ke 12 dan sudut kartu + wilayah blur berubah di tengah jalan.
 - `[ai] show_in_bar`: angka kecil (jumlah token blok 5 jam aktif semua alat) di sebelah ikon; mati bawaan.

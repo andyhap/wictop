@@ -1,4 +1,4 @@
-//! Sel statistik sistem opsional di bar (spesifikasi 1.3): CPU, MEM, SSD, dan kecepatan jaringan.
+//! Sel statistik sistem opsional di bar: CPU, MEM, SSD, dan kecepatan jaringan.
 //! Semua bawaan mati; hanya disampel 1 Hz saat minimal satu aktif dan bar terlihat.
 
 use windows::core::w;

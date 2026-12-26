@@ -1,17 +1,20 @@
 # Rilis dan cek versi
 
-Repo `andyhap/wictop` privat, jadi cek versi di About memakai token GitHub. Cara kerja dan keamanannya:
-[modul/about-update.md](modul/about-update.md).
+Cek versi dan Install Update di About membaca rilis GitHub `andyhap/wictop` tanpa token. Cara kerja dan
+keamanannya: [modul/about-update.md](modul/about-update.md).
 
-## Membuat token (sekali)
+## Token (opsional)
+
+Hanya perlu bila repo tertutup atau GitHub membatasi laju permintaan. Tombol **Set Token** muncul di About setelah
+cek gagal dengan salah satu galat itu.
 
 1. GitHub > Settings > Developer settings > Personal access tokens > **Fine-grained tokens** > Generate new token.
-2. **Repository access**: *Only select repositories* > `andyhap/wictop` saja.
+2. **Repository access**: *Only select repositories* > repo wictop saja.
 3. **Permissions** > Repository permissions > **Contents: Read-only** (Metadata read-only ikut otomatis). Tidak ada izin lain.
 4. **Expiration**: pilih masa berlaku (mis. 90 hari). Setelah kedaluwarsa About menampilkan "Token rejected or expired";
    buat token baru dan tempel lagi lewat **Set Token**.
-5. Salin token, buka About > **Check for Updates** > tempel (Ctrl+V) > **Save**. Token tersimpan di Credential
-   Manager dan tidak ditampilkan lagi. Hapus: About > Set Token > **Remove**.
+5. Salin token, klik **Set Token**, tempel (Ctrl+V), lalu **Save**. Token tersimpan di Credential Manager dan tidak
+   ditampilkan lagi. Hapus: Set Token > **Remove** (atau Windows Credential Manager, entri `wictop/github-token`).
 
 ## Menerbitkan rilis
 

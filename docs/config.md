@@ -23,7 +23,7 @@ Contoh minimal (kunci yang tidak ditulis memakai bawaan):
 height = 30
 
 [appearance]
-look = "tahoe"
+look = "clear"
 
 [pill]
 style = "island"
@@ -56,9 +56,9 @@ bawaan atau berupa komentar).
 
 | Kunci | Tipe | Bawaan | Nilai sah | Settings | Keterangan |
 |---|---|---|---|---|---|
-| `look` | teks | `"sequoia"` | `"sequoia"`, `"tahoe"`, `"golden_gate"` (alias `"golden"`) | ya (tiga kartu) | gaya visual seluruhnya |
+| `look` | teks | `"classic"` | `"classic"`, `"clear"`, `"frosted"` (nilai lama tetap diterima) | ya (tiga kartu) | gaya visual seluruhnya |
 | `theme` | teks | `"auto"` | `"auto"`, `"dark"`, `"light"` | ya | ikut Windows atau dipaksa |
-| `backdrop` | teks | `"auto"` | `"auto"`, `"acrylic"`, `"mica"`, `"none"` | ya | auto: Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar |
+| `backdrop` | teks | `"auto"` | `"auto"`, `"acrylic"`, `"mica"`, `"none"` | ya | auto: Classic = acrylic, Clear/Frosted = tanpa latar |
 | `color` | teks | `"auto"` | `"auto"`, `"white"`, `"black"`, `"#RRGGBB"` | tidak | warna lapisan bar; auto = warna bawaan |
 | `opacity` | angka? | tidak ada (0.38) | 0..1 | tidak | hanya dipakai bila `color` tetap |
 | `transparency` | angka | 0.5 | 0..1 | ya (Clear/Default/Frosted/Solid) | keburaman bar dan menu |
@@ -161,7 +161,7 @@ di bawah bar, `ear` = lebar lengkung cekung di sudut atas, `bottom` = radius sud
 
 ## [control_center]
 
-Dikelola mode "Edit Controls" di panel (Tahoe/Golden Gate); setiap perubahan disimpan atomik. Id yang
+Dikelola mode "Edit Controls" di panel (Clear/Frosted); setiap perubahan disimpan atomik. Id yang
 salah (tak dikenal, kembar, kelas salah, jumlah salah) membuat kelompok itu kembali ke bawaan tanpa galat.
 Katalog 21 id: kapsul `wifi bluetooth airplane focus hotspot battery_saver night_light nearby`; bulat
 `task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier clock settings`;

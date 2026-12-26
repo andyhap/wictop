@@ -1,5 +1,5 @@
-//! Pasang pembaruan dari About: unduh `wictop-setup.exe` rilis (repo privat, lewat token yang sama
-//! dengan cek versi), periksa, lalu jalankan senyap (`/S --run`). Pemasang yang menutup wictop,
+//! Pasang pembaruan dari About: unduh `wictop-setup.exe` rilis (tanpa token pada repo publik; token
+//! tersimpan ikut dipakai seperti pada cek versi), periksa, lalu jalankan senyap (`/S --run`). Pemasang yang menutup wictop,
 //! menimpa exe, dan menjalankannya lagi; wictop sendiri tidak pernah menulis ke exe-nya.
 //!
 //! Aturan keamanan:
@@ -281,11 +281,11 @@ fn agent() -> String {
     format!("wictop/{}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Unduh aset: API (dengan token, redirect dibaca manual) lalu CDN (tanpa token).
+/// Unduh aset: API (token bila ada, redirect dibaca manual) lalu CDN (tanpa token).
 fn download(asset: &Asset) -> Result<Vec<u8>, CheckError> {
     let max = asset.size as usize;
-    let token = cred::load(cred::GITHUB_TARGET).ok_or(CheckError::NoToken)?;
-    let mut headers = update::build_headers(&token, "application/octet-stream");
+    let token = cred::load(cred::GITHUB_TARGET);
+    let mut headers = update::build_headers(token.as_ref(), "application/octet-stream");
     drop(token);
     let path = format!("/repos/{}/releases/assets/{}", update::REPO, asset.id);
     let first = http::https_download(update::API_HOST, &path, &agent(), &headers, max);

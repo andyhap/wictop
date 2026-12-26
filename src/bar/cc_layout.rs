@@ -1,4 +1,4 @@
-//! Model murni tata letak Pusat Kontrol Tahoe/Golden Gate yang bisa disunting: katalog kontrol,
+//! Model murni tata letak Pusat Kontrol Clear/Frosted yang bisa disunting: katalog kontrol,
 //! kelas ukuran slot, validasi konfigurasi (`[control_center]` di config.toml), dan operasi tukar.
 //! Tanpa Win32 sehingga seluruhnya bisa diuji.
 
@@ -101,14 +101,14 @@ pub const CATALOG: &[Info] = &[
     info(
         "task_view",
         Class::Circle,
-        "Stage Manager",
+        "Multitasking",
         "Multitasking settings",
         "\u{E737}",
     ),
     info(
         "mirror",
         Class::Circle,
-        "Screen Mirroring",
+        "Project",
         "Project to another screen",
         "\u{E7F4}",
     ),

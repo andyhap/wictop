@@ -4,9 +4,9 @@
 //! tidak tersedia: DirectComposition biasa tanpa blur (lapisan warna saja).
 //!
 //! Material kaca per gaya (tanpa tangkapan layar, tanpa loop render; semua dikerjakan DWM di GPU):
-//! - Sequoia: host backdrop polos.
-//! - Tahoe: host backdrop + saturasi D2D (vibrancy; blur DWM sudah ada, kaca tetap "bening").
-//! - Golden Gate: host backdrop + blur gaussian tambahan + saturasi (kaca buram/leitoso).
+//! - Classic: host backdrop polos.
+//! - Clear: host backdrop + saturasi D2D (vibrancy; blur DWM sudah ada, kaca tetap "bening").
+//! - Frosted: host backdrop + blur gaussian tambahan + saturasi (kaca buram/leitoso).
 //!
 //! Bila driver menolak rantai efek, jatuh ke host backdrop polos.
 //!
@@ -45,7 +45,7 @@ use windows::UI::Composition::{
 };
 use windows_numerics::{Vector2, Vector3};
 
-use super::liquid::Recipe;
+use super::glass::Recipe;
 use crate::motion::{Curve, Motion};
 use crate::render::{prepare, Canvas, Gpu};
 use crate::theme::GlassMaterial;
@@ -142,7 +142,7 @@ fn saturate(amount: f32, input: IGraphicsEffectSource) -> IGraphicsEffect {
     D2dEffect::wrap(CLSID_D2D1Saturation, vec![Prop::F32(amount)], input)
 }
 
-/// Resep kaca per material (`liquid::Recipe`), dari yang paling lengkap ke yang paling sederhana.
+/// Resep kaca per material (`glass::Recipe`), dari yang paling lengkap ke yang paling sederhana.
 fn glass_factory(
     compositor: &Compositor,
     material: GlassMaterial,
@@ -174,7 +174,7 @@ pub struct Composer {
     _queue: DispatcherQueueController,
     compositor: Compositor,
     device: CompositionGraphicsDevice,
-    liquid_fx: Option<CompositionEffectFactory>,
+    clear_fx: Option<CompositionEffectFactory>,
     frosted_fx: Option<CompositionEffectFactory>,
 }
 
@@ -192,13 +192,13 @@ impl Composer {
             let device = compositor
                 .cast::<ICompositorInterop>()?
                 .CreateGraphicsDevice(gpu.d2d())?;
-            let liquid_fx = glass_factory(&compositor, GlassMaterial::Liquid);
+            let clear_fx = glass_factory(&compositor, GlassMaterial::Clear);
             let frosted_fx = glass_factory(&compositor, GlassMaterial::Frosted);
             Ok(Self {
                 _queue: queue,
                 compositor,
                 device,
-                liquid_fx,
+                clear_fx,
                 frosted_fx,
             })
         }
@@ -208,7 +208,7 @@ impl Composer {
         let host = self.compositor.CreateHostBackdropBrush()?;
         let factory = match material {
             GlassMaterial::Classic => None,
-            GlassMaterial::Liquid => self.liquid_fx.as_ref(),
+            GlassMaterial::Clear => self.clear_fx.as_ref(),
             GlassMaterial::Frosted => self.frosted_fx.as_ref(),
         };
         if let Some(brush) = factory.and_then(|f| f.CreateBrush().ok()) {
@@ -233,7 +233,7 @@ pub struct Glass {
     brush: CompositionBrush,
     backdrop: SpriteVisual,
     clip: CompositionRoundedRectangleGeometry,
-    /// Potongan kaca terpisah (modul Pusat Kontrol Tahoe/Golden Gate), berbagi `brush`.
+    /// Potongan kaca terpisah (modul Pusat Kontrol Clear/Frosted), berbagi `brush`.
     pieces: Vec<(SpriteVisual, CompositionRoundedRectangleGeometry)>,
     piece_rects: Vec<[f32; 6]>,
     blur: bool,

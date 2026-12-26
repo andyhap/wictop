@@ -189,12 +189,12 @@ pub fn arrange(
 ) -> Vec<Slot> {
     let on = &config.items;
     let mut right = Vec::new();
-    // Baris lirik di kiri item kanan (maks 260 pt, spesifikasi 1.2).
+    // Baris lirik di kiri item kanan (maks 260 pt).
     if on.lyrics && !view.lyric.is_empty() {
         let lw = fonts.measure(&view.lyric, &fonts.small).min(260.0);
         right.push((Item::Lyrics, lw));
     }
-    // Sel statistik sistem di kiri item status yang bisa dipindah (spesifikasi 1.3).
+    // Sel statistik sistem di kiri item status yang bisa dipindah.
     if on.stats_cpu {
         right.push((Item::StatCpu, STAT_W));
     }
@@ -341,7 +341,7 @@ pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
         if let Some(slot) = f.slots.iter().find(|s| Some(s.item) == f.open) {
             let (left, right) = layout::highlight(slot);
             if look.capsule {
-                // Tahoe/Golden Gate: item terbuka mendapat kapsul kaca putih + benang cahaya tepi.
+                // Clear/Frosted: item terbuka mendapat kapsul kaca putih + benang cahaya tepi.
                 let h = (f.height - 4.0).max(2.0);
                 let r = h / 2.0;
                 let cap = rect(left + 1.0, 2.0, (right - left - 2.0).max(h), h);
@@ -521,7 +521,7 @@ impl Painter<'_> {
         (v * self.scale).round() / self.scale
     }
 
-    /// Teks satu baris; teks Sequoia duduk 1 pt di atas tengah bar.
+    /// Teks satu baris; teks Classic duduk 1 pt di atas tengah bar.
     fn text(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32) {
         self.draw_text(s, format, left, right, -1.0);
     }
@@ -797,7 +797,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Sel statistik 2 baris: label 7.5 semibold di atas nilai 10.5 (spesifikasi 1.3).
+    /// Sel statistik 2 baris: label 7.5 semibold di atas nilai 10.5.
     fn stat_cell(&self, label: &str, value: Option<u8>, left: f32, right: f32) {
         let mid = self.height / 2.0;
         self.fg(0.60);
@@ -1249,7 +1249,7 @@ mod startup_tests {
         });
     }
 
-    /// Frame reveal 0..420 ms (kolom kiri Sequoia/acrylic, kanan Tahoe tanpa latar). Latar sudah penuh sejak
+    /// Frame reveal 0..420 ms (kolom kiri Classic/acrylic, kanan Clear tanpa latar). Latar sudah penuh sejak
     /// frame pertama; blur/acrylic sungguhan tidak ada offscreen (disimulasikan sebagai lapisan warna).
     /// `./build.sh test --release -- --ignored render_reveal --nocapture`
     #[test]
@@ -1345,7 +1345,7 @@ mod startup_tests {
         });
     }
 
-    /// Kiri bar (logo Windows) terang/gelap x Sequoia/Tahoe:
+    /// Kiri bar (logo Windows) terang/gelap x Classic/Clear:
     /// `./build.sh test --release -- --ignored render_logo --nocapture`
     #[test]
     #[ignore]
@@ -1355,14 +1355,14 @@ mod startup_tests {
         let fonts = Fonts::new(&config).expect("font");
         let v = view(true);
         let cases = [
-            (true, false, "Sequoia gelap"),
-            (false, false, "Sequoia terang"),
-            (true, true, "Tahoe gelap"),
-            (false, true, "Tahoe terang"),
+            (true, false, "Classic gelap"),
+            (false, false, "Classic terang"),
+            (true, true, "Clear gelap"),
+            (false, true, "Clear terang"),
         ];
         let (w, h) = (300u32, 28u32);
         crate::testutil::render_png("wictop-logo-left.png", w, h * 4, |dc| unsafe {
-            for (i, (dark, tahoe, _)) in cases.iter().enumerate() {
+            for (i, (dark, clear, _)) in cases.iter().enumerate() {
                 let (bg, ink) = if *dark {
                     (Rgb(34, 36, 44), Rgb(245, 245, 245))
                 } else {
@@ -1371,11 +1371,11 @@ mod startup_tests {
                 let look = BarLook {
                     material: crate::theme::Material::Solid,
                     dark: *dark,
-                    fill: (bg, if *tahoe { 0.55 } else { 1.0 }),
+                    fill: (bg, if *clear { 0.55 } else { 1.0 }),
                     text: (ink, 1.0),
                     border: (Rgb(0, 0, 0), 0.0),
                     highlight: 0.2,
-                    capsule: *tahoe,
+                    capsule: *clear,
                 };
                 let slots = slots_for(&fonts, &config, &v, w as f32);
                 let frame = Frame {
@@ -1474,7 +1474,7 @@ mod startup_tests {
         );
     }
 
-    /// Ikon robot AI di bar (terang/gelap, tanpa dan dengan kapsul Tahoe), ke PNG.
+    /// Ikon robot AI di bar (terang/gelap, tanpa dan dengan kapsul Clear), ke PNG.
     /// `./build.sh test --release -- --ignored render_ai_icon --nocapture`
     #[test]
     #[ignore]
@@ -1485,7 +1485,7 @@ mod startup_tests {
         let cases = [(true, false), (false, false), (true, true), (false, true)];
         let (w, h) = (900u32, 28u32);
         crate::testutil::render_png("wictop-ai-icon.png", w, h * 4, |dc| unsafe {
-            for (i, (dark, tahoe)) in cases.iter().enumerate() {
+            for (i, (dark, clear)) in cases.iter().enumerate() {
                 let (bg, ink) = if *dark {
                     (Rgb(34, 36, 44), Rgb(245, 245, 245))
                 } else {
@@ -1494,11 +1494,11 @@ mod startup_tests {
                 let look = BarLook {
                     material: crate::theme::Material::Solid,
                     dark: *dark,
-                    fill: (bg, if *tahoe { 0.55 } else { 1.0 }),
+                    fill: (bg, if *clear { 0.55 } else { 1.0 }),
                     text: (ink, 1.0),
                     border: (Rgb(0, 0, 0), 0.0),
                     highlight: 0.2,
-                    capsule: *tahoe,
+                    capsule: *clear,
                 };
                 let slots = slots_for(&fonts, &config, &v, w as f32);
                 assert!(

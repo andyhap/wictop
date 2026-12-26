@@ -2,7 +2,7 @@
 
 Satu berkas native Rust (tanpa dependensi runtime, tanpa WebView, tanpa hak admin) yang memasang,
 memperbarui, dan mencopot wictop untuk **pengguna saat ini saja**. Kode di `installer/` (crate terpisah:
-`Cargo.toml` dan `Cargo.lock` sendiri; build wictop utama tidak berubah). Pemakaian pribadi; exe **tidak
+`Cargo.toml` dan `Cargo.lock` sendiri; build wictop utama tidak berubah). Exe **tidak
 ditandatangani**, jadi SmartScreen/Windows bisa memperingatkan ("Windows protected your PC" > More info > Run anyway).
 
 ## Membangun

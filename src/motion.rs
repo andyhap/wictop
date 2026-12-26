@@ -44,7 +44,7 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// Panel dan menu: Sequoia (pegas 96% -> 100%) atau Liquid Glass Tahoe/Golden Gate
+    /// Panel dan menu: Classic (pegas 96% -> 100%) atau gaya kaca Clear/Frosted
     /// (fade 80 ms, 98% -> 100% out-expo).
     pub fn panel(glass: GlassMaterial) -> Self {
         match glass {
@@ -85,7 +85,7 @@ impl Motion {
         }
     }
 
-    /// Pusat Kontrol Tahoe/Golden Gate: lahir 95% dan tumbuh ~100 ms; wadah memudar cepat (100 ms) karena
+    /// Pusat Kontrol Clear/Frosted: lahir 95% dan tumbuh ~100 ms; wadah memudar cepat (100 ms) karena
     /// ubinnya sendiri muncul berurutan (`widgets::stagger_plan`);
     /// tutup 220 ms menyusut ke 88%.
     pub fn control_center() -> Self {
@@ -263,7 +263,7 @@ mod tests {
         let s = Motion::panel(GlassMaterial::Classic);
         assert_eq!(s.scale_in.ms, 520);
         assert_eq!(s.fade_out.ms, 150);
-        let t = Motion::panel(GlassMaterial::Liquid);
+        let t = Motion::panel(GlassMaterial::Clear);
         assert_eq!(t, Motion::panel(GlassMaterial::Frosted));
         assert_eq!(t.scale_in.ms, 300);
         assert_eq!(t.fade_out.ms, 120);

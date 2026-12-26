@@ -109,10 +109,10 @@ impl Texts {
     pub fn new(version: &str, git: Option<&str>, date: Option<&str>) -> Self {
         Self {
             version: version_text(version),
-            description: "A light menu bar and Dynamic Island pill for Windows 11. Personal use.",
+            description: "A light menu bar and island pill for Windows 11.",
             build: build_text(git, date),
             author: update::AUTHOR,
-            footer: "Made for personal use · Built with Rust",
+            footer: "MIT License · Built with Rust",
         }
     }
 
@@ -129,8 +129,10 @@ impl Texts {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Btn {
-    /// Tombol utama kiri: Check for Updates / Open Release Page / Set Token (mode token: Save).
+    /// Tombol utama kiri: Check for Updates / Open Release Page / Install Update (mode token: Save).
     Action,
+    /// Hanya di mode biasa setelah galat yang bisa diatasi token (401, 404, batas laju).
+    SetToken,
     /// Hanya di mode token bila token tersimpan.
     Remove,
     /// Close (mode token: Cancel).
@@ -140,14 +142,19 @@ pub enum Btn {
 /// Mode dialog: biasa, atau memasukkan token (baris Updates menjadi kolom isian tersamar).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
-    Normal,
+    Normal { offer_token: bool },
     Token { saved: bool },
 }
 
 /// Persegi tombol (piksel logis) untuk mode ini, terpusat di lebar `W`.
 pub fn buttons(mode: Mode) -> Vec<(Btn, D2D_RECT_F)> {
     let specs: Vec<(Btn, f32)> = match mode {
-        Mode::Normal => vec![(Btn::Action, 156.0), (Btn::Close, 100.0)],
+        Mode::Normal { offer_token: false } => vec![(Btn::Action, 156.0), (Btn::Close, 100.0)],
+        Mode::Normal { offer_token: true } => vec![
+            (Btn::Action, 150.0),
+            (Btn::SetToken, 100.0),
+            (Btn::Close, 80.0),
+        ],
         Mode::Token { saved: true } => {
             vec![(Btn::Action, 96.0), (Btn::Remove, 96.0), (Btn::Close, 96.0)]
         }
@@ -176,7 +183,7 @@ pub fn button_rect(mode: Mode, b: Btn) -> Option<D2D_RECT_F> {
 /// Tombol utama aktif? Mode biasa: tidak saat "Checking…"; mode token: hanya bila ada isian.
 pub fn action_enabled(mode: Mode, update: &UpdateState, token_len: usize) -> bool {
     match mode {
-        Mode::Normal => update::button_enabled(update),
+        Mode::Normal { .. } => update::button_enabled(update),
         Mode::Token { .. } => token_len > 0,
     }
 }
@@ -184,7 +191,7 @@ pub fn action_enabled(mode: Mode, update: &UpdateState, token_len: usize) -> boo
 /// Label (tombol utama, tombol kanan).
 pub fn labels(mode: Mode, update: &UpdateState) -> (&'static str, &'static str) {
     match mode {
-        Mode::Normal => (update::button_label(update), "Close"),
+        Mode::Normal { .. } => (update::button_label(update), "Close"),
         Mode::Token { .. } => ("Save", "Cancel"),
     }
 }
@@ -467,13 +474,14 @@ fn draw(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> windows::core::Resu
         // Tombol: yang beraksen = Close (mode biasa) atau Save (mode token); sisanya netral.
         let (action_label, close_label) = labels(v.mode, v.update);
         let accent_btn = match v.mode {
-            Mode::Normal => Btn::Close,
+            Mode::Normal { .. } => Btn::Close,
             Mode::Token { .. } => Btn::Action,
         };
         let action_on = action_enabled(v.mode, v.update, v.token_len);
         for (b, r) in buttons(v.mode) {
             let label = match b {
                 Btn::Action => action_label,
+                Btn::SetToken => "Set Token",
                 Btn::Remove => "Remove",
                 Btn::Close => close_label,
             };
@@ -786,7 +794,9 @@ impl State {
                 saved: self.token_saved,
             }
         } else {
-            Mode::Normal
+            Mode::Normal {
+                offer_token: self.update.offers_token(),
+            }
         }
     }
 
@@ -840,21 +850,13 @@ impl State {
 
     fn on_action(&mut self, b: Btn) -> Outer {
         match (self.mode(), b) {
-            (Mode::Normal, Btn::Close) => Outer::Close,
-            (Mode::Normal, Btn::Action) => match self.update.click() {
-                update::Click::Check => {
-                    if cred::exists(cred::GITHUB_TARGET) {
-                        self.start_check()
-                    } else {
-                        self.update = UpdateState::Failed(update::CheckError::NoToken);
-                        self.enter_token();
-                        Outer::None
-                    }
-                }
-                update::Click::SetToken => {
-                    self.enter_token();
-                    Outer::None
-                }
+            (Mode::Normal { .. }, Btn::Close) => Outer::Close,
+            (Mode::Normal { .. }, Btn::SetToken) => {
+                self.enter_token();
+                Outer::None
+            }
+            (Mode::Normal { .. }, Btn::Action) => match self.update.click() {
+                update::Click::Check => self.start_check(),
                 update::Click::Install(asset) => {
                     self.update = UpdateState::Downloading;
                     self.gen = update::next_generation();
@@ -879,7 +881,7 @@ impl State {
                 self.paint();
                 Outer::None
             }
-            (Mode::Normal, Btn::Remove) => Outer::None,
+            (Mode::Normal { .. }, Btn::Remove) | (Mode::Token { .. }, Btn::SetToken) => Outer::None,
         }
     }
 
@@ -1190,6 +1192,9 @@ mod tests {
     use super::*;
     use crate::update::CheckError;
 
+    const NORMAL: Mode = Mode::Normal { offer_token: false };
+    const OFFER: Mode = Mode::Normal { offer_token: true };
+
     #[test]
     fn version_and_build_text() {
         assert_eq!(version_text("0.1.0"), "Version 0.1.0");
@@ -1213,7 +1218,8 @@ mod tests {
     #[test]
     fn buttons_are_centered_apart_and_hit_testable() {
         for mode in [
-            Mode::Normal,
+            NORMAL,
+            OFFER,
             Mode::Token { saved: false },
             Mode::Token { saved: true },
         ] {
@@ -1241,17 +1247,17 @@ mod tests {
             );
         }
         // Tombol utama nonaktif tidak bisa disentuh; Close tetap.
-        let a = button_rect(Mode::Normal, Btn::Action).unwrap();
+        let a = button_rect(NORMAL, Btn::Action).unwrap();
         assert_eq!(
-            hit(Mode::Normal, false, (a.left + a.right) / 2.0, a.top + 2.0),
+            hit(NORMAL, false, (a.left + a.right) / 2.0, a.top + 2.0),
             None
         );
-        let c = button_rect(Mode::Normal, Btn::Close).unwrap();
+        let c = button_rect(NORMAL, Btn::Close).unwrap();
         assert_eq!(
-            hit(Mode::Normal, false, (c.left + c.right) / 2.0, c.top + 2.0),
+            hit(NORMAL, false, (c.left + c.right) / 2.0, c.top + 2.0),
             Some(Btn::Close)
         );
-        assert!(button_rect(Mode::Normal, Btn::Remove).is_none());
+        assert!(button_rect(NORMAL, Btn::Remove).is_none());
     }
 
     /// Tata letak vertikal harus muat di jendela (dicek saat kompilasi).
@@ -1263,8 +1269,8 @@ mod tests {
     #[test]
     fn button_state_follows_update_and_token_mode() {
         let checking = UpdateState::Checking;
-        assert!(!action_enabled(Mode::Normal, &checking, 0));
-        assert!(action_enabled(Mode::Normal, &UpdateState::UpToDate, 0));
+        assert!(!action_enabled(NORMAL, &checking, 0));
+        assert!(action_enabled(NORMAL, &UpdateState::UpToDate, 0));
         assert!(!action_enabled(
             Mode::Token { saved: false },
             &UpdateState::NotChecked,
@@ -1276,12 +1282,12 @@ mod tests {
             3
         ));
         assert_eq!(
-            labels(Mode::Normal, &UpdateState::NotChecked),
+            labels(NORMAL, &UpdateState::NotChecked),
             ("Check for Updates", "Close")
         );
         assert_eq!(
             labels(
-                Mode::Normal,
+                NORMAL,
                 &UpdateState::Available {
                     version: "1.0.0".into(),
                     url: String::new(),
@@ -1299,21 +1305,21 @@ mod tests {
                 sha256: None,
             }),
         };
-        assert_eq!(
-            labels(Mode::Normal, &with_asset),
-            ("Install Update", "Close")
-        );
+        assert_eq!(labels(NORMAL, &with_asset), ("Install Update", "Close"));
         for busy in [UpdateState::Downloading, UpdateState::Installing] {
-            assert!(!action_enabled(Mode::Normal, &busy, 0));
+            assert!(!action_enabled(NORMAL, &busy, 0));
         }
         assert_eq!(
             labels(Mode::Token { saved: true }, &checking),
             ("Save", "Cancel")
         );
+        // Galat token: tombol utama tetap cek ulang; "Set Token" hanya tombol sampingan.
         assert_eq!(
-            labels(Mode::Normal, &UpdateState::Failed(CheckError::Unauthorized)).0,
-            "Set Token"
+            labels(OFFER, &UpdateState::Failed(CheckError::Unauthorized)).0,
+            "Check for Updates"
         );
+        assert!(button_rect(OFFER, Btn::SetToken).is_some());
+        assert!(button_rect(NORMAL, Btn::SetToken).is_none());
     }
 
     #[test]
@@ -1335,9 +1341,9 @@ mod tests {
 
     fn render_states() -> Vec<(&'static str, UpdateState, Mode, usize)> {
         vec![
-            ("notchecked", UpdateState::NotChecked, Mode::Normal, 0),
-            ("checking", UpdateState::Checking, Mode::Normal, 0),
-            ("uptodate", UpdateState::UpToDate, Mode::Normal, 0),
+            ("notchecked", UpdateState::NotChecked, NORMAL, 0),
+            ("checking", UpdateState::Checking, NORMAL, 0),
+            ("uptodate", UpdateState::UpToDate, NORMAL, 0),
             (
                 "available",
                 UpdateState::Available {
@@ -1345,7 +1351,7 @@ mod tests {
                     url: "https://github.com/andyhap/wictop/releases/tag/v0.2.0".into(),
                     asset: None,
                 },
-                Mode::Normal,
+                NORMAL,
                 0,
             ),
             (
@@ -1359,20 +1365,20 @@ mod tests {
                         sha256: None,
                     }),
                 },
-                Mode::Normal,
+                NORMAL,
                 0,
             ),
-            ("downloading", UpdateState::Downloading, Mode::Normal, 0),
-            ("installing", UpdateState::Installing, Mode::Normal, 0),
+            ("downloading", UpdateState::Downloading, NORMAL, 0),
+            ("installing", UpdateState::Installing, NORMAL, 0),
             (
                 "error",
                 UpdateState::Failed(CheckError::Unauthorized),
-                Mode::Normal,
+                OFFER,
                 0,
             ),
             (
                 "token-empty",
-                UpdateState::Failed(CheckError::NoToken),
+                UpdateState::NotChecked,
                 Mode::Token { saved: false },
                 0,
             ),

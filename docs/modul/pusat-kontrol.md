@@ -1,6 +1,6 @@
 # Pusat Kontrol (`src/bar/cc_layout.rs`, `src/bar/panels.rs`, `src/system/airplane.rs`)
 
-**Tujuan.** Panel Pusat Kontrol dengan dua rupa: Sequoia (tata letak tetap) dan Tahoe/Golden Gate (tata
+**Tujuan.** Panel Pusat Kontrol dengan dua rupa: Classic (tata letak tetap) dan Clear/Frosted (tata
 letak yang bisa disunting lewat **Edit Controls**).
 
 ## Model (`cc_layout.rs`, murni)
@@ -17,7 +17,7 @@ letak yang bisa disunting lewat **Edit Controls**).
 
 ## Tombol "Windows Controls"
 
-Di baris bawah panel Tahoe/Golden Gate, di samping "Edit Controls", ada kapsul "Windows Controls" (cadangan
+Di baris bawah panel Clear/Frosted, di samping "Edit Controls", ada kapsul "Windows Controls" (cadangan
 bila Control Center buatan kita bermasalah). Klik menutup panel lalu membuka Quick Settings bawaan Windows
 lewat `system::open_quick_settings()` (Win+A), fungsi yang sama dengan menu klik kanan Control Center.
 Tata letak keduanya: `widgets::cc_edit_buttons` (murni, teruji: tak tumpang tindih, dalam panel, grup

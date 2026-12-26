@@ -1,20 +1,26 @@
 # wictop
 
-Menu bar dan notch/pill ringan untuk Windows 11, gaya macOS, ditulis dengan Rust, Win32,
+Menu bar dan notch/island ringan untuk Windows 11, terinspirasi tampilan macOS. Ditulis dengan Rust, Win32,
 Direct2D, dan DirectComposition (tanpa WebView). Satu proses kecil: bar di tepi atas yang mereservasi ruang
-sebagai AppBar, dengan notch ala Dynamic Island di tengahnya.
+sebagai AppBar, dengan notch/island di tengahnya.
 
 ## Fitur utama
 
 - Menu bar: logo, nama aplikasi aktif, judul menu aplikasi, bahasa input, volume, baterai, Wi-Fi, jam.
 - Notch/island: musik (SMTC), HUD, notifikasi, panel dengan tab Timer, Clipboard, Shelf, System, lirik.
-- Tiga gaya kaca: Sequoia, Tahoe (Liquid Glass), Golden Gate.
+- Tiga gaya kaca: Classic, Clear, Frosted.
 - Panel status: Wi-Fi, Bluetooth, Pusat Kontrol (bisa disunting), Cuaca, Pusat Notifikasi, Suara, Baterai, Focus.
 - Settings bawaan (jendela Direct2D) dengan penerapan langsung.
 
+## Pasang
+
+Unduh `wictop-setup.exe` dari [GitHub Releases](https://github.com/andyhap/wictop/releases) lalu jalankan.
+Pemasang tidak ditandatangani, jadi SmartScreen bisa memperingatkan: pilih **More info** > **Run anyway**.
+Pemasangan hanya untuk pengguna saat ini, tanpa hak admin ([docs/installer.md](docs/installer.md)).
+
 ## Persyaratan
 
-Windows 11 (x64). Build dari WSL/Linux memakai nix (lihat `build.sh`); di Windows cukup rustup
+Windows 11 (x64). Untuk membangun sendiri: dari WSL/Linux memakai nix (lihat `build.sh`); di Windows cukup rustup
 (target `x86_64-pc-windows-gnu`; MSVC belum didukung).
 
 ## Build dan jalankan
@@ -24,7 +30,7 @@ Windows 11 (x64). Build dari WSL/Linux memakai nix (lihat `build.sh`); di Window
     ./build.sh test --release
     cargo build --release                             # native di Windows (target gnu)
 
-Salin `wictop.exe` ke folder tetap lalu jalankan. Perintah:
+Tanpa pemasang: salin `wictop.exe` ke folder tetap lalu jalankan. Perintah:
 
     wictop                    # mulai
     wictop --quit             # minta instance yang jalan menutup diri
@@ -42,7 +48,7 @@ kunci opsional; perubahan dari Settings berlaku langsung, perubahan manual lewat
 height = 30
 
 [appearance]
-look = "tahoe"      # "sequoia" | "tahoe" | "golden_gate"
+look = "clear"      # "classic" | "clear" | "frosted"
 
 [pill]
 style = "island"    # "notch" | "island" | "notification"
@@ -64,6 +70,8 @@ Indeks: [docs/README.md](docs/README.md). Panduan fitur: [docs/fitur.md](docs/fi
 [docs/arsitektur.md](docs/arsitektur.md). Pengembangan: [docs/pengembangan.md](docs/pengembangan.md). Batas yang diketahui:
 [docs/batasan.md](docs/batasan.md).
 
-## Lisensi dan asal kode
+## Lisensi
 
-Proyek pribadi; kode dan exe tidak didistribusikan. Kodenya ditulis sendiri.
+MIT, lihat [LICENSE](LICENSE).
+
+Tidak berafiliasi dengan Apple Inc. macOS adalah merek dagang Apple Inc.

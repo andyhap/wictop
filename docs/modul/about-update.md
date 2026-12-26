@@ -10,8 +10,8 @@ periksa, jalankan pemasang), `src/secret.rs` (penampung token), `src/system/cred
   nama komputer), dan **Updates** (status).
 - Status: `Not checked` -> `Checking…` -> `Up to date` / `Version X.Y.Z available` / galat singkat. Tombol kiri:
   `Check for Updates`; bila ada versi baru: **`Install Update`** (lihat "Pasang pembaruan") atau, bila tidak bisa
-  dipasang dari sini, `Open Release Page` (membuka `html_url` rilis; hanya `https://github.com/…`); bila token
-  ditolak/belum ada menjadi `Set Token`. Tombol nonaktif (redup, `tokens::disabled`) selama `Checking…`,
+  dipasang dari sini, `Open Release Page` (membuka `html_url` rilis; hanya `https://github.com/…`). Setelah
+  galat 401, 404, atau batas laju (403/429) muncul tombol sampingan `Set Token`. Tombol nonaktif (redup, `tokens::disabled`) selama `Checking…`,
   `Downloading…` dan `Installing…`.
 - Cek hanya saat tombol diklik. Tidak ada polling latar dan wictop tidak pernah menulis ke exe-nya sendiri.
 
@@ -31,17 +31,17 @@ Pemasang menutup wictop (`wictop.exe --quit`), menimpa exe (yang lama disimpan s
 dengan kode bukan 0 dan wictop masih hidup, status menjadi `Couldn't run the installer` (log pemasang:
 `%TEMP%\wictop-setup.log`). Saat start wictop menghapus `%TEMP%\wictop-update`.
 
-Unduhan: `GET /repos/andyhap/wictop/releases/assets/{id}` ke `api.github.com` dengan token dan `Accept:
-application/octet-stream`. GitHub menjawab 302 ke CDN bertanda tangan; redirect TIDAK diikuti otomatis. `Location`
+Unduhan: `GET /repos/andyhap/wictop/releases/assets/{id}` ke `api.github.com` dengan `Accept:
+application/octet-stream` (token ikut hanya bila tersimpan). GitHub menjawab 302 ke CDN bertanda tangan; redirect TIDAK diikuti otomatis. `Location`
 dibaca, harus `https://<sub>.githubusercontent.com/...` (tanpa port/userinfo/fragmen/spasi, maksimal 4096 karakter), lalu
 diminta lagi TANPA token. Isi dibatasi sebesar ukuran aset (maksimal 64 MB).
 
 Pemeriksaan sebelum dijalankan: ukuran persis sama dengan `size` rilis, berawalan `MZ`, dan SHA-256 sama dengan
 `digest` rilis bila ada (aset lama tanpa `digest` hanya diperiksa ukuran dan `MZ`; `digest` yang cacat membuat aset
 ditolak). SHA-256 diimplementasi sendiri (teruji dengan vektor standar). Galat: `Download failed`,
-`Download didn't verify`, `Couldn't run the installer`, plus galat jaringan/token yang sudah ada.
+`Download didn't verify`, `Couldn't run the installer`, plus galat jaringan/HTTP di bawah.
 
-Batas yang disengaja: pemasang tidak ditandatangani (kepercayaan = HTTPS ke GitHub + token pengguna); tidak ada
+Batas yang disengaja: pemasang tidak ditandatangani (kepercayaan = HTTPS ke GitHub); tidak ada
 rollback otomatis selain `wictop-prev.exe`; tidak ada pembaruan otomatis di latar.
 - Jaringan di thread sementara (`wictop-update-check`); hasil dititipkan di `RESULT` lalu `PostMessage`
   (`WM_UPDATE_DONE`) ke jendela About. Tiap cek punya nomor generasi: hasil generasi lama, atau hasil yang datang
@@ -49,9 +49,10 @@ rollback otomatis selain `wictop-prev.exe`; tidak ada pembaruan otomatis di lata
 
 ## Permintaan
 
-`GET https://api.github.com/repos/andyhap/wictop/releases/latest` dengan `Authorization: Bearer <token>`,
+`GET https://api.github.com/repos/andyhap/wictop/releases/latest` dengan
 `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: wictop/<versi>` (tanpa nama,
 email, path, atau mesin). Timeout 5/5/10/10 dtk (resolve/connect/kirim/terima), isi maksimal 256 KB.
+`Authorization: Bearer <token>` ditambahkan hanya bila ada token tersimpan; tanpa token permintaan tetap jalan.
 `tag_name` (awalan `v` dibuang, `major.minor.patch`, bagian yang hilang dianggap 0) dibandingkan dengan
 `CARGO_PKG_VERSION`; "available" hanya bila remote **lebih baru**. Endpoint `latest` sudah mengabaikan draft dan
 pra-rilis. JSON dibaca dengan pemindai kecil yang hanya menghitung kunci tingkat-atas (`author.html_url` tidak
@@ -61,9 +62,8 @@ tertukar dengan `html_url` rilis).
 
 | Kondisi | Teks |
 |---|---|
-| tanpa token | `Add a GitHub token` (langsung membuka isian token) |
 | HTTP 401 | `Token rejected or expired` |
-| HTTP 403 / 429 | `Access denied` |
+| HTTP 403 / 429 | `Access denied or rate limited` |
 | HTTP 404 | `No release found (or no access)` |
 | jaringan/TLS/timeout | `Couldn't reach GitHub` |
 | JSON/tag/URL tak terduga, status lain | `Unexpected response` |
@@ -71,9 +71,9 @@ tertukar dengan `html_url` rilis).
 
 Token, header, dan isi respons mentah tidak pernah ditampilkan atau dicatat.
 
-## Token dan keamanan
+## Token (opsional) dan keamanan
 
-- Disimpan di Windows Credential Manager: `CRED_TYPE_GENERIC`, target `wictop/github-token`,
+- Token tidak wajib. Bila ada, disimpan di Windows Credential Manager: `CRED_TYPE_GENERIC`, target `wictop/github-token`,
   `CRED_PERSIST_LOCAL_MACHINE`. Tidak pernah ke `config.toml`, log, atau `crash.log`.
 - Isian token ada di About: baris Updates berubah menjadi kolom tersamar (hanya titik). Ctrl+V menempel dari
   clipboard (hanya karakter ASCII tercetak; spasi dan baris baru dibuang). Tombol `Save` (Enter) menyimpan lalu

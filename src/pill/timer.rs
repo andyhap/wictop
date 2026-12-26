@@ -1,4 +1,4 @@
-//! Tab Timer independen di pill (spesifikasi 4.5).
+//! Tab Timer independen di pill.
 //! Logika murni (waktu diberikan pemanggil); tidak ada timer Win32 saat berhenti/dijeda.
 
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
@@ -95,7 +95,7 @@ impl Timer {
         (self.remaining_ms(now_ms) as f32 / total as f32).clamp(0.0, 1.0)
     }
 
-    /// Tombol "-1 min" nonaktif bila sisa di bawah 61 detik (spesifikasi 4.5).
+    /// Tombol "-1 min" nonaktif bila sisa di bawah 61 detik.
     pub fn can_sub_minute(&self, now_ms: u64) -> bool {
         self.remaining_ms(now_ms) >= 61_000
     }

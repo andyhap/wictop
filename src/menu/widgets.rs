@@ -30,7 +30,7 @@ use crate::ui_util::{push_opacity_in, rect, rounded_clamped as rounded};
 
 const WHITE_RGB: Rgb = Rgb(255, 255, 255);
 
-/// Ukuran standar widget (piksel logis, Sequoia).
+/// Ukuran standar widget (piksel logis, Classic).
 pub const TITLE_H: f32 = 20.0;
 pub const SUBTITLE_H: f32 = 18.0;
 pub const SEPARATOR_H: f32 = 10.0;
@@ -50,7 +50,7 @@ pub const CC_SLIDER_TILE_H: f32 = 64.0;
 pub const CC_MEDIA_TILE_H: f32 = 64.0;
 pub const CC_BOTTOM_H: f32 = 40.0;
 pub const CC_CARD_PAIR_H: f32 = 64.0;
-/// Kisi Pusat Kontrol Tahoe/Golden Gate: 2 kolom 138, baris 62, jarak 14.
+/// Kisi Pusat Kontrol Clear/Frosted: 2 kolom 138, baris 62, jarak 14.
 pub const CC_GRID_COL: f32 = 138.0;
 pub const CC_GRID_ROW: f32 = 62.0;
 pub const CC_GRID_GAP: f32 = 14.0;
@@ -82,7 +82,7 @@ pub(crate) fn cc_edit_buttons(width: f32, has_side: bool) -> ((f32, f32), Option
 pub const BACK_HEADER_H: f32 = 28.0;
 pub const WEATHER_HEADER_H: f32 = 78.0;
 pub const WEATHER_HOURLY_H: f32 = 86.0;
-/// Kartu notifikasi (nilai Sequoia): tinggi minimum 55, ikon 34 di x 13, teks di x 57,
+/// Kartu notifikasi: tinggi minimum 55, ikon 34 di x 13, teks di x 57,
 /// padding atas 11, baris judul 17, baris isi 16.
 pub const NOTIF_CARD_H: f32 = 55.0;
 const NOTIF_ICON: f32 = 34.0;
@@ -390,7 +390,7 @@ unsafe fn fill_art(dc: &ID2D1DeviceContext, art: &ArtPixels, r: D2D_RECT_F, radi
     })
 }
 
-/// Isi Now Playing untuk kisi Tahoe.
+/// Isi Now Playing untuk kisi Clear.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CcMedia {
     pub title: String,
@@ -457,7 +457,7 @@ pub enum Widget {
     },
     /// Baris aksi yang bisa diklik (mis. "Battery Settings…", "Sound Settings…").
     ActionRow { id: u32, label: String, height: f32 },
-    /// Baris atas Pusat Kontrol Sequoia: ubin konektivitas kiri (150x140) + Focus (65) + 2 ubin kecil.
+    /// Baris atas Pusat Kontrol Classic: ubin konektivitas kiri (150x140) + Focus (65) + 2 ubin kecil.
     CcTopRow {
         conn: Box<[CcConnRow; 3]>,
         focus_id: u32,
@@ -496,7 +496,7 @@ pub enum Widget {
     },
     /// Baris bawah Pusat Kontrol: tombol edit 40x40 + tombol Screenshot.
     CcBottomRow { edit_id: u32, shot_id: u32 },
-    /// Kisi Pusat Kontrol Tahoe/Golden Gate: kapsul Wi-Fi / Bluetooth / AirDrop di kiri, Now Playing
+    /// Kisi Pusat Kontrol Clear/Frosted: kapsul konektivitas (Wi-Fi, Bluetooth, dst.) di kiri, Now Playing
     /// persegi di kanan atas, dua tombol bulat di baris 3 kanan dan baris 4 kiri, kapsul Focus.
     CcGrid {
         /// Tiga kapsul kiri lalu kapsul keempat (slot Focus).
@@ -532,12 +532,12 @@ pub enum Widget {
         side_id: u32,
         side_label: String,
     },
-    /// Sepasang kartu aksi berdampingan (mis. Dark Mode & Night Shift di halaman Display).
+    /// Sepasang kartu aksi berdampingan (mis. Dark Mode & Night Light di halaman Display).
     CcCardPair {
         left: CcSmallTile,
         right: CcSmallTile,
     },
-    /// Header panel Cuaca (spesifikasi 3.12, tinggi 78): kota, ikon kondisi, suhu besar 34 pt, H/L.
+    /// Header panel Cuaca (tinggi 78): kota, ikon kondisi, suhu besar 34 pt, H/L.
     WeatherHeader {
         city: String,
         temp: String,
@@ -548,7 +548,7 @@ pub enum Widget {
         /// != 0: nama kota (dengan ikon pin) bisa diklik untuk mengganti lokasi.
         loc_id: u32,
     },
-    /// 5 kolom prakiraan per jam panel Cuaca (spesifikasi 3.12, tinggi 86).
+    /// 5 kolom prakiraan per jam panel Cuaca (tinggi 86).
     WeatherHourly { hours: Vec<WeatherHourCell> },
     /// Kartu notifikasi di Notification Center (tinggi 55 + gap 8; tumpukan > 1 menampilkan bayangan bawah).
     NotifCard {
@@ -782,7 +782,7 @@ pub fn cc_slider_track(width: f32, margin: f32, has_action: bool) -> (f32, f32) 
     (left, right.max(left + 40.0))
 }
 
-/// Sel kisi Tahoe (x, y, w, h; relatif ke kartu, y dari atas widget).
+/// Sel kisi Clear (x, y, w, h; relatif ke kartu, y dari atas widget).
 pub struct GridCells {
     /// Tiga kapsul kiri lalu kapsul keempat (slot Focus).
     pub caps: [[f32; 4]; 4],
@@ -837,7 +837,7 @@ pub fn grid_cells(margin: f32, media: bool) -> GridCells {
 }
 
 /// Posisi tombol putar/berikutnya di sel Now Playing (pusat x, pusat y; relatif kartu).
-/// Pusat tombol (sebelumnya, putar/jeda, berikutnya) di ubin Now Playing kisi Tahoe.
+/// Pusat tombol (sebelumnya, putar/jeda, berikutnya) di ubin Now Playing kisi Clear.
 fn grid_media_buttons(media: [f32; 4]) -> [(f32, f32); 3] {
     let cy = media[1] + media[3] - 26.0;
     let cx = media[0] + media[2] / 2.0;
@@ -1232,7 +1232,7 @@ pub fn hit(
             if ly > NOTIF_CARD_H || x < spec.margin || x > spec.width - spec.margin {
                 return None;
             }
-            // Tombol tutup macOS: lingkaran di sudut kiri atas kartu (tampil saat disorot).
+            // Tombol tutup: lingkaran di sudut kiri atas kartu (tampil saat disorot).
             let (cx, cy) = notif_close_center(spec.margin);
             if *close_id != 0 && (x - cx).hypot(ly - cy) <= 11.0 {
                 return Some((i, Hit::Click(*close_id)));
@@ -1767,9 +1767,9 @@ pub struct PanelCard<'a> {
     pub scale: f32,
 }
 
-/// Gambar kartu panel: lapisan warna, widget, tepi ganda Sequoia (luar gelap + dalam terang).
-/// Pusat Kontrol Tahoe/Golden Gate: halaman yang hanya berisi ubin digambar sebagai modul kaca
-/// terpisah tanpa wadah (seperti macOS 26/27). Halaman detail tetap memakai kartu biasa.
+/// Gambar kartu panel: lapisan warna, widget, tepi ganda Classic (luar gelap + dalam terang).
+/// Pusat Kontrol Clear/Frosted: halaman yang hanya berisi ubin digambar sebagai modul kaca
+/// terpisah tanpa wadah. Halaman detail tetap memakai kartu biasa.
 pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
     look.floating
         && !spec.widgets.is_empty()
@@ -1814,7 +1814,7 @@ struct TileGlass {
     fx: (f32, f32, f32),
     /// Gelap/terang sistem (teks modul selalu putih, tapi tint mengikuti tema).
     dark: bool,
-    golden: bool,
+    frosted: bool,
     scale: f32,
     /// Pusat Notifikasi: tint kaca yang lebih bening dan teks mengikuti tema (bukan putih).
     notif: bool,
@@ -1859,7 +1859,7 @@ thread_local! {
 }
 
 thread_local! {
-    /// Panel yang sedang digambar adalah Pusat Notifikasi (untuk tint kartu non-kaca Sequoia).
+    /// Panel yang sedang digambar adalah Pusat Notifikasi (untuk tint kartu non-kaca Classic).
     static NOTIF_PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -1868,10 +1868,10 @@ pub fn take_pieces() -> Vec<[f32; 6]> {
     TILE_GLASS.with(|t| t.borrow_mut().take().map(|g| g.pieces).unwrap_or_default())
 }
 
-/// Radius modul kaca: Tahoe kapsul sampai 24; Golden Gate lebih kecil (14 untuk ubin lebar,
+/// Radius modul kaca: Clear kapsul sampai 24; Frosted lebih kecil (14 untuk ubin lebar,
 /// 20 untuk ubin tinggi, selain itu kapsul sampai 16).
-fn tile_radius(w: f32, h: f32, golden: bool) -> f32 {
-    if !golden {
+fn tile_radius(w: f32, h: f32, frosted: bool) -> f32 {
+    if !frosted {
         (h / 2.0).min(24.0)
     } else if w > 200.0 {
         14.0
@@ -1882,7 +1882,7 @@ fn tile_radius(w: f32, h: f32, golden: bool) -> f32 {
     }
 }
 
-/// Warna untuk halaman modul: teks & simbol putih di atas kaca (Tahoe).
+/// Warna untuk halaman modul: teks & simbol putih di atas kaca.
 fn floating_look(look: &PanelLook, notif: bool) -> PanelLook {
     if notif {
         return *look;
@@ -1913,7 +1913,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
             pieces: Vec::new(),
             fx: (0.0, 0.0, 1.0),
             dark: c.look.dark,
-            golden: c.look.glass == GlassMaterial::Frosted,
+            frosted: c.look.glass == GlassMaterial::Frosted,
             scale: c.scale,
             notif,
         })
@@ -2406,14 +2406,14 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let fcx = right_x + 25.0;
                     let fcy = y + focus_h / 2.0;
                     let purple = Rgb(125, 92, 245);
-                    let liquid = look.glass != GlassMaterial::Classic;
-                    pen.set(match (*focus_active, liquid) {
+                    let glass = look.glass != GlassMaterial::Classic;
+                    pen.set(match (*focus_active, glass) {
                         (false, _) => inactive_circle,
                         (true, false) => (purple, 1.0),
                         (true, true) => (WHITE_RGB, 0.97),
                     });
                     pen.circle(fcx, fcy, 15.0);
-                    pen.set(match (*focus_active, liquid) {
+                    pen.set(match (*focus_active, glass) {
                         (true, true) => (purple, 1.0),
                         (a, _) => circle_glyph(a, look),
                     });
@@ -2551,7 +2551,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let mid_y = y + 44.0;
                     let shown = if *muted || !*enabled { 0.0 } else { *value };
                     if look.glass == GlassMaterial::Classic {
-                        // Sequoia: kapsul tebal 22 pt mulai dari kolom ikon, simbol di dalamnya.
+                        // Classic: kapsul tebal 22 pt mulai dari kolom ikon, simbol di dalamnya.
                         draw_slider_track(
                             dc,
                             &pen,
@@ -2641,7 +2641,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     if !has_cover {
                         dc.FillRoundedRectangle(&art, &pen.brush);
                     }
-                    // Garis tipis: sampul terang tetap terlihat di ubin terang (Sequoia light).
+                    // Garis tipis: sampul terang tetap terlihat di ubin terang (Classic light).
                     pen.set(if look.dark {
                         (WHITE_RGB, 0.12)
                     } else {
@@ -3707,7 +3707,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
             return Ok(());
         }
         if look.glass != GlassMaterial::Classic {
-            // Tahoe / Golden Gate: tepi kaca "regular" (garis gelap tipis + kilau spekular).
+            // Clear / Frosted: tepi kaca "regular" (garis gelap tipis + kilau spekular).
             return super::draw::draw_glass_rim(
                 dc,
                 rect(x0, y0, w, c.view),
@@ -3719,7 +3719,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 1.0,
             );
         }
-        // Tepi ganda Sequoia: luar gelap + dalam terang tipis (1 px fisik).
+        // Tepi ganda Classic: luar gelap + dalam terang tipis (1 px fisik).
         let px = 1.0 / c.scale;
         if look.border_inner.1 > 0.0 {
             pen.set(look.border_inner);
@@ -3759,7 +3759,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
     Ok(())
 }
 
-/// Lingkaran tombol: Sequoia aktif = biru aksen + simbol putih; Tahoe/Golden Gate aktif = putih 97%
+/// Lingkaran tombol: Classic aktif = biru aksen + simbol putih; Clear/Frosted aktif = putih 97%
 /// + simbol biru; tidak aktif = lingkaran redup + simbol warna teks.
 fn circle_fill(active: bool, look: &PanelLook, inactive: (Rgb, f32)) -> (Rgb, f32) {
     match (active, look.glass) {
@@ -3777,8 +3777,8 @@ fn circle_glyph(active: bool, look: &PanelLook) -> (Rgb, f32) {
     }
 }
 
-/// Slider per tema: Sequoia = kapsul tebal (tinggi = diameter kenop) dengan isi putih
-/// dan kenop putih di ujung isi; Tahoe/Golden Gate = garis tipis 4 pt, isi putih, tanpa kenop.
+/// Slider per tema: Classic = kapsul tebal (tinggi = diameter kenop) dengan isi putih
+/// dan kenop putih di ujung isi; Clear/Frosted = garis tipis 4 pt, isi putih, tanpa kenop.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_slider_track(
     dc: &ID2D1DeviceContext,
@@ -3803,10 +3803,10 @@ unsafe fn draw_slider_track(
             (Rgb(0xE8, 0xE8, 0xE8), 1.0)
         });
         dc.FillRoundedRectangle(&rounded(rect(left, top, track_w, 2.0 * r), r), &pen.brush);
-        // Tahoe (Liquid): kenop kapsul putih 20x16 berbayang yang selalu tampak, sehingga nilai
+        // Clear: kenop kapsul putih 20x16 berbayang yang selalu tampak, sehingga nilai
         // tetap terbaca walau trilho terang dan isi putih nyaris sewarna (mode terang).
-        // Golden Gate (Frosted): kenop hanya tampil saat disorot; sorotan belum ada.
-        let knob = look.glass == GlassMaterial::Liquid;
+        // Frosted tidak menampilkan kenop (kenop saat disorot belum ada).
+        let knob = look.glass == GlassMaterial::Clear;
         let (kw, kh) = (20.0_f32, 16.0_f32);
         let kx = if knob {
             left + kw / 2.0 + v * (track_w - kw).max(0.0)
@@ -4009,7 +4009,7 @@ unsafe fn draw_tile_impl(
     let glass = TILE_GLASS.with(|t| {
         t.borrow_mut().as_mut().map(|g| {
             let (w, h) = (r.right - r.left, r.bottom - r.top);
-            let radius = radius.unwrap_or_else(|| tile_radius(w, h, g.golden));
+            let radius = radius.unwrap_or_else(|| tile_radius(w, h, g.frosted));
             let p = piece.unwrap_or(r);
             let (dx, dy, a) = g.fx;
             g.pieces.push([
@@ -4024,15 +4024,15 @@ unsafe fn draw_tile_impl(
                 },
                 a * k,
             ]);
-            (radius, g.dark, g.scale, g.notif, g.golden)
+            (radius, g.dark, g.scale, g.notif, g.frosted)
         })
     });
-    if let Some((radius, dark, scale, notif, golden)) = glass {
-        // Tahoe: kaca jernih, tint tipis agar latar terlihat tembus. Golden Gate: kaca susu, tint
+    if let Some((radius, dark, scale, notif, frosted)) = glass {
+        // Clear: kaca jernih, tint tipis agar latar terlihat tembus. Frosted: kaca susu, tint
         // pekat dan lebih terang, ditambah kerudung putih tipis. Kartu Pusat Notifikasi lebih bening
         // daripada ubin Pusat Kontrol di kedua gaya.
         let rr = rounded(r, radius);
-        let base = match (notif, golden, dark) {
+        let base = match (notif, frosted, dark) {
             (true, false, true) => (Rgb(26, 26, 28), 0.38),
             (true, false, false) => (Rgb(250, 250, 252), 0.50),
             (true, true, true) => (Rgb(62, 60, 60), 0.74),
@@ -4044,7 +4044,7 @@ unsafe fn draw_tile_impl(
         };
         pen.set((base.0, base.1 * k));
         dc.FillRoundedRectangle(&rr, &pen.brush);
-        let veil = match (golden, dark) {
+        let veil = match (frosted, dark) {
             (true, true) => 0.07,
             (true, false) => 0.10,
             (false, true) => 0.03,
@@ -4061,10 +4061,10 @@ unsafe fn draw_tile_impl(
             pen.set((Rgb(0, 0, 0), 0.14 * press));
             dc.FillRoundedRectangle(&rr, &pen.brush);
         }
-        let rim = if golden {
-            super::liquid::Strength::GOLDEN_GATE.rim
+        let rim = if frosted {
+            super::glass::Strength::FROSTED.rim
         } else {
-            super::liquid::Strength::TAHOE.rim
+            super::glass::Strength::CLEAR.rim
         };
         let _ = super::draw::draw_glass_rim(
             dc,
@@ -4081,7 +4081,7 @@ unsafe fn draw_tile_impl(
     let fill = if hovered {
         look.hover
     } else if look.dark && NOTIF_PANEL.with(|n| n.get()) {
-        // Kartu Pusat Notifikasi Sequoia gelap: (0.13, 0.13, 0.14) 68%.
+        // Kartu Pusat Notifikasi Classic gelap: (0.13, 0.13, 0.14) 68%.
         (Rgb(33, 33, 36), 0.68)
     } else if look.dark {
         (Rgb(255, 255, 255), 0.08)
@@ -4129,8 +4129,7 @@ unsafe fn draw_small_tile(
         rect(cx - 10.0, cy - 10.0, 20.0, 20.0),
     );
     pen.set(look.text);
-    // Label dua kata ("Stage Manager", "Screen Mirroring") dipecah dua baris seperti macOS,
-    // bukan dipotong "Stage Ma…". Tiap baris di rect sendiri: DirectWrite membuang baris yang
+    // Label dua kata (mis. "Dark Mode") dipecah dua baris, bukan dipotong "Dark Mo…". Tiap baris di rect sendiri: DirectWrite membuang baris yang
     // tidak muat penuh di satu rect.
     let label = two_line_label(&tile.label);
     let w = (r.right - r.left - 6.0).max(16.0);
@@ -4157,7 +4156,7 @@ const HEADER_HOVER_H: f32 = 22.0;
 fn tile_radius_for(look: &PanelLook, w: f32, h: f32) -> f32 {
     match look.glass {
         GlassMaterial::Classic => CC_TILE_RADIUS,
-        GlassMaterial::Liquid => tile_radius(w, h, false),
+        GlassMaterial::Clear => tile_radius(w, h, false),
         GlassMaterial::Frosted => tile_radius(w, h, true),
     }
 }
@@ -4279,11 +4278,11 @@ fn two_line_label(label: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Radius kartu notifikasi per tema: Sequoia 17, Tahoe 22, Golden Gate 16.
+/// Radius kartu notifikasi per tema: Classic 17, Clear 22, Frosted 16.
 fn notif_radius(look: &PanelLook) -> f32 {
     match look.glass {
         GlassMaterial::Classic => 17.0,
-        GlassMaterial::Liquid => 22.0,
+        GlassMaterial::Clear => 22.0,
         GlassMaterial::Frosted => 16.0,
     }
 }
@@ -4484,11 +4483,9 @@ mod tests {
 
     #[test]
     fn small_tile_labels_wrap_on_two_lines() {
-        assert_eq!(super::two_line_label("Stage Manager"), "Stage\nManager");
-        assert_eq!(
-            super::two_line_label("Screen Mirroring"),
-            "Screen\nMirroring"
-        );
+        assert_eq!(super::two_line_label("Dark Mode"), "Dark Mode");
+        assert_eq!(super::two_line_label("Night Light"), "Night\nLight");
+        assert_eq!(super::two_line_label("Multitasking"), "Multitasking");
         assert_eq!(super::two_line_label("Dark"), "Dark");
     }
 
@@ -4663,7 +4660,7 @@ mod tests {
                             circle_id: 5,
                             detail_id: 6,
                             icon: "",
-                            title: "AirDrop".into(),
+                            title: "Nearby".into(),
                             subtitle: "Nearby".into(),
                             active: false,
                             tint: None,
@@ -4676,13 +4673,13 @@ mod tests {
                     left_small: CcSmallTile {
                         id: 8,
                         icon: "",
-                        label: "Stage".into(),
+                        label: "Tasks".into(),
                         active: false,
                     },
                     right_small: CcSmallTile {
                         id: 9,
                         icon: "",
-                        label: "Mirror".into(),
+                        label: "Project".into(),
                         active: false,
                     },
                 },
@@ -4939,7 +4936,7 @@ mod tests {
         );
     }
 
-    // ---- Pusat Kontrol Tahoe: geometri sorotan, teks tile, hit mode sunting ----
+    // ---- Pusat Kontrol Clear: geometri sorotan, teks tile, hit mode sunting ----
 
     /// Titik (x, y) berada di dalam persegi membulat (0,0,w,h) berradius r.
     fn in_rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {

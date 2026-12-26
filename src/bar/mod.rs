@@ -143,7 +143,7 @@ const TIMER_WEATHER: usize = 9;
 const WEATHER_MS: u32 = 15 * 60 * 1000;
 /// Jendela depan berpindah/berubah ukuran (hanya saat `hide_on_maximized`).
 const WM_MOVED: u32 = WM_APP + 9;
-/// Jeda tampil/sembunyi auto-hide (spesifikasi 1.7).
+/// Jeda tampil/sembunyi auto-hide.
 const REVEAL_MS: u32 = 120;
 const HIDE_MS: u32 = 400;
 /// Kombinasi tombol menunggu aplikasi di depan dan tombol fisik dilepas: 40 x 25 ms.
@@ -1984,7 +1984,7 @@ impl Bar {
                     open_settings,
                     tag,
                 )));
-                state.borrow_mut().set_liquid(look.floating);
+                state.borrow_mut().set_glass(look.floating);
                 state
                     .borrow_mut()
                     .set_config(cc_layout::CcConfig::from_section(
@@ -2041,7 +2041,7 @@ impl Bar {
             }
             Item::Clock => {
                 let state = Rc::new(RefCell::new(panels::NotificationCenterPanel::new()));
-                state.borrow_mut().set_liquid(look.floating);
+                state.borrow_mut().set_glass(look.floating);
                 let spec = state.borrow_mut().spec();
                 (
                     spec,
@@ -3066,8 +3066,8 @@ fn tag_of(item: Item) -> Option<usize> {
     }
 }
 
-/// Ukuran menu dari config. Bawaan = nilai Sequoia; Tahoe dan Golden Gate memakai ukuran menu
-/// konteks yang lebih ringkas (baris 24, pemisah 11) selama row_height/radius masih bawaan.
+/// Ukuran menu dari config. Bawaan = gaya Classic; Clear dan Frosted memakai ukuran menu konteks
+/// yang lebih ringkas (baris 24, pemisah 11) selama row_height/radius masih bawaan.
 fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
     use crate::config::LookStyle;
     let d = Metrics::default();
@@ -3076,7 +3076,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
     let font = m.font_size.clamp(9.0, 20.0);
     // (baris, radius kartu, radius sorotan, jarak sorotan, pad atas/bawah, x teks)
     let (row, radius, highlight_radius, highlight_inset, pad, text_x) = match look {
-        LookStyle::Sequoia => (
+        LookStyle::Classic => (
             m.row_height.clamp(16.0, 40.0),
             m.radius.clamp(0.0, 16.0),
             d.highlight_radius,
@@ -3084,7 +3084,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
             d.pad,
             d.text_x,
         ),
-        LookStyle::Tahoe => (
+        LookStyle::Clear => (
             if default_row {
                 24.0
             } else {
@@ -3100,7 +3100,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
             5.0,
             14.0,
         ),
-        LookStyle::GoldenGate => (
+        LookStyle::Frosted => (
             if default_row {
                 24.0
             } else {
@@ -3127,8 +3127,8 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
         highlight_inset,
         pad,
         text_x,
-        // Margin kanan teks 14 di Tahoe.
-        right_pad: if look == LookStyle::Tahoe {
+        // Gaya Clear: margin kanan teks 14.
+        right_pad: if look == LookStyle::Clear {
             14.0
         } else {
             d.right_pad
@@ -3780,7 +3780,7 @@ mod place_tests {
         let base = Config::default();
         assert!(!panel_style_changed(&base, &Config::default()));
         let mut c = Config::default();
-        c.appearance.look = crate::config::LookStyle::Tahoe;
+        c.appearance.look = crate::config::LookStyle::Clear;
         assert!(panel_style_changed(&base, &c));
         let mut c = Config::default();
         c.appearance.theme = if base.appearance.theme == crate::config::Theme::Dark {

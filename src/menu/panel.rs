@@ -425,9 +425,9 @@ pub fn effective_radius(requested: f32, min_radius: f32) -> f32 {
 pub fn min_radius(look: crate::config::LookStyle) -> f32 {
     use crate::config::LookStyle;
     match look {
-        LookStyle::Sequoia => 0.0,
-        LookStyle::Tahoe => 20.0,
-        LookStyle::GoldenGate => 14.0,
+        LookStyle::Classic => 0.0,
+        LookStyle::Clear => 20.0,
+        LookStyle::Frosted => 14.0,
     }
 }
 
@@ -472,7 +472,7 @@ fn finish(s: Session, animate: bool) {
 }
 
 impl Session {
-    /// Gerak buka/tutup: Pusat Kontrol Tahoe/Golden Gate punya kurvanya sendiri.
+    /// Gerak buka/tutup: Pusat Kontrol Clear/Frosted punya kurvanya sendiri.
     fn motion(&self) -> Motion {
         if self.look.floating {
             Motion::control_center()
@@ -1757,17 +1757,17 @@ mod anim_tests {
 
     #[test]
     fn effective_radius_never_below_style_minimum() {
-        use crate::config::LookStyle::{GoldenGate, Sequoia, Tahoe};
+        use crate::config::LookStyle::{Classic, Clear, Frosted};
         for req in [10.0_f32, 12.0, 16.0, 18.0] {
-            for look in [Sequoia, Tahoe, GoldenGate] {
+            for look in [Classic, Clear, Frosted] {
                 assert!(effective_radius(req, min_radius(look)) >= min_radius(look));
                 assert!(effective_radius(req, min_radius(look)) >= req);
             }
         }
-        assert_eq!(effective_radius(12.0, min_radius(Sequoia)), 12.0);
-        assert_eq!(effective_radius(12.0, min_radius(Tahoe)), 20.0);
-        assert_eq!(effective_radius(12.0, min_radius(GoldenGate)), 14.0);
-        assert_eq!(effective_radius(18.0, min_radius(Tahoe)), 20.0);
+        assert_eq!(effective_radius(12.0, min_radius(Classic)), 12.0);
+        assert_eq!(effective_radius(12.0, min_radius(Clear)), 20.0);
+        assert_eq!(effective_radius(12.0, min_radius(Frosted)), 14.0);
+        assert_eq!(effective_radius(18.0, min_radius(Clear)), 20.0);
     }
 
     #[test]
@@ -2015,7 +2015,7 @@ mod anim_tests {
     fn card_radius_never_drops_below_the_look_minimum_on_updates() {
         use crate::config::LookStyle;
         // Spec awal dan pembaruan berkala (radius 12 dari pemilik) harus berujung radius yang sama.
-        for look in [LookStyle::Sequoia, LookStyle::Tahoe, LookStyle::GoldenGate] {
+        for look in [LookStyle::Classic, LookStyle::Clear, LookStyle::Frosted] {
             let min = min_radius(look);
             let open = effective_radius(12.0, min);
             let refreshed = effective_radius(12.0, min);

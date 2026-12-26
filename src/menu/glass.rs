@@ -1,9 +1,9 @@
-//! Bahan kaca Tahoe dan Golden Gate (resep blur/saturasi untuk host backdrop di `host.rs`) dan kekuatan
+//! Bahan kaca Clear dan Frosted (resep blur/saturasi untuk host backdrop di `host.rs`) dan kekuatan
 //! tepi spekular (`draw::draw_glass_rim`) yang dipakai bersama menu, panel, Pusat Kontrol, dan alert.
 //! Clean-room: tampilan saja, tanpa kode, shader, atau aset pihak lain.
 //!
 //! Dulu menu memakai lapisan tambahan (pita bevel, dispersi warna, gradasi wajah) yang membuat tepi kiri,
-//! kanan, dan bawah terlalu berkilau dan berbeda dari panel; lapisan itu dihapus (atas permintaan pemilik)
+//! kanan, dan bawah terlalu berkilau dan berbeda dari panel; lapisan itu dihapus
 //! supaya menu dan panel satu bahasa: kaca bening/susu dengan satu tepi spekular tipis. Lebih ringan juga:
 //! tidak ada lapisan potong dan gradien tambahan pada tiap paint menu.
 
@@ -17,10 +17,10 @@ pub struct Strength {
 }
 
 impl Strength {
-    /// Tahoe: kaca jernih dengan kilau penuh.
-    pub const TAHOE: Strength = Strength { rim: 1.0 };
-    /// Golden Gate: kaca susu, tepi lebih lembut.
-    pub const GOLDEN_GATE: Strength = Strength { rim: 0.55 };
+    /// Clear: kaca jernih dengan kilau penuh.
+    pub const CLEAR: Strength = Strength { rim: 1.0 };
+    /// Frosted: kaca susu, tepi lebih lembut.
+    pub const FROSTED: Strength = Strength { rim: 0.55 };
 }
 
 /// Resep kaca per material: blur tambahan di atas blur DWM, saturasi, dan kekuatan lapisan.
@@ -38,17 +38,17 @@ impl Recipe {
     pub fn of(material: GlassMaterial) -> Option<Recipe> {
         match material {
             GlassMaterial::Classic => None,
-            // Tahoe: bening dan hidup (saturasi tinggi), tanpa blur tambahan.
-            GlassMaterial::Liquid => Some(Recipe {
+            // Clear: bening dan hidup (saturasi tinggi), tanpa blur tambahan.
+            GlassMaterial::Clear => Some(Recipe {
                 blur: 0.0,
                 saturation: 1.65,
-                strength: Strength::TAHOE,
+                strength: Strength::CLEAR,
             }),
-            // Golden Gate: susu; blur dalam, warna latar diredam.
+            // Frosted: susu; blur dalam, warna latar diredam.
             GlassMaterial::Frosted => Some(Recipe {
                 blur: 18.0,
                 saturation: 1.05,
-                strength: Strength::GOLDEN_GATE,
+                strength: Strength::FROSTED,
             }),
         }
     }
@@ -62,13 +62,13 @@ mod tests {
     fn three_looks_have_distinct_glass_recipes() {
         use crate::theme::GlassMaterial::*;
         assert_eq!(Recipe::of(Classic), None);
-        let t = Recipe::of(Liquid).unwrap();
+        let t = Recipe::of(Clear).unwrap();
         let g = Recipe::of(Frosted).unwrap();
         assert_ne!(t, g);
-        // Tahoe jernih: tanpa blur tambahan, saturasi tinggi, kilau penuh.
+        // Clear jernih: tanpa blur tambahan, saturasi tinggi, kilau penuh.
         assert_eq!(t.blur, 0.0);
         assert!(t.saturation > g.saturation + 0.4);
-        // Golden Gate susu: blur dalam, tepi lebih halus.
+        // Frosted susu: blur dalam, tepi lebih halus.
         assert!(g.blur >= 12.0);
         assert!(g.strength.rim < t.strength.rim);
     }

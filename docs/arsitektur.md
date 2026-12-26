@@ -201,7 +201,7 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/about.rs` | dialog About (Direct2D, satu instance, tanpa timer) |
 | `src/update.rs`, `src/secret.rs`, `src/system/cred.rs` | cek versi GitHub (murni + thread latar), penampung token, Credential Manager |
 | `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
-| `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe` / `golden_gate`) |
+| `src/config.rs` | `config.toml` (termasuk gaya `classic` / `clear` / `frosted`) |
 | `src/menu/alert.rs` | alert konfirmasi kaca daya (logika murni + jendela kartu/scrim di atas mesin `host`) |
 | `src/autostart.rs` | registry `HKCU\...\Run` + `StartupApproved\Run` (hanya nilai `wictop`), atau task startup High priority |
 | `src/startup_task.rs` | scheduled task per pengguna (trigger logon sendiri, tanpa admin) |
@@ -246,5 +246,5 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/system/airplane.rs` | Mode Pesawat (matikan/pulihkan radio) |
 | `src/system/trayui.rs` | aksi asli ikon tray lewat UI Automation |
 | `src/settings_opts.rs` | tabel opsi Settings dan format jam (murni) |
-| `src/menu/anim.rs`, `liquid.rs`, `textedit.rs` | animasi isi Pusat Notifikasi, kaca Tahoe/Golden Gate, kolom teks |
+| `src/menu/anim.rs`, `glass.rs`, `textedit.rs` | animasi isi Pusat Notifikasi, kaca Clear/Frosted, kolom teks |
 | `src/testutil.rs` | pembantu tes render offscreen |

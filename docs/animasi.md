@@ -11,12 +11,12 @@ out-expo ≈ (0.16, 1, 0.3, 1); pegas = osilator teredam (response, damping).
 
 | Permukaan | Nilai | Jalur |
 |---|---|---|
-| Panel & menu Sequoia, buka | pudar `ease` 180 ms; skala 0.96 → 1 pegas (0.30, 0.78), selesai 520 ms | Composition (DWM, refresh rate layar) |
-| Panel & menu Sequoia, tutup | 150 ms; opasitas (1−u)²; skala 0.96 + 0.04 × opasitas | Composition |
-| Panel & menu Tahoe/GG, buka | pudar `ease-out` 80 ms; skala 0.98 → 1 out-expo 300 ms | Composition |
-| Panel & menu Tahoe/GG, tutup | 120 ms; opasitas 1 − ease-out; skala → 0.98 `ease` | Composition |
-| Pusat Kontrol Tahoe/GG, buka | wadah pudar 100 ms; tiap ubin naik 8 pt + pudar masuk berurutan (atas ke bawah, kiri ke kanan; langkah 28 ms, menyusut agar total ≤ 240 ms, 220 ms per ubin; `widgets::stagger_plan`). Sequoia per baris | Composition + CPU (jam frame, berhenti saat selesai) |
-| Pusat Kontrol Tahoe/GG, tutup | 220 ms; opasitas 1 − ease; skala 1 − 0.12 × ease-in-out | Composition |
+| Panel & menu Classic, buka | pudar `ease` 180 ms; skala 0.96 → 1 pegas (0.30, 0.78), selesai 520 ms | Composition (DWM, refresh rate layar) |
+| Panel & menu Classic, tutup | 150 ms; opasitas (1−u)²; skala 0.96 + 0.04 × opasitas | Composition |
+| Panel & menu Clear/Frosted, buka | pudar `ease-out` 80 ms; skala 0.98 → 1 out-expo 300 ms | Composition |
+| Panel & menu Clear/Frosted, tutup | 120 ms; opasitas 1 − ease-out; skala → 0.98 `ease` | Composition |
+| Pusat Kontrol Clear/Frosted, buka | wadah pudar 100 ms; tiap ubin naik 8 pt + pudar masuk berurutan (atas ke bawah, kiri ke kanan; langkah 28 ms, menyusut agar total ≤ 240 ms, 220 ms per ubin; `widgets::stagger_plan`). Classic per baris | Composition + CPU (jam frame, berhenti saat selesai) |
+| Pusat Kontrol Clear/Frosted, tutup | 220 ms; opasitas 1 − ease; skala 1 − 0.12 × ease-in-out | Composition |
 | Menu: item dipilih | kedip 50 ms mati / 50 ms nyala, lalu pudar 160 ms | Composition |
 | Submenu | pudar + geser 5 px 120–160 ms | Composition |
 | Bar sembunyi otomatis | tampil/sembunyi langsung, tampil ±120 ms setelah kursor di tepi, sembunyi ±400 ms setelah keluar | — |

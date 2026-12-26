@@ -17,20 +17,20 @@ all_monitors = false  # tampilkan bar di semua monitor
 exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
 
 [appearance]
-look = "sequoia"      # "sequoia" (bawaan, kaca klasik) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca susu buram)
+look = "classic"      # "classic" (bawaan, kaca klasik) | "clear" (kaca bening) | "frosted" (kaca susu buram)
 theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
-backdrop = "auto"     # "auto" (Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar) | "acrylic" | "mica" | "none"
+backdrop = "auto"     # "auto" (Classic = acrylic, Clear/Frosted = tanpa latar) | "acrylic" | "mica" | "none"
 color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)
 # opacity = 0.38      # hanya untuk color "#RRGGBB"
 transparency = 0.5    # 0 = bening, 0.5 = bawaan, 1 = pekat (bar dan menu)
 reduce_transparency = false # lapisan warna minimal 97%
 border_color = "auto" # garis tipis di tepi bawah bar ("auto" = warna teks)
-border_opacity = 0.0  # 0 = tanpa garis (Sequoia)
+border_opacity = 0.0  # 0 = tanpa garis
 highlight_opacity = 0.0 # 0 = otomatis: 20% di bar gelap, 10% di bar terang
 clear_text = "auto"   # teks bar tanpa latar: "auto" (ikut yang tampil di belakang bar) | "white" | "black"
 # Transparansi Windows mati / penghemat energi: bar dan menu jadi warna polos.
 
-[pill]                # pill ala Dynamic Island di tengah bar
+[pill]                # pill (notch/island) di tengah bar
 enabled = true
 media = true          # musik yang sedang diputar
 volume = false        # HUD saat volume berubah (bawaan mati)
@@ -94,7 +94,7 @@ enabled = false       # true = bulatkan keempat sudut tiap monitor
 radius = 12           # piksel logis, 2..48 (diskalakan DPI tiap monitor)
 fullscreen = "hide"   # monitor dengan aplikasi/game fullscreen: "hide" (bawaan) | "keep" (game bisa kehilangan VRR, +1 frame latensi)
 
-[control_center]      # Pusat Kontrol Tahoe/Golden Gate; diubah lewat tombol "Edit Controls" di panel
+[control_center]      # Pusat Kontrol gaya Clear/Frosted; diubah lewat tombol "Edit Controls" di panel
 # Id kontrol: kapsul = wifi bluetooth airplane focus hotspot battery_saver night_light nearby
 #             bulat  = task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier clock settings
 #             slider = display sound. Id salah/kembar/jumlah salah = kembali ke bawaan.

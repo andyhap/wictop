@@ -1,6 +1,6 @@
 # Modul pill (`src/pill/`)
 
-**Tujuan.** Pill ala Dynamic Island: jendela `WictopPill` sendiri (dimiliki bar, selalu di atasnya),
+**Tujuan.** Pill (notch/island): jendela `WictopPill` sendiri (dimiliki bar, selalu di atasnya),
 animasi pegas antarkeadaan dalam satu gaya (`notch`/`island`/`notification`), panel dengan tab, dan input.
 Logika dipisah dari Win32: `state.rs` dan `shape.rs` murni.
 

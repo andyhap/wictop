@@ -29,13 +29,17 @@ use crate::config::Rgb;
 use crate::system::{from_wide, Notify};
 use crate::theme::luminance;
 
-/// Ukuran gambar kecil yang dibaca dan jumlah baris atas yang dirata-rata.
-const W: u32 = 96;
-const H: u32 = 54;
+/// Ukuran gambar kecil yang dibaca dan jumlah baris atas yang dirata-rata. Wallpaper 1920x1080
+/// diperkecil 8 kali (1 baris = 8 px), sehingga 3 baris teratas = 24 px = tinggi bawaan bar.
+const W: u32 = 240;
+const H: u32 = 135;
 const ROWS: u32 = 3;
 
-/// Teks putih bila luminans di belakang bar di bawah batas ini (0.72).
-pub const DARK_BELOW: f32 = 0.72;
+/// Teks putih bila luminans di belakang bar di bawah batas ini. Turunan: putih dipakai selama
+/// kontrasnya masih >= 3:1 (minimum WCAG untuk teks besar dan elemen UI), yaitu
+/// L <= 1.05 / 3 - 0.05 = 0.30 (luminans relatif linear). Ukuran di modul ini (`theme::luminance`)
+/// memakai komponen sRGB apa adanya, jadi batasnya dikodekan sRGB: 1.055 * 0.30^(1/2.4) - 0.055 = 0.58.
+pub const DARK_BELOW: f32 = 0.58;
 /// Pita histeresis: keputusan yang sedang berlaku baru berbalik bila luminans melewati batas lebih
 /// jauh dari ini, supaya warna teks tidak bolak-balik pada wallpaper yang pas di tengah.
 const HYSTERESIS: f32 = 0.04;
@@ -254,14 +258,21 @@ mod tests {
     #[test]
     fn hysteresis_keeps_the_current_choice_near_the_threshold() {
         // Belum ada keputusan: batasnya apa adanya.
-        assert!(is_dark(0.71, None));
-        assert!(!is_dark(0.73, None));
-        // Sedang putih (latar gelap): baru berbalik di atas 0.76.
-        assert!(is_dark(0.75, Some(true)));
-        assert!(!is_dark(0.77, Some(true)));
-        // Sedang hitam (latar terang): baru berbalik di bawah 0.68.
-        assert!(!is_dark(0.69, Some(false)));
-        assert!(is_dark(0.67, Some(false)));
+        assert!(is_dark(0.57, None));
+        assert!(!is_dark(0.59, None));
+        // Sedang putih (latar gelap): baru berbalik di atas 0.62.
+        assert!(is_dark(0.61, Some(true)));
+        assert!(!is_dark(0.63, Some(true)));
+        // Sedang hitam (latar terang): baru berbalik di bawah 0.54.
+        assert!(!is_dark(0.55, Some(false)));
+        assert!(is_dark(0.53, Some(false)));
+    }
+
+    #[test]
+    fn dark_threshold_matches_three_to_one_white_contrast() {
+        let edge = (DARK_BELOW * 255.0).round() as u8;
+        let white = crate::theme::contrast_ratio(Rgb(255, 255, 255), Rgb(edge, edge, edge));
+        assert!((white - 3.0).abs() < 0.05, "{white}");
     }
 
     #[test]

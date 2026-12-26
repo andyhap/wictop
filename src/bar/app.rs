@@ -290,7 +290,7 @@ impl Apps {
 
     /// Saat boot/login belum ada jendela depan yang bisa dikenali (fokus di desktop, jendela milik
     /// wictop sendiri, panel shell sesaat): jangan biarkan nama kosong, pakai Explorer/desktop
-    /// seperti Finder di macOS supaya nama app dan menu standarnya tetap tampil.
+    /// sebagai nama cadangan supaya nama app dan menu standarnya tetap tampil.
     pub fn ensure_name(&mut self, shell_window: HWND) {
         if self.name.is_empty() {
             self.name = "Explorer".into();

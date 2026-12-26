@@ -1,4 +1,4 @@
-//! Tab Shelf di pill (spesifikasi 4.5): rak referensi file sementara.
+//! Tab Shelf di pill: rak referensi file sementara.
 //! Hanya menyimpan path (referensi), tidak pernah memindah, mengubah, atau menghapus file pengguna.
 
 use std::path::{Path, PathBuf};

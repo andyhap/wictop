@@ -64,15 +64,15 @@ kecerahan aksen), atau Custom (kode `#RRGGBB`, berlaku langsung).
 
 Gaya visual (`[appearance] look`) menentukan seluruh tampilan, tiga pilihan yang langsung berbeda:
 
-- `"sequoia"` (bawaan): acrylic DWM polos, tepi ganda tipis, radius kecil.
-- `"tahoe"`: Liquid Glass bening. Tint tipis sehingga latar tembus, saturasi latar tinggi, satu tepi
+- `"classic"` (bawaan): acrylic DWM polos, tepi ganda tipis, radius kecil.
+- `"clear"`: kaca bening. Tint tipis sehingga latar tembus, saturasi latar tinggi, satu tepi
   spekular tipis (sama dengan panel); radius besar. Bar tanpa latar, item terbuka disorot
   kapsul kaca, Pusat Kontrol dan Pusat Notifikasi berupa modul kaca terpisah.
-- `"golden_gate"`: kaca susu buram. Blur lebih dalam, tint pekat dan lebih terang, tepi spekular
-  lebih lembut; radius sedikit lebih kecil dari Tahoe.
+- `"frosted"`: kaca susu buram. Blur lebih dalam, tint pekat dan lebih terang, tepi spekular
+  lebih lembut; radius sedikit lebih kecil dari Clear.
 
-Kaca dibuat DWM di GPU (host backdrop + saturasi, Golden Gate + blur gaussian) tanpa tangkapan layar;
-tepi dan kilau adalah tiruan visual (tidak ada refraksi latar yang sebenarnya; permukaan selalu mulus). `backdrop = "auto"` (bawaan) memilih acrylic untuk Sequoia dan tanpa latar untuk Tahoe/Golden Gate.
+Kaca dibuat DWM di GPU (host backdrop + saturasi, Frosted + blur gaussian) tanpa tangkapan layar;
+tepi dan kilau adalah tiruan visual (tidak ada refraksi latar yang sebenarnya; permukaan selalu mulus). `backdrop = "auto"` (bawaan) memilih acrylic untuk Classic dan tanpa latar untuk Clear/Frosted.
 Kunci lama `[appearance] glass` masih diterima agar config lama tetap termuat, tetapi diabaikan.
 
 Dengan `backdrop = "none"` warna teks ikut terang wallpaper di bawah bar. Wallpaper diukur saat mulai
@@ -114,7 +114,7 @@ compositor) kartu tetap tampil dengan lapisan warna saja.
 - **Baterai**: panel Baterai (persentase, sumber daya Power Adapter / Battery, Battery Settings…, diperbarui tiap 1 dtk selama terbuka; Enter = buka Battery Settings). Klik kanan ikon baterai langsung membuka pengaturan daya.
 - **Wi-Fi**: panel Wi-Fi (sakelar radio Wi-Fi, status Ethernet, jaringan tersambung dari profil koneksi tanpa izin lokasi, daftar jaringan / profil tersimpan bila diizinkan atau tombol `"Windows Wi-Fi List…"` saat izin lokasi dimatikan, Wi-Fi Settings…). Klik kanan langsung membuka Wi-Fi Settings.
 - **Bluetooth** (`[items] bluetooth = false` bawaan): panel Bluetooth (sakelar radio Bluetooth, daftar perangkat yang dipasangkan, Bluetooth Settings…). Klik kanan langsung membuka Bluetooth Settings.
-- **Control Center**: panel Pusat Kontrol Sequoia (lebar 320, ubin konektivitas Wi-Fi/Bluetooth/Airplane Mode, Focus, Stage/Mirror, slider kecerahan Display WMI+DDC/CI asinkron, slider Sound + tombol output, Now Playing, tombol Edit & Screenshot, serta halaman detail Wi-Fi, Bluetooth, Focus, Display dengan sakelar Dark Mode, dan Sound). Klik kanan membuka Quick Settings Windows.
+- **Control Center**: panel Pusat Kontrol Classic (lebar 320, ubin konektivitas Wi-Fi/Bluetooth/Airplane Mode, Focus, Multitasking/Project, slider kecerahan Display WMI+DDC/CI asinkron, slider Sound + tombol output, Now Playing, tombol Edit & Screenshot, serta halaman detail Wi-Fi, Bluetooth, Focus, Display dengan sakelar Dark Mode, dan Sound). Klik kanan membuka Quick Settings Windows.
 - **Focus** (`[items] focus = "when_active"` bawaan): ikon bulan muncul saat Focus aktif (atau selalu bila `"always"`), membuka panel Focus (Do Not Disturb, durasi 1 jam / sampai 19:00 / sampai 07:00 besok dengan mati otomatis, Focus Settings…). Saat aktif, notifikasi pill diredam.
 - **Cuaca** (`[items] weather = false` bawaan): ikon + suhu di bar dan panel Cuaca (suhu 34 pt, H/L, 5 kolom per jam), mengambil data Open-Meteo tiap 15 menit dari koordinat `[weather]` tanpa izin lokasi. **Ganti lokasi langsung di panel**: klik nama kota (ikon pin) → kolom "Search city"; pencarian (geocoding Open-Meteo) hanya berjalan saat menekan Enter dan hanya mengirim teks yang diketik; pilih hasil atau salah satu dari 5 "Saved Locations" terakhir. Pilihan ditulis ke `[weather] city/lat/lon/recent` di config.toml (`recent` = array "Nama|lat|lon", maks 5, dikelola otomatis). Esc/‹ kembali ke cuaca.
 - **Lirik** (`[pill] lyrics = false`, `[items] lyrics = false`, `[lyrics] online = false` bawaan): membaca `.lrc` lokal dari `%APPDATA%\wictop\lyrics` (dan opsional LRCLIB bila `online = true`), tampil lewat tombol lirik di pemutar pill dan/atau baris lirik di bar. Tombol lirik menyalakan lirik **dan** pencarian LRCLIB sekaligus (tersimpan ke config, sakelar Settings ikut berubah); mematikannya hanya mematikan lirik. Baris lirik di pemutar menampilkan "Searching lyrics…", "No lyrics found", atau petunjuk "Turn on Find Lyrics Online in Settings" bila tidak ada lirik. Begitu lirik termuat, tab Home melebar menjadi tampilan **split**: pemutar di kiri, kolom lirik di kanan (baris aktif putih dan besar, baris lain redup dan kecil, memudar di tepi, bergulir halus; klik baris = lompat ke sana). Tanpa lirik, pemutar tetap seperti biasa.
@@ -122,9 +122,9 @@ compositor) kartu tetap tampil dengan lapisan warna saja.
 - **Ikon Tray** (`[items] tray_icons`, bawaan `"grouped"`): daftar aplikasi tray latar belakang dibaca secara aman (read-only dari `HKCU\Control Panel\NotifyIconSettings` + proses berjalan, tanpa menyentuh taskbar bawah). Saat `"hidden"`, dapat diakses lewat klik kanan Control Center (submenu `Tray Apps` dengan `Open`/`Quit`); saat `"grouped"` (bawaan), tampil sebagai tombol `»` di bar.
 
 
-### Pusat Kontrol Tahoe/Golden Gate yang bisa disunting
+### Pusat Kontrol Clear/Frosted yang bisa disunting
 
-Pada gaya Tahoe dan Golden Gate, **Edit Controls** masuk ke mode sunting di dalam panel (Sequoia
+Pada gaya Clear dan Frosted, **Edit Controls** masuk ke mode sunting di dalam panel (Classic
 tidak berubah). Judul "Edit Controls" dengan tombol **OK** (keluar) dan **Reset** (susunan bawaan).
 Klik slot (garis putus, ikon ⇄) membuka daftar "Choose a control" berisi kontrol sekelas (kapsul,
 tombol bulat, atau slider); kontrol yang sudah dipakai slot lain bertukar tempat. Slider Display/Sound
@@ -215,7 +215,7 @@ Saat wictop mulai, notch menulis "hello" (outline font skrip sistem, Segoe Scrip
 huruf lalu diisi; tanpa aset gambar) selagi seluruh isi bar tersembunyi. Setelah sapaan selesai (3,2 dtk,
 atau lebih lama bila pill belum melapor; paling lambat durasi + 2,5 dtk) bar muncul sekaligus dengan fade dan
 geser pendek 6 pt mengikuti refresh rate layar. AppBar tetap terdaftar seperti biasa, jadi area kerja tidak
-melompat. Latar bar (acrylic/Mica pada Sequoia) dipasang saat bar muncul. Config:
+melompat. Latar bar (acrylic/Mica pada Classic) dipasang saat bar muncul. Config:
 `[startup] hello = true` dan `hello_duration_ms = 3200` (1200..8000); toggle "Hello on Startup" ada di
 Settings → General. Dengan "Animation effects" Windows mati: sapaan tampil penuh 700 ms tanpa animasi
 menulis, bar muncul dengan fade 120 ms tanpa geser. Dilewati bila `[pill] enabled = false` atau bar

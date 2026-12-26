@@ -2,7 +2,7 @@
 
 use crate::bar::battery::Status;
 
-/// Tab di panel pill terbuka (spesifikasi 4.4).
+/// Tab di panel pill terbuka.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
@@ -130,7 +130,7 @@ pub const CAPS_MS: u32 = 1300;
 pub const COPIED_MS: u32 = 1300;
 pub const COPIED_BURST_MS: u64 = 700;
 
-/// Abaikan salinan beruntun dalam 700 ms (spesifikasi 4.6).
+/// Abaikan salinan beruntun dalam 700 ms.
 pub fn copied_allowed(last_ms: Option<u64>, now_ms: u64) -> bool {
     last_ms.is_none_or(|t| now_ms.saturating_sub(t) >= COPIED_BURST_MS)
 }

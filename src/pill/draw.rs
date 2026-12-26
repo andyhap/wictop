@@ -1035,7 +1035,7 @@ fn content(
         }
         Mode::Notice => {
             // Notch: strip setinggi bar di atas isi jangan kosong (permintaan pengguna): jadikan
-            // kepala banner seperti macOS/iOS: nama aplikasi kiri, "now" kanan.
+            // kepala banner: nama aplikasi kiri, "now" kanan.
             if let Some(h) = s.notch_header {
                 let head = rect(a.x + 16.0, h.y, (a.w - 32.0).max(0.0), h.h);
                 let app = if s.notice.app.is_empty() {

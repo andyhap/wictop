@@ -58,7 +58,7 @@ const CLASS_SCRIM: PCWSTR = w!("WictopScrim");
 const TIMER_TICK: usize = 1;
 const TIMER_END: usize = 2;
 
-// Ukuran (pt). Kartu kecil ala alert macOS: ikon, judul, info, hitung mundur, dua tombol.
+// Ukuran (pt). Kartu dialog kecil: ikon, judul, info, hitung mundur, dua tombol.
 const CARD_W: f32 = 380.0;
 const CARD_H: f32 = 234.0;
 const MARGIN: f32 = 24.0;
@@ -247,11 +247,11 @@ pub fn accent_for(kind: PowerKind, look: &PanelLook) -> Rgb {
     }
 }
 
-/// Radius kartu per tema: Sequoia 14, Tahoe 30, Golden Gate 24.
+/// Radius kartu per tema: Classic 14, Clear 30, Frosted 24.
 pub fn radius_for(glass: GlassMaterial) -> f32 {
     match glass {
         GlassMaterial::Classic => 14.0,
-        GlassMaterial::Liquid => 30.0,
+        GlassMaterial::Clear => 30.0,
         GlassMaterial::Frosted => 24.0,
     }
 }
@@ -477,7 +477,7 @@ fn draw_card(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> Result<()> {
             }
         }
 
-        // Tepi kartu: kaca (Tahoe/Golden Gate) atau garis ganda Sequoia.
+        // Tepi kartu: kaca (Clear/Frosted) atau garis ganda Classic.
         if look.glass != GlassMaterial::Classic {
             super::draw::draw_glass_rim(dc, body, radius, v.scale, look.dark, 1.0, false, 1.0)?;
         } else {
@@ -861,7 +861,7 @@ impl Session {
         let (ww, wh) = (px(CARD_W + 2.0 * MARGIN), px(CARD_H + 2.0 * MARGIN));
         let (mw, mh) = (mon.right - mon.left, mon.bottom - mon.top);
         let sc = scrim_rect(mon, work_top);
-        // Sedikit di atas tengah, seperti alert macOS.
+        // Sedikit di atas tengah layar.
         let wx = mon.left + (mw - ww) / 2;
         let wy = mon.top + (mh - wh) / 2 - px(mh as f32 / scale * 0.04);
         // SAFETY: kelas sudah terdaftar; jendela popup tanpa pointer data.
@@ -1442,7 +1442,7 @@ mod tests {
         use crate::config::{Appearance, LookStyle};
         let fonts = Fonts::new("Segoe UI", 13.0).expect("font");
         let (cw, ch) = (CARD_W + 2.0 * MARGIN, CARD_H + 2.0 * MARGIN);
-        let styles = [LookStyle::Sequoia, LookStyle::Tahoe, LookStyle::GoldenGate];
+        let styles = [LookStyle::Classic, LookStyle::Clear, LookStyle::Frosted];
         let kinds = [PowerKind::Restart, PowerKind::ShutDown, PowerKind::SignOut];
         crate::testutil::render_png(
             "wictop-alert-grid.png",

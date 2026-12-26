@@ -3,8 +3,10 @@
 //! Bagian murni (versi, JSON rilis, galat, status/tombol) dipisah dari bagian jaringan supaya teruji
 //! tanpa jaringan dan tanpa token.
 //!
-//! Repo privat: butuh token (Credential Manager, lihat `system::cred`). Token dibaca di thread
-//! pekerja, dipakai untuk satu permintaan, lalu dinolkan; tidak pernah diformat ke teks/log.
+//! Token GitHub opsional: repo publik dicek tanpa token. Bila ada token tersimpan (Credential
+//! Manager, lihat `system::cred`), token ikut dikirim (repo tertutup, batas laju lebih longgar).
+//! Token dibaca di thread pekerja, dipakai untuk satu permintaan, lalu dinolkan; tidak pernah
+//! diformat ke teks/log.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -334,7 +336,6 @@ pub fn parse_release(json: &str) -> Option<Release> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckError {
-    NoToken,
     Unauthorized,
     Forbidden,
     NotFound,
@@ -354,9 +355,8 @@ impl CheckError {
     /// Teks pendek dan jujur untuk baris "Updates".
     pub fn text(self) -> &'static str {
         match self {
-            Self::NoToken => "Add a GitHub token",
             Self::Unauthorized => "Token rejected or expired",
-            Self::Forbidden => "Access denied",
+            Self::Forbidden => "Access denied or rate limited",
             Self::NotFound => "No release found (or no access)",
             Self::Network => "Couldn't reach GitHub",
             Self::Unexpected => "Unexpected response",
@@ -420,7 +420,6 @@ pub enum Click {
     Check,
     OpenRelease(String),
     Install(Asset),
-    SetToken,
     Ignore,
 }
 
@@ -428,7 +427,6 @@ pub fn button_label(s: &UpdateState) -> &'static str {
     match s.click() {
         Click::Install(_) => "Install Update",
         Click::OpenRelease(_) => "Open Release Page",
-        Click::SetToken => "Set Token",
         _ => "Check for Updates",
     }
 }
@@ -439,11 +437,17 @@ impl UpdateState {
             Self::Checking | Self::Downloading | Self::Installing => Click::Ignore,
             Self::Available { asset: Some(a), .. } => Click::Install(a.clone()),
             Self::Available { url, .. } => Click::OpenRelease(url.clone()),
-            Self::Failed(CheckError::NoToken | CheckError::Unauthorized | CheckError::NotFound) => {
-                Click::SetToken
-            }
             _ => Click::Check,
         }
+    }
+
+    /// Tawarkan tombol sampingan "Set Token": hanya bila token bisa membantu (401, 404, atau 403/429
+    /// batas laju).
+    pub fn offers_token(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed(CheckError::Unauthorized | CheckError::Forbidden | CheckError::NotFound)
+        )
     }
 }
 
@@ -513,21 +517,23 @@ pub fn take_result(gen: u64) -> Option<Outcome> {
     }
 }
 
-/// Header permintaan beridentitas; `accept` = nilai Accept (JSON API, atau `application/octet-stream`
-/// untuk unduhan aset).
-pub(crate) fn build_headers(token: &Secret, accept: &str) -> Vec<u16> {
-    let mut h: Vec<u16> = Vec::with_capacity(256 + token.len());
-    h.extend("Authorization: Bearer ".encode_utf16());
-    h.extend(token.as_bytes().iter().map(|&b| u16::from(b)));
-    h.extend(
-        format!("\r\nAccept: {accept}\r\nX-GitHub-Api-Version: 2022-11-28\r\n").encode_utf16(),
-    );
+/// Header permintaan API; `accept` = nilai Accept (JSON API, atau `application/octet-stream`
+/// untuk unduhan aset). `Authorization` hanya ada bila ada token.
+pub(crate) fn build_headers(token: Option<&Secret>, accept: &str) -> Vec<u16> {
+    // Kapasitas cukup sejak awal: tidak ada realokasi yang meninggalkan salinan token.
+    let mut h: Vec<u16> = Vec::with_capacity(256 + token.map_or(0, Secret::len));
+    if let Some(token) = token {
+        h.extend("Authorization: Bearer ".encode_utf16());
+        h.extend(token.as_bytes().iter().map(|&b| u16::from(b)));
+        h.extend("\r\n".encode_utf16());
+    }
+    h.extend(format!("Accept: {accept}\r\nX-GitHub-Api-Version: 2022-11-28\r\n").encode_utf16());
     h
 }
 
 fn run_check() -> Outcome {
-    let token = cred::load(cred::GITHUB_TARGET).ok_or(CheckError::NoToken)?;
-    let mut headers = build_headers(&token, "application/vnd.github+json");
+    let token = cred::load(cred::GITHUB_TARGET);
+    let mut headers = build_headers(token.as_ref(), "application/vnd.github+json");
     drop(token);
     let agent = format!("wictop/{}", env!("CARGO_PKG_VERSION"));
     let path = format!("/repos/{REPO}/releases/latest");
@@ -688,7 +694,6 @@ mod tests {
         assert_eq!(CheckError::Network.text(), "Couldn't reach GitHub");
         assert_eq!(CheckError::Unauthorized.text(), "Token rejected or expired");
         for e in [
-            CheckError::NoToken,
             CheckError::Forbidden,
             CheckError::NotFound,
             CheckError::Unexpected,
@@ -718,24 +723,20 @@ mod tests {
         assert!(!button_enabled(&UpdateState::Checking));
         assert_eq!(UpdateState::Checking.click(), Click::Ignore);
         assert!(button_enabled(&UpdateState::UpToDate) && button_enabled(&avail));
-        assert_eq!(
-            UpdateState::Failed(CheckError::NoToken).click(),
-            Click::SetToken
-        );
-        assert_eq!(
-            UpdateState::Failed(CheckError::Unauthorized).click(),
-            Click::SetToken
-        );
-        assert_eq!(
-            button_label(&UpdateState::Failed(CheckError::NoToken)),
-            "Set Token"
-        );
+        // Set Token hanya tombol sampingan; tombol utama tetap mengecek ulang.
+        for e in [
+            CheckError::Unauthorized,
+            CheckError::Forbidden,
+            CheckError::NotFound,
+        ] {
+            let st = UpdateState::Failed(e);
+            assert!(st.offers_token());
+            assert_eq!(st.click(), Click::Check);
+        }
+        assert!(!UpdateState::Failed(CheckError::Network).offers_token());
+        assert!(!UpdateState::NotChecked.offers_token() && !avail.offers_token());
         assert_eq!(
             UpdateState::Failed(CheckError::Network).click(),
-            Click::Check
-        );
-        assert_eq!(
-            UpdateState::Failed(CheckError::Forbidden).click(),
             Click::Check
         );
         assert!(UpdateState::Failed(CheckError::Network).is_error() && !avail.is_error());
@@ -755,7 +756,7 @@ mod tests {
     #[test]
     fn headers_carry_token_only_in_the_authorization_line() {
         let t = Secret::from_bytes(b"tok123").unwrap();
-        let mut h = build_headers(&t, "application/vnd.github+json");
+        let mut h = build_headers(Some(&t), "application/vnd.github+json");
         let s = String::from_utf16(&h).unwrap();
         assert!(s.starts_with("Authorization: Bearer tok123\r\n"));
         assert!(s.contains("Accept: application/vnd.github+json\r\n"));
@@ -763,6 +764,15 @@ mod tests {
         assert_eq!(s.matches("tok123").count(), 1);
         wipe_u16(&mut h);
         assert!(h.iter().all(|&c| c == 0));
+    }
+
+    #[test]
+    fn headers_without_token_have_no_authorization() {
+        let h = build_headers(None, "application/octet-stream");
+        assert_eq!(
+            String::from_utf16(&h).unwrap(),
+            "Accept: application/octet-stream\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
+        );
     }
 
     const ASSETS: &str = r#"[

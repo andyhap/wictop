@@ -1,10 +1,10 @@
-//! Pratinjau offscreen tiga gaya (Sequoia, Tahoe, Golden Gate): menu dropdown, Pusat Notifikasi, dan
+//! Pratinjau offscreen tiga gaya (Classic, Clear, Frosted): menu dropdown, Pusat Notifikasi, dan
 //! Pusat Kontrol, terang dan gelap, di atas latar wallpaper berwarna. Hanya tes manual:
 //! `./build.sh test --release -- --ignored render_theme --nocapture`; PNG ditulis ke %TEMP%.
 //!
 //! Batas tiruan: render WIC tidak punya blur/saturasi backdrop DWM (host brush). Yang digambar asli
 //! adalah tint, tepi (rim/bevel/sheen/dispersi), radius, dan isi. Backdrop ditiru dengan bercak warna
-//! halus yang dibedakan per gaya (Tahoe lebih jenuh, Golden Gate lebih pucat dan melebar) sebagai
+//! halus yang dibedakan per gaya (Clear lebih jenuh, Frosted lebih pucat dan melebar) sebagai
 //! perkiraan efek blur+saturasi; kedalaman blur sebenarnya tidak terlihat di sini.
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_GRADIENT_STOP, D2D_RECT_F};
@@ -28,9 +28,9 @@ use crate::theme::{menu_look, panel_look, Theme};
 use crate::ui_util::rect;
 
 const LOOKS: [(LookStyle, &str); 3] = [
-    (LookStyle::Sequoia, "sequoia"),
-    (LookStyle::Tahoe, "tahoe"),
-    (LookStyle::GoldenGate, "goldengate"),
+    (LookStyle::Classic, "classic"),
+    (LookStyle::Clear, "clear"),
+    (LookStyle::Frosted, "frosted"),
 ];
 const MARGIN: f32 = 24.0;
 
@@ -80,9 +80,9 @@ fn saturate(c: (u8, u8, u8), k: f32) -> (u8, u8, u8) {
 unsafe fn backdrop(dc: &ID2D1DeviceContext, cell: D2D_RECT_F, dark: bool, look: LookStyle) {
     let (w, h) = (cell.right - cell.left, cell.bottom - cell.top);
     let (sat, spread) = match look {
-        LookStyle::Sequoia => (1.0, 1.0),
-        LookStyle::Tahoe => (1.65, 0.8),
-        LookStyle::GoldenGate => (1.05, 1.5),
+        LookStyle::Classic => (1.0, 1.0),
+        LookStyle::Clear => (1.65, 0.8),
+        LookStyle::Frosted => (1.05, 1.5),
     };
     let base = if dark { (22, 26, 44) } else { (214, 222, 238) };
     let b = dc
@@ -309,14 +309,14 @@ fn nc_spec(look: LookStyle) -> PanelSpec {
             notice(5, "Calendar", "Design review", "Starts in 15 minutes", 80),
         ],
     };
-    p.set_liquid(look != LookStyle::Sequoia);
+    p.set_glass(look != LookStyle::Classic);
     p.build_spec("FRIDAY", "23", "December 2026", "14:05", "Fri, 23 Dec")
 }
 
 fn cc_spec(look: LookStyle) -> PanelSpec {
     let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
     let mut p = ControlCenterPanel::new(None, Some(70), FocusMode::Off, n, n, 0);
-    p.set_liquid(look != LookStyle::Sequoia);
+    p.set_glass(look != LookStyle::Classic);
     p.spec()
 }
 
@@ -372,7 +372,7 @@ fn render_accent_choices() {
             Rgb(0, 120, 215),
         ),
     ];
-    let h = spec_height(&cc_spec(LookStyle::Tahoe));
+    let h = spec_height(&cc_spec(LookStyle::Clear));
     for (name, highlight, windows) in cases {
         ACCENT.set((highlight, windows));
         for dark in [true, false] {
@@ -380,7 +380,7 @@ fn render_accent_choices() {
             grid(
                 &format!("accent1-cc-{name}-{tone}.png"),
                 dark,
-                (cc_spec(LookStyle::Tahoe).width + 2.0 * MARGIN, h),
+                (cc_spec(LookStyle::Clear).width + 2.0 * MARGIN, h),
                 |dc, look| draw_spec(dc, cc_spec(look), look, dark),
             );
             let (cw, ch) = (300.0 + 2.0 * MARGIN, 270.0 + 2.0 * MARGIN);
@@ -445,7 +445,7 @@ fn render_theme_control_center() {
             "theme1-control-center-{}.png",
             if dark { "dark" } else { "light" }
         );
-        let w = cc_spec(LookStyle::Tahoe).width + 2.0 * MARGIN;
+        let w = cc_spec(LookStyle::Clear).width + 2.0 * MARGIN;
         let h = LOOKS
             .iter()
             .map(|(l, _)| spec_height(&cc_spec(*l)))
@@ -457,12 +457,12 @@ fn render_theme_control_center() {
 }
 
 /// Potongan animasi masuk berurutan Pusat Kontrol (kolom = 50, 130, 220 ms sejak dibuka; latar kolom
-/// mengikuti urutan gaya, jadi lihat kolom Tahoe/Golden Gate). `cc-enter-<t>-<gelap|terang>.png` di %TEMP%.
+/// mengikuti urutan gaya, jadi lihat kolom Clear/Frosted). `cc-enter-<t>-<gelap|terang>.png` di %TEMP%.
 #[test]
 #[ignore]
 fn render_cc_enter_frames() {
-    let w = cc_spec(LookStyle::Tahoe).width + 2.0 * MARGIN;
-    let h = spec_height(&cc_spec(LookStyle::Tahoe));
+    let w = cc_spec(LookStyle::Clear).width + 2.0 * MARGIN;
+    let h = spec_height(&cc_spec(LookStyle::Clear));
     for (t, tag) in [(50.0, "50"), (130.0, "130"), (220.0, "220")] {
         ENTER_MS.with(|c| c.set(Some(t)));
         let name = format!("cc-enter-{tag}-dark.png");
@@ -648,7 +648,7 @@ fn render_anim2_filmstrips() {
     use crate::menu::textedit;
     for dark in [true, false] {
         let tag = if dark { "dark" } else { "light" };
-        let look = LookStyle::Tahoe;
+        let look = LookStyle::Clear;
         textedit::clear_all();
         film(
             &format!("anim2-list-to-password-{tag}.png"),
@@ -702,7 +702,7 @@ fn render_anim2_filmstrips() {
             wifi::preview_spec("list"),
             None,
         );
-        let old = nc_spec(LookStyle::Sequoia);
+        let old = nc_spec(LookStyle::Classic);
         let mut new = old.clone();
         if let Some(i) = new
             .widgets
@@ -714,7 +714,7 @@ fn render_anim2_filmstrips() {
         film(
             &format!("anim3-nc-remove-card-{tag}.png"),
             dark,
-            LookStyle::Sequoia,
+            LookStyle::Classic,
             old,
             new,
             None,
@@ -731,15 +731,15 @@ fn render_anim2_filmstrips() {
     textedit::clear_all();
 }
 
-// ---- cc1: Pusat Kontrol Tahoe/Golden Gate fungsional ----
+// ---- cc1: Pusat Kontrol Clear/Frosted fungsional ----
 
 /// Panel Pusat Kontrol deterministik (tanpa radio asli) dengan `setup` hanya untuk gaya kaca.
 fn cc_with(look: LookStyle, setup: impl Fn(&mut ControlCenterPanel)) -> PanelSpec {
     let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
     let mut p = ControlCenterPanel::new(None, Some(70), FocusMode::Off, n, n, 0);
     p.airplane = Some(false);
-    p.set_liquid(look != LookStyle::Sequoia);
-    if look != LookStyle::Sequoia {
+    p.set_glass(look != LookStyle::Classic);
+    if look != LookStyle::Classic {
         setup(&mut p);
     }
     p.spec()
@@ -751,7 +751,7 @@ fn render_cc(name: &str, setup: impl Fn(&mut ControlCenterPanel) + Copy, hover: 
             .iter()
             .map(|(l, _)| spec_height(&cc_with(*l, setup)))
             .fold(0.0, f32::max);
-        let w = cc_with(LookStyle::Tahoe, setup).width + 2.0 * MARGIN;
+        let w = cc_with(LookStyle::Clear, setup).width + 2.0 * MARGIN;
         let file = format!("cc1-{name}-{}.png", if dark { "dark" } else { "light" });
         grid(&file, dark, (w, h), |dc, look| {
             draw_card(dc, cc_with(look, setup), look, dark, None, hover)
@@ -918,12 +918,7 @@ fn matrix_spec() -> PanelSpec {
                     focus("", false),
                 ],
                 Some(media("", "", false)),
-                [
-                    "Stage Manager",
-                    "Screen Mirroring",
-                    "Dark Mode",
-                    "Screenshot",
-                ],
+                ["Multitasking", "Project", "Dark Mode", "Screenshot"],
             ),
             // Tersambung, perangkat, Focus aktif, media panjang sedang memutar.
             grid(
@@ -1032,7 +1027,7 @@ fn render_cc2_now_playing_art() {
         let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
         let mut p = ControlCenterPanel::new(None, Some(70), FocusMode::Off, n, n, 0);
         p.airplane = Some(false);
-        p.set_liquid(look != LookStyle::Sequoia);
+        p.set_glass(look != LookStyle::Classic);
         p.media = Some(crate::pill::MediaSummary {
             title: "Synthetic Song".into(),
             artist: "Test Artist".into(),
@@ -1048,7 +1043,7 @@ fn render_cc2_now_playing_art() {
                 .iter()
                 .map(|(l, _)| spec_height(&spec_for(*l, with_art)))
                 .fold(0.0, f32::max);
-            let w = spec_for(LookStyle::Sequoia, with_art).width + 2.0 * MARGIN;
+            let w = spec_for(LookStyle::Classic, with_art).width + 2.0 * MARGIN;
             let file = format!(
                 "cc2-now-playing-{name}-{}.png",
                 if dark { "dark" } else { "light" }

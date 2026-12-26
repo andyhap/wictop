@@ -1,4 +1,4 @@
-//! Tab Clipboard di pill (spesifikasi 4.5): riwayat hanya di RAM (tidak pernah ditulis ke disk
+//! Tab Clipboard di pill: riwayat hanya di RAM (tidak pernah ditulis ke disk
 //! atau dicatat ke log), menghormati format pengecualian password manager, maks 20 entri.
 
 use std::ffi::c_void;

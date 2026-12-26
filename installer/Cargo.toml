@@ -3,7 +3,9 @@ name = "wictop-setup"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Installer wictop untuk pengguna saat ini (pemakaian pribadi)"
+description = "Installer wictop untuk pengguna saat ini"
+license = "MIT"
+repository = "https://github.com/andyhap/wictop"
 
 # Crate terpisah: bukan bagian dari build wictop utama (tidak mengubah Cargo.lock utama).
 [workspace]

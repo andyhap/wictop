@@ -351,7 +351,7 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
                     } else {
                         look.disabled
                     };
-                    // Teks duduk 0.5 px di atas tengah.
+                    // Teks duduk 0.5 px di atas tengah agar terlihat terpusat.
                     let ty = y - 0.5;
                     pen.set(ink);
                     if row.checked {
@@ -427,7 +427,7 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
     Ok(())
 }
 
-/// Tepi kaca Liquid Glass (Tahoe & Golden Gate):
+/// Tepi kaca (gaya Clear & Frosted):
 /// - kaca "regular" (menu): garis gelap sangat tipis di luar memisahkan kaca dari latar;
 /// - kaca "clear" (modul Pusat Kontrol): tanpa garis gelap, benang putih lebih terang;
 /// - kilau spekular: cahaya dari kiri-atas (lebih kuat) dan pantulan kanan-bawah (lebih lemah),

@@ -1,4 +1,4 @@
-//! Jendela Pengaturan bawaan wictop (Direct2D murni, tanpa WebView/Electron; spesifikasi 5.1–5.4).
+//! Jendela Pengaturan bawaan wictop (Direct2D murni, tanpa WebView/Electron).
 //! Dibangun saat dibuka dan dihancurkan penuh saat ditutup (0% CPU & 0 RAM tambahan saat tertutup).
 //! Setiap perubahan langsung disimpan ke `config.toml` (menjaga komentar pengguna) dan diterapkan
 //! secara langsung ke bar & pill lewat pesan `WM_RELOAD_CONFIG`.
@@ -90,9 +90,9 @@ const PICKER_LABEL_H: f32 = 52.0;
 const PICKER_GAP: f32 = 12.0;
 const PREVIEW_RADIUS: f32 = 8.0;
 const LOOKS: [(LookStyle, &str, &str); 3] = [
-    (LookStyle::Sequoia, "Sequoia", "Classic frosted look"),
-    (LookStyle::Tahoe, "Tahoe", "Clear liquid glass"),
-    (LookStyle::GoldenGate, "Golden Gate", "Soft milky glass"),
+    (LookStyle::Classic, "Classic", "Acrylic bar and panels"),
+    (LookStyle::Clear, "Clear", "See-through glass"),
+    (LookStyle::Frosted, "Frosted", "Soft milky glass"),
 ];
 /// Kolom kode warna: lebar kolom, diameter kotak pratinjau warna, dan lebar ruang kotak itu (+ jarak).
 const HEX_W: f32 = 92.0;
@@ -127,7 +127,7 @@ enum Page {
 
 const PAGES: [(Page, &str, &str); 5] = [
     (Page::Bar, "\u{E713}", "Menu Bar"),
-    (Page::Island, "\u{E7F4}", "Dynamic Island"),
+    (Page::Island, "\u{E7F4}", "Island"),
     (Page::Appearance, "\u{E790}", "Appearance"),
     (Page::Layout, "\u{E8A1}", "Layout & Clock"),
     (Page::General, "\u{E753}", "Weather & General"),
@@ -1562,7 +1562,7 @@ fn groups_for(c: &Config, page: Page, startup: autostart::Mode) -> Vec<SettingGr
                 header: "Style",
                 rows: vec![
                     toggle_row(
-                        "Dynamic Island",
+                        "Island",
                         "Show the island at the top of the screen",
                         c.pill.enabled,
                         "pill",
@@ -2345,9 +2345,9 @@ fn row_height(ctrl: &Control) -> f32 {
 
 fn look_toml(look: LookStyle) -> &'static str {
     match look {
-        LookStyle::Sequoia => "\"sequoia\"",
-        LookStyle::Tahoe => "\"tahoe\"",
-        LookStyle::GoldenGate => "\"golden_gate\"",
+        LookStyle::Classic => "\"classic\"",
+        LookStyle::Clear => "\"clear\"",
+        LookStyle::Frosted => "\"frosted\"",
     }
 }
 
@@ -2385,7 +2385,7 @@ struct View<'a> {
     dragging_bar: bool,
 }
 
-/// Warna ikon tiap halaman (gaya pengaturan macOS: kotak berwarna, glyph putih).
+/// Warna ikon tiap halaman (kotak berwarna, glyph putih).
 fn page_tint(page: Page) -> Rgb {
     match page {
         Page::Bar => Rgb(10, 132, 255),
@@ -3390,8 +3390,8 @@ impl Scene<'_> {
 }
 
 /// Pratinjau mini satu gaya visual: desktop, bar, notch, dan panel Pusat Kontrol dengan material
-/// khas gaya itu (Sequoia: bar dan panel buram; Tahoe: bar tanpa latar dan ubin kaca bening yang
-/// melayang; Golden Gate: kaca frosted terang). Bentuk sederhana saja, tanpa gradien atau bitmap,
+/// khas gaya itu (Classic: bar dan panel buram; Clear: bar tanpa latar dan ubin kaca bening yang
+/// melayang; Frosted: kaca frosted terang). Bentuk sederhana saja, tanpa gradien atau bitmap,
 /// supaya murah digambar tiap frame.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_look_preview(
@@ -3403,10 +3403,6 @@ unsafe fn draw_look_preview(
     accent: Rgb,
     ease: f32,
 ) {
-    // Gambar asli (tertanam di exe); bila gagal dimuat, jatuh ke gambar buatan kode di bawah.
-    if crate::look_art::draw(dc, look, r, PREVIEW_RADIUS, ease) {
-        return;
-    }
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     let fill = |c: Rgb, a: f32, rr: D2D_RECT_F, rad: f32| {
         brush.SetColor(&color(c, a * ease));
@@ -3445,7 +3441,7 @@ unsafe fn draw_look_preview(
     let bar = rect(r.left, r.top, w, bar_h);
     let fg = if dark { white } else { black };
     match look {
-        LookStyle::Sequoia => {
+        LookStyle::Classic => {
             dc.PushAxisAlignedClip(&bar, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             if dark {
                 fill(black, 0.30, r, PREVIEW_RADIUS);
@@ -3454,7 +3450,7 @@ unsafe fn draw_look_preview(
             }
             dc.PopAxisAlignedClip();
         }
-        LookStyle::GoldenGate => {
+        LookStyle::Frosted => {
             dc.PushAxisAlignedClip(&bar, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             if dark {
                 fill(Rgb(92, 90, 92), 0.90, r, PREVIEW_RADIUS);
@@ -3463,8 +3459,8 @@ unsafe fn draw_look_preview(
             }
             dc.PopAxisAlignedClip();
         }
-        // Tahoe: bar tanpa latar, hanya isi.
-        LookStyle::Tahoe => {}
+        // Clear: bar tanpa latar, hanya isi.
+        LookStyle::Clear => {}
     }
     let cy = r.top + bar_h / 2.0;
     let dot = bar_h * 0.36;
@@ -3477,7 +3473,7 @@ unsafe fn draw_look_preview(
         let x = r.right - 6.0 - (i as f32 + 1.0) * dot * 2.0;
         fill(fg, 0.70, rect(x, cy - dot / 2.0, dot, dot), dot / 2.0);
     }
-    // Notch (Dynamic Island) di tengah atas.
+    // Notch/island di tengah atas.
     let nw = w * 0.24;
     fill(
         black,
@@ -3509,7 +3505,7 @@ unsafe fn draw_look_preview(
     };
     let panel = rect(px, py, pw, ph);
     match look {
-        LookStyle::Sequoia => {
+        LookStyle::Classic => {
             let (c, a) = if dark {
                 (Rgb(40, 40, 44), 0.92)
             } else {
@@ -3521,7 +3517,7 @@ unsafe fn draw_look_preview(
                 fill(tc, ta, tile(k), 3.5);
             }
         }
-        LookStyle::Tahoe => {
+        LookStyle::Clear => {
             // Ubin kaca jernih melayang tanpa wadah: hampir tembus, tepi terang, kilau atas.
             for k in 0..6 {
                 let t = tile(k);
@@ -3535,7 +3531,7 @@ unsafe fn draw_look_preview(
                 rim(t, 6.5, if dark { 0.55 } else { 0.90 });
             }
         }
-        LookStyle::GoldenGate => {
+        LookStyle::Frosted => {
             // Kaca susu: wadah pekat dan terang, ubin putih lembut, tepi halus.
             let (c, a) = if dark {
                 (Rgb(92, 90, 92), 0.90)
@@ -3684,7 +3680,7 @@ unsafe fn draw_toggle(
     brush.SetColor(&bg);
     dc.FillRoundedRectangle(&rounded(rect(x, y, TOGGLE_W, TOGGLE_H), r), brush);
 
-    // Kenop putih meluncur mulus + sedikit memanjang saat bergerak (seperti sakelar macOS).
+    // Kenop putih meluncur mulus + sedikit memanjang saat bergerak (umpan balik gerak).
     let travel = TOGGLE_W - TOGGLE_H;
     let kx = x + r + travel * t;
     let stretch = (4.0 * t * (1.0 - t)) * 3.0;
@@ -3984,7 +3980,7 @@ mod tests {
             dark: false,
             accent: Rgb(10, 132, 255),
             page: Page::Bar,
-            look: LookStyle::Tahoe,
+            look: LookStyle::Clear,
             scroll,
             sidebar_y: nav_y(0),
             page_anim: 1.0,
@@ -4043,7 +4039,7 @@ mod tests {
             dark,
             accent: Rgb(10, 132, 255),
             page,
-            look: LookStyle::Tahoe,
+            look: LookStyle::Clear,
             scroll,
             sidebar_y: nav_y(0),
             page_anim: 1.0,
@@ -4180,7 +4176,7 @@ mod tests {
                 dark: false,
                 accent: Rgb(10, 132, 255),
                 page: Page::Bar,
-                look: LookStyle::Tahoe,
+                look: LookStyle::Clear,
                 scroll: 300.0,
                 sidebar_y: nav_y(0),
                 page_anim: 1.0,
@@ -4297,7 +4293,7 @@ mod tests {
                         dark,
                         accent: Rgb(10, 132, 255),
                         page: *page,
-                        look: LookStyle::Tahoe,
+                        look: LookStyle::Clear,
                         dragging_bar: false,
                         scroll: 0.0,
                         sidebar_y: nav_y(pi),
@@ -4343,7 +4339,7 @@ mod tests {
                         dark: i % 2 == 0,
                         accent: Rgb(10, 132, 255),
                         page,
-                        look: LookStyle::Tahoe,
+                        look: LookStyle::Clear,
                         dragging_bar: false,
                         scroll: (i % 300) as f32,
                         sidebar_y: nav_y(pi),
@@ -4544,9 +4540,9 @@ mod tests {
         let u1 = update_toml_key(real, "items", "bluetooth", "true");
         let parsed: Config = toml::from_str(&u1).expect("updated items still valid TOML");
         assert!(parsed.items.bluetooth);
-        let u2 = update_toml_key(&u1, "appearance", "look", "\"tahoe\"");
+        let u2 = update_toml_key(&u1, "appearance", "look", "\"clear\"");
         let parsed2: Config = toml::from_str(&u2).expect("updated look still valid TOML");
-        assert_eq!(parsed2.appearance.look, LookStyle::Tahoe);
+        assert_eq!(parsed2.appearance.look, LookStyle::Clear);
     }
 
     /// Setiap tulisan baris Choice (untuk config bawaan dan config "Custom") harus diterima Config::parse.
@@ -4742,17 +4738,17 @@ mod tests {
                 })
                 .unwrap()
         };
-        // Sequoia = acrylic: redup.
+        // Classic = acrylic: redup.
         assert!(!state("").1);
-        // Tahoe tanpa latar: aktif, siklus Automatic -> White -> Black -> Automatic.
-        let tahoe = "[appearance]\nlook = \"tahoe\"\n";
-        assert_eq!(state(tahoe), ("Automatic".into(), true, "\"white\"".into()));
-        let white = format!("{tahoe}clear_text = \"white\"\n");
+        // Clear tanpa latar: aktif, siklus Automatic -> White -> Black -> Automatic.
+        let clear = "[appearance]\nlook = \"clear\"\n";
+        assert_eq!(state(clear), ("Automatic".into(), true, "\"white\"".into()));
+        let white = format!("{clear}clear_text = \"white\"\n");
         assert_eq!(state(&white), ("White".into(), true, "\"black\"".into()));
-        let black = format!("{tahoe}clear_text = \"black\"\n");
+        let black = format!("{clear}clear_text = \"black\"\n");
         assert_eq!(state(&black), ("Black".into(), true, "\"auto\"".into()));
-        // Latar dipaksa acrylic di Tahoe: redup lagi.
-        assert!(!state(&format!("{tahoe}backdrop = \"acrylic\"\n")).1);
+        // Latar dipaksa acrylic di Clear: redup lagi.
+        assert!(!state(&format!("{clear}backdrop = \"acrylic\"\n")).1);
     }
 
     #[test]
@@ -4927,7 +4923,7 @@ mod tests {
                         dark,
                         accent: Rgb(10, 132, 255),
                         page: Page::Appearance,
-                        look: LookStyle::Tahoe,
+                        look: LookStyle::Clear,
                         dragging_bar: false,
                         scroll: 0.0,
                         sidebar_y: nav_y(2),

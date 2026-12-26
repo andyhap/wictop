@@ -1,4 +1,4 @@
-//! Isi dan logika panel status Baterai (spesifikasi 3.8) dan Suara (spesifikasi 3.9).
+//! Isi dan logika panel status Baterai dan Suara.
 //! Dibangun di atas widget bersama di `crate::menu::widgets` dan host `crate::menu::panel`.
 
 use std::rc::Rc;
@@ -125,7 +125,7 @@ const ID_NC_CLOSE_BASE: u32 = 200;
 const ID_TRAY_APP_BASE: u32 = 100;
 const ID_TRAY_SETTINGS: u32 = 1;
 
-/// Panel Baterai: lebar 320, tinggi 90, radius 12 (Sequoia).
+/// Panel Baterai: lebar 320, tinggi 90, radius 12 (Classic).
 pub fn battery_spec(status: Option<battery::Status>) -> PanelSpec {
     let right = status
         .map(|s| format!("{}%", s.percent))
@@ -412,7 +412,7 @@ pub enum CcPage {
     Sound,
 }
 
-/// State panel Pusat Kontrol Sequoia (spesifikasi 3.14).
+/// State panel Pusat Kontrol Classic.
 pub struct ControlCenterPanel {
     page: CcPage,
     wifi: WifiState,
@@ -431,11 +431,11 @@ pub struct ControlCenterPanel {
     notify: Notify,
     open_settings: Notify,
     tag: usize,
-    /// Tahoe/Golden Gate: halaman utama memakai kisi modul kaca (`CcGrid`).
-    liquid: bool,
-    /// Susunan kontrol Tahoe/Golden Gate (dari `[control_center]`).
+    /// Clear/Frosted: halaman utama memakai kisi modul kaca (`CcGrid`).
+    glass: bool,
+    /// Susunan kontrol Clear/Frosted (dari `[control_center]`).
     cfg: CcConfig,
-    /// Mode sunting aktif (hanya Tahoe/Golden Gate, halaman utama).
+    /// Mode sunting aktif (hanya Clear/Frosted, halaman utama).
     edit: Option<EditState>,
     /// Mode Pesawat menurut radio (None = tak ada radio).
     airplane: Option<bool>,
@@ -488,7 +488,7 @@ impl ControlCenterPanel {
             notify,
             open_settings,
             tag,
-            liquid: false,
+            glass: false,
             cfg: CcConfig::default(),
             edit: None,
             airplane: airplane::read(),
@@ -508,9 +508,9 @@ impl ControlCenterPanel {
         self.cfg = cfg;
     }
 
-    /// Pakai tata letak Tahoe/Golden Gate untuk halaman utama.
-    pub fn set_liquid(&mut self, liquid: bool) {
-        self.liquid = liquid;
+    /// Pakai tata letak Clear/Frosted untuk halaman utama.
+    pub fn set_glass(&mut self, glass: bool) {
+        self.glass = glass;
     }
 
     pub fn focus(&self) -> FocusMode {
@@ -620,7 +620,7 @@ impl ControlCenterPanel {
 
     pub fn spec(&self) -> PanelSpec {
         let mut spec = self.page_spec();
-        if self.liquid {
+        if self.glass {
             // Layar untuk animasi pergantian: utama 0, sunting 1, pilih 2, halaman lain 1 (+ layar
             // dalam manajer Wi-Fi/Bluetooth).
             spec.anim.screen = Some(match (self.page, &self.edit) {
@@ -644,18 +644,18 @@ impl ControlCenterPanel {
     }
 
     fn main_spec(&self) -> PanelSpec {
-        let spec = self.sequoia_main_spec();
-        if self.liquid {
-            self.liquid_main_spec(spec)
+        let spec = self.classic_main_spec();
+        if self.glass {
+            self.glass_main_spec(spec)
         } else {
             spec
         }
     }
 
-    /// Tata letak Pusat Kontrol Tahoe/Golden Gate dari isi Sequoia yang sama dan
+    /// Tata letak Pusat Kontrol Clear/Frosted dari isi Classic yang sama dan
     /// susunan `cfg`: kisi kapsul + Now Playing + tombol bulat, slider, lalu "Edit Controls".
     /// Mode sunting dan daftar pilih memakai widget yang sama dengan penanda sunting.
-    fn liquid_main_spec(&self, spec: PanelSpec) -> PanelSpec {
+    fn glass_main_spec(&self, spec: PanelSpec) -> PanelSpec {
         let mut media = None;
         let mut sliders = Vec::new();
         for w in spec.widgets {
@@ -1093,7 +1093,7 @@ impl ControlCenterPanel {
         Outcome::Update(self.spec())
     }
 
-    fn sequoia_main_spec(&self) -> PanelSpec {
+    fn classic_main_spec(&self) -> PanelSpec {
         let (bright_val, bright_status, bright_enabled) = self.primary_brightness();
         let (vol, muted) = self
             .volume
@@ -1165,13 +1165,14 @@ impl ControlCenterPanel {
                     left_small: CcSmallTile {
                         id: ID_CC_STAGE,
                         icon: ICON_STAGE,
-                        label: "Stage Manager".into(),
+                        // Satu kata terlalu lebar untuk ubin kecil: dipecah dua baris.
+                        label: "Multi-\ntasking".into(),
                         active: false,
                     },
                     right_small: CcSmallTile {
                         id: ID_CC_MIRROR,
                         icon: ICON_MIRROR,
-                        label: "Screen Mirroring".into(),
+                        label: "Project".into(),
                         active: false,
                     },
                 },
@@ -1388,7 +1389,7 @@ impl ControlCenterPanel {
             right: CcSmallTile {
                 id: ID_CC_NIGHT_SHIFT,
                 icon: ICON_NIGHT_SHIFT,
-                label: "Night Shift".into(),
+                label: "Night Light".into(),
                 active: false,
             },
         });
@@ -1633,7 +1634,7 @@ impl ControlCenterPanel {
                 system::open_quick_settings();
                 Outcome::Close
             }
-            Event::Click(ID_CC_EDIT) if self.liquid => {
+            Event::Click(ID_CC_EDIT) if self.glass => {
                 self.edit = Some(EditState::default());
                 Outcome::Update(self.spec())
             }
@@ -1768,7 +1769,7 @@ pub fn focus_deadline(now_h: u8, now_m: u8, kind: u32) -> (u8, u8, u64) {
     )
 }
 
-/// Panel Focus dari ikon bar (spesifikasi 3.11: lebar 295, margin 13).
+/// Panel Focus dari ikon bar (lebar 295, margin 13).
 pub fn focus_spec(s: &FocusState) -> PanelSpec {
     let mut widgets = vec![
         Widget::Title {
@@ -1871,7 +1872,7 @@ impl FocusPanel {
     }
 }
 
-/// Tampilan cuaca (spesifikasi 3.12: lebar 330, suhu 34 pt, 5 kolom per jam; ganti lokasi lewat nama kota).
+/// Tampilan cuaca (lebar 330, suhu 34 pt, 5 kolom per jam; ganti lokasi lewat nama kota).
 pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
     let mut widgets = Vec::new();
     match data {
@@ -2208,14 +2209,14 @@ fn weather_toml_values(
     ]
 }
 
-/// Panel Notification Center (spesifikasi 3.15: kartu 344 + margin 10 = 364, tumpukan per app, widget Calendar & Clock).
+/// Panel Notification Center (kartu 344 + margin 10 = 364, tumpukan per app, widget Calendar & Clock).
 pub struct NotificationCenterPanel {
     snap: NoticeSnapshot,
     expanded_app: Option<String>,
     group_apps: Vec<String>,
     close_ids: Vec<u32>,
-    /// Tahoe/Golden Gate: modul kaca tanpa wadah (tanpa judul, "Clear" pill, gear Settings).
-    liquid: bool,
+    /// Clear/Frosted: modul kaca tanpa wadah (tanpa judul, "Clear" pill, gear Settings).
+    glass: bool,
     /// Versi snapshot notifikasi yang terakhir dilihat panel dan kapan terakhir disegarkan penuh:
     /// timer panel berdetak cepat, tetapi isi hanya dibangun ulang bila snapshot berubah (mis. logo
     /// baru selesai dimuat) atau tiap `FULL_REFRESH_MS` (jam dan kalender di widget).
@@ -2235,8 +2236,8 @@ fn nc_refresh_due(seen: u64, current: u64, elapsed_ms: u128) -> bool {
 }
 
 impl NotificationCenterPanel {
-    pub fn set_liquid(&mut self, liquid: bool) {
-        self.liquid = liquid;
+    pub fn set_glass(&mut self, glass: bool) {
+        self.glass = glass;
     }
 
     pub fn new() -> Self {
@@ -2250,7 +2251,7 @@ impl NotificationCenterPanel {
             expanded_app: None,
             group_apps: Vec::new(),
             close_ids: Vec::new(),
-            liquid: false,
+            glass: false,
         };
         s.rebuild_index();
         s
@@ -2291,7 +2292,7 @@ impl NotificationCenterPanel {
         clock_date: &str,
     ) -> PanelSpec {
         self.rebuild_index();
-        let mut widgets = if self.liquid {
+        let mut widgets = if self.glass {
             Vec::new()
         } else {
             vec![Widget::Title {
@@ -2381,7 +2382,7 @@ impl NotificationCenterPanel {
                     text: format!("{} more notifications", self.group_apps.len() - 6),
                 });
             }
-            if self.liquid {
+            if self.glass {
                 widgets.push(Widget::NcClear {
                     id: ID_NC_CLEAR_ALL,
                     label: "Clear".into(),
@@ -2471,7 +2472,7 @@ fn unix_now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Waktu notifikasi gaya macOS: "now", "5m ago", "3h ago", lalu "Yesterday" / jumlah hari.
+/// Waktu notifikasi ringkas: "now", "5m ago", "3h ago", lalu "Yesterday" / jumlah hari.
 /// `ticks` = UniversalTime WinRT (100 ns sejak 1601), `now` = detik Unix.
 fn relative_time(ticks: i64, now: i64) -> String {
     if ticks <= 0 {
@@ -2623,7 +2624,7 @@ mod relative_time_tests {
     use super::relative_time;
 
     #[test]
-    fn notification_ages_read_like_macos() {
+    fn notification_ages_are_short() {
         let now = 1_766_300_000; // detik Unix
         let at = |age: i64| (now - age + 11_644_473_600) * 10_000_000;
         assert_eq!(relative_time(at(5), now), "now");
@@ -2798,12 +2799,12 @@ mod tests {
             .any(|w| matches!(w, Widget::WeatherHourly { hours } if hours.len() == 1)));
     }
 
-    // ---- Pusat Kontrol Tahoe/Golden Gate: mode sunting (konfigurasi di memori, tanpa disk) ----
+    // ---- Pusat Kontrol Clear/Frosted: mode sunting (konfigurasi di memori, tanpa disk) ----
 
-    fn liquid_cc() -> ControlCenterPanel {
+    fn glass_cc() -> ControlCenterPanel {
         let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
         let mut p = ControlCenterPanel::new(None, Some(60), FocusMode::Off, n, n, 0);
-        p.set_liquid(true);
+        p.set_glass(true);
         p.airplane = Some(false);
         p
     }
@@ -2828,8 +2829,8 @@ mod tests {
     }
 
     #[test]
-    fn default_liquid_panel_has_airplane_instead_of_airdrop() {
-        let mut p = liquid_cc();
+    fn default_glass_panel_has_airplane_mode() {
+        let mut p = glass_cc();
         let spec = p.spec();
         let (caps, circles, media) = grid_of(&spec);
         assert_eq!(
@@ -2850,7 +2851,7 @@ mod tests {
 
     #[test]
     fn edit_mode_enters_picks_swaps_and_exits_with_esc() {
-        let mut p = liquid_cc();
+        let mut p = glass_cc();
         let normal = height(&p);
         assert!(matches!(
             p.handle(Event::Click(ID_CC_EDIT)),
@@ -2896,7 +2897,7 @@ mod tests {
 
     #[test]
     fn removing_controls_shrinks_the_panel_and_all_controls_adds_them_back() {
-        let mut p = liquid_cc();
+        let mut p = glass_cc();
         p.handle(Event::Click(ID_CC_EDIT));
         let full = height(&p);
         p.handle(Event::Click(ID_EDIT_SLIDER_REMOVE_BASE));
@@ -2927,7 +2928,7 @@ mod tests {
         assert_eq!(
             height(&p),
             widgets::layout(&{
-                let mut q = liquid_cc();
+                let mut q = glass_cc();
                 q.cfg = p.cfg.clone();
                 q.spec()
             })
@@ -2942,7 +2943,7 @@ mod tests {
 
     #[test]
     fn sliders_in_edit_mode_are_inert_and_removable() {
-        let mut p = liquid_cc();
+        let mut p = glass_cc();
         p.handle(Event::Click(ID_CC_EDIT));
         for w in p.spec().widgets {
             if let Widget::CcSliderTile {

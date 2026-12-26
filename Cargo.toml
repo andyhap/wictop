@@ -3,7 +3,9 @@ name = "wictop"
 version = "0.3.2"
 edition = "2021"
 publish = false
-description = "Menu bar + pill ringan untuk Windows 11 (pemakaian pribadi)"
+description = "Menu bar + pill ringan untuk Windows 11"
+license = "MIT"
+repository = "https://github.com/andyhap/wictop"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -263,7 +263,7 @@ impl Sizes {
     }
 
     /// Bentuk tujuan satu keadaan. Bila `privacy` aktif: lebar tertutup +16 pt dan gaya
-    /// `Notification` tetap muncul saat diam (spesifikasi 4.1).
+    /// `Notification` tetap muncul saat diam.
     pub fn target_with_privacy(&self, mode: Mode, hover: bool, privacy: bool, bar: Bar) -> Shape {
         let grow = hover && mode.closed();
         let priv_w = if privacy && mode.closed() { 16.0 } else { 0.0 };

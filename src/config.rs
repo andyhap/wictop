@@ -78,7 +78,7 @@ impl Default for Bar {
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Backdrop {
-    /// Ikut gaya: Sequoia = acrylic, Tahoe/Golden Gate = tanpa latar (seperti macOS 26/27).
+    /// Ikut gaya: Classic = acrylic, Clear/Frosted = tanpa latar.
     Auto,
     Acrylic,
     Mica,
@@ -119,17 +119,20 @@ pub enum Theme {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum LookStyle {
+    // Alias: nilai lama tetap diterima.
     #[default]
-    Sequoia,
-    Tahoe,
-    #[serde(alias = "golden")]
-    GoldenGate,
+    #[serde(alias = "sequoia")]
+    Classic,
+    #[serde(alias = "tahoe")]
+    Clear,
+    #[serde(alias = "golden_gate", alias = "golden")]
+    Frosted,
 }
 
 #[derive(Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
-    /// Gaya visual: "sequoia" (bawaan, kaca klasik) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca susu buram).
+    /// Gaya visual: "classic" (bawaan, kaca klasik) | "clear" (kaca bening) | "frosted" (kaca susu buram).
     pub look: LookStyle,
     /// Kunci lama `glass`: diterima, diabaikan.
     #[serde(rename = "glass")]
@@ -140,12 +143,12 @@ pub struct Appearance {
     pub color: Paint,
     /// Hanya dipakai dengan `color` tetap; None = 0.38.
     pub opacity: Option<f32>,
-    /// Transparansi kaca: 0 = bening, 0.5 = bawaan, 1 = pekat. Berlaku untuk bar dan menu.
+    /// "Glass transparency": 0 = bening, 0.5 = bawaan, 1 = pekat. Berlaku untuk bar dan menu.
     pub transparency: f32,
     /// "Reduce transparency": lapisan warna minimal 97%.
     pub reduce_transparency: bool,
     pub border_color: Paint,
-    /// Garis tipis di tepi bawah bar; 0 = tanpa garis (Sequoia).
+    /// Garis tipis di tepi bawah bar; 0 = tanpa garis (Classic).
     pub border_opacity: f32,
     /// 0 = otomatis: 20% di bar gelap, 10% di bar terang (warna = warna teks).
     pub highlight_opacity: f32,
@@ -167,7 +170,7 @@ impl Appearance {
     /// Latar bar setelah "auto" diterjemahkan sesuai gaya.
     pub fn effective_backdrop(&self) -> Backdrop {
         match (self.backdrop, self.look) {
-            (Backdrop::Auto, LookStyle::Sequoia) => Backdrop::Acrylic,
+            (Backdrop::Auto, LookStyle::Classic) => Backdrop::Acrylic,
             (Backdrop::Auto, _) => Backdrop::None,
             (b, _) => b,
         }
@@ -177,7 +180,7 @@ impl Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            look: LookStyle::Sequoia,
+            look: LookStyle::Classic,
             _glass: IgnoredGlass,
             theme: Theme::Auto,
             backdrop: Backdrop::Auto,
@@ -550,7 +553,7 @@ pub struct Ai {
     pub extra_roots: Vec<String>,
 }
 
-/// Susunan Pusat Kontrol Tahoe/Golden Gate (diubah lewat "Edit Controls"). Nilai yang salah
+/// Susunan Pusat Kontrol Clear/Frosted (diubah lewat "Edit Controls"). Nilai yang salah
 /// (id tak dikenal, kembar, jumlah salah) jatuh ke bawaan; lihat `bar::cc_layout`.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
@@ -741,7 +744,7 @@ impl TryFrom<String> for Highlight {
     }
 }
 
-/// Menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume). Angka bawaan = Sequoia.
+/// Menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume). Angka bawaan = Classic.
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Menu {
@@ -829,17 +832,30 @@ mod tests {
     #[test]
     fn looks_and_auto_backdrop() {
         for (txt, look, bd) in [
-            ("sequoia", LookStyle::Sequoia, Backdrop::Acrylic),
-            ("tahoe", LookStyle::Tahoe, Backdrop::None),
-            ("golden_gate", LookStyle::GoldenGate, Backdrop::None),
+            ("classic", LookStyle::Classic, Backdrop::Acrylic),
+            ("clear", LookStyle::Clear, Backdrop::None),
+            ("frosted", LookStyle::Frosted, Backdrop::None),
         ] {
             let c = Config::parse(&format!("[appearance]\nlook = \"{txt}\"\n")).unwrap();
             assert_eq!(c.appearance.look, look);
             assert_eq!(c.appearance.effective_backdrop(), bd);
         }
-        let forced = "[appearance]\nlook = \"tahoe\"\nbackdrop = \"acrylic\"\n";
+        let forced = "[appearance]\nlook = \"clear\"\nbackdrop = \"acrylic\"\n";
         let c = Config::parse(forced).unwrap();
         assert_eq!(c.appearance.effective_backdrop(), Backdrop::Acrylic);
+    }
+
+    #[test]
+    fn old_look_values_still_parse() {
+        for (old, look) in [
+            ("sequoia", LookStyle::Classic),
+            ("tahoe", LookStyle::Clear),
+            ("golden_gate", LookStyle::Frosted),
+            ("golden", LookStyle::Frosted),
+        ] {
+            let c = Config::parse(&format!("[appearance]\nlook = \"{old}\"\n")).unwrap();
+            assert_eq!(c.appearance.look, look, "{old}");
+        }
     }
 
     #[test]
@@ -1027,9 +1043,9 @@ mod tests {
 
     #[test]
     fn old_glass_key_is_accepted_and_ignored() {
-        for v in ["\"classic\"", "\"liquid\"", "\"anything\""] {
-            let c = Config::parse(&format!("[appearance]\nglass = {v}\nlook = \"tahoe\"")).unwrap();
-            assert_eq!(c.appearance.look, LookStyle::Tahoe);
+        for v in ["\"classic\"", "\"glass\"", "\"anything\""] {
+            let c = Config::parse(&format!("[appearance]\nglass = {v}\nlook = \"clear\"")).unwrap();
+            assert_eq!(c.appearance.look, LookStyle::Clear);
         }
     }
 

@@ -102,7 +102,7 @@ fn open(uri: &str) -> Action {
     Action::Open(uri.into(), None)
 }
 
-/// Menu logo (spesifikasi 3.2, dengan padanan Windows) plus menu wictop sendiri.
+/// Menu logo (dengan padanan Windows) plus menu wictop sendiri.
 pub fn logo(b: &mut Builder) -> Menu {
     let recent = recent_items();
     let recent = if recent.is_empty() {
@@ -189,7 +189,7 @@ fn recent_items() -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Menu nama aplikasi (spesifikasi 3.3). `hidden` = ada jendela yang disembunyikan Hide/Hide Others.
+/// Menu nama aplikasi. `hidden` = ada jendela yang disembunyikan Hide/Hide Others.
 pub fn app(b: &mut Builder, t: &Target, hidden: bool) -> Menu {
     let name = if t.name.is_empty() { "App" } else { &t.name };
     let settings = Chord {
@@ -338,7 +338,7 @@ pub fn real(b: &mut Builder, menu: HMENU, depth: u32) -> Menu {
     Menu::new(rows).tidy()
 }
 
-/// Bahasa input (spesifikasi 3.5): satu baris per layout "<badge>   <nama>".
+/// Bahasa input: satu baris per layout "<badge>   <nama>".
 pub fn input(b: &mut Builder, target: HWND, label: InputLabel) -> Menu {
     let current = keyboard::current(target);
     let mut rows: Vec<Row> = keyboard::installed()
@@ -376,7 +376,7 @@ pub fn ai_context(b: &mut Builder) -> Menu {
     ])
 }
 
-/// Menu klik kanan jam (spesifikasi 3.5): tanggal panjang, Date & Time Settings, Windows Notification Center.
+/// Menu klik kanan jam: tanggal panjang, Date & Time Settings, Windows Notification Center.
 pub fn clock_context(b: &mut Builder, long_date: &str) -> Menu {
     Menu::new(vec![
         Row::header(long_date),
@@ -386,7 +386,7 @@ pub fn clock_context(b: &mut Builder, long_date: &str) -> Menu {
     ])
 }
 
-/// Menu klik kanan Control Center (spesifikasi 3.5): aplikasi tray tersembunyi + Windows Quick Settings.
+/// Menu klik kanan Control Center: aplikasi tray tersembunyi + Windows Quick Settings.
 pub fn control_context(b: &mut Builder, tray_apps: &[TrayApp]) -> Menu {
     let mut rows = Vec::new();
     if tray_apps.is_empty() {

@@ -9,12 +9,12 @@ status untuk Baterai, Suara, Wi-Fi, Bluetooth, Pusat Kontrol, Focus, Cuaca, Pusa
 |---|---|
 | `model.rs` | isi menu, ukuran baris, tata letak, hit test, navigasi keyboard, penempatan layar (murni) |
 | `draw.rs` | gambar menu: bayangan (permukaan sendiri, sekali per ukuran) dan kartu |
-| `host.rs` | permukaan jendela: Windows.UI.Composition dengan visual host backdrop (blur DWM) dipotong persegi membulat + permukaan D2D; cadangan DirectComposition tanpa blur. Material per gaya: Sequoia = backdrop polos; Tahoe = + saturasi; Golden Gate = + blur gaussian + saturasi; bila rantai efek ditolak driver, jatuh ke backdrop polos |
+| `host.rs` | permukaan jendela: Windows.UI.Composition dengan visual host backdrop (blur DWM) dipotong persegi membulat + permukaan D2D; cadangan DirectComposition tanpa blur. Material per gaya: Classic = backdrop polos; Clear = + saturasi; Frosted = + blur gaussian + saturasi; bila rantai efek ditolak driver, jatuh ke backdrop polos |
 | `mod.rs` | mesin menu: tiap tingkat = jendela popup topmost; menu utama menjadi jendela depan dan memegang capture mouse; klik di luar menutup tanpa diteruskan; pesan `WM_MENU_*` ke bar |
 | `panel.rs` | jendela panel: `Session`, `Event{Click, RightClick, Toggle, Slide, WheelSlider, Refresh, Changed, Submit, Cancel}`, `Outcome{Keep, Update, Close}`; menutup saat kehilangan fokus, Esc, atau klik ulang di bar (penjaga 300 ms); `WM_PANEL_DONE` |
 | `widgets.rs` | `Widget` (enum), `PanelSpec`, `SpecAnim`, tata letak (`layout`), `hit`, gambar D2D (`PanelFonts`) |
 | `anim.rs` | logika murni animasi isi Pusat Notifikasi (jadwal masuk bertahap, geser/keluar/masuk per baris) dengan waktu dari `frame::now_ms`; `unit_enter` dipakai Pusat Kontrol: ubin muncul berurutan saat panel dibuka (`widgets::stagger_plan`) |
-| `liquid.rs` | resep kaca Tahoe/Golden Gate (blur/saturasi host backdrop) dan kekuatan tepi spekular `Strength.rim`; tepi digambar `draw::draw_glass_rim` yang sama untuk menu dan panel |
+| `glass.rs` | resep kaca Clear/Frosted (blur/saturasi host backdrop) dan kekuatan tepi spekular `Strength.rim`; tepi digambar `draw::draw_glass_rim` yang sama untuk menu dan panel |
 | `alert.rs` | alert konfirmasi daya (logika murni + kartu kaca dan scrim di tengah monitor kursor) |
 | `textedit.rs` | model kolom teks satu baris (penyisipan, caret, seleksi, topeng, tempel); password ditimpa nol saat dihapus |
 
@@ -31,7 +31,7 @@ dianimasikan saat spec berubah.
 
 ## Gaya kaca per Look
 
-`theme::GlassMaterial::from_look`: `Classic` (Sequoia), `Liquid` (Tahoe), `Frosted` (Golden Gate);
+`theme::GlassMaterial::from_look`: `Classic`, `Clear`, `Frosted` (sesuai gaya);
 `theme::panel_look`/`menu_look` memberi warna, radius, dan parameter tepi. Detail di [tema.md](tema.md).
 
 ## Invarian dan jebakan
