@@ -27,6 +27,7 @@ reduce_transparency = false # lapisan warna minimal 97%
 border_color = "auto" # garis tipis di tepi bawah bar ("auto" = warna teks)
 border_opacity = 0.0  # 0 = tanpa garis (Sequoia)
 highlight_opacity = 0.0 # 0 = otomatis: 20% di bar gelap, 10% di bar terang
+clear_text = "auto"   # teks bar tanpa latar: "auto" (ikut yang tampil di belakang bar) | "white" | "black"
 # Transparansi Windows mati / penghemat energi: bar dan menu jadi warna polos.
 
 [pill]                # pill ala Dynamic Island di tengah bar

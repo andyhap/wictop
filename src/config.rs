@@ -126,7 +126,7 @@ pub enum LookStyle {
     GoldenGate,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     /// Gaya visual: "sequoia" (bawaan, kaca klasik) | "tahoe" (Liquid Glass bening) | "golden_gate" (kaca susu buram).
@@ -149,6 +149,18 @@ pub struct Appearance {
     pub border_opacity: f32,
     /// 0 = otomatis: 20% di bar gelap, 10% di bar terang (warna = warna teks).
     pub highlight_opacity: f32,
+    /// Warna teks bar tanpa latar (`backdrop` efektif "none"); latar lain tidak terpengaruh.
+    pub clear_text: ClearText,
+}
+
+/// Warna teks bar tanpa latar: ikut yang tampil di belakang bar, atau tetap putih/hitam.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ClearText {
+    #[default]
+    Auto,
+    White,
+    Black,
 }
 
 impl Appearance {
@@ -176,6 +188,7 @@ impl Default for Appearance {
             border_color: Paint::Auto,
             border_opacity: 0.0,
             highlight_opacity: 0.0,
+            clear_text: ClearText::Auto,
         }
     }
 }

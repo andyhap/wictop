@@ -160,6 +160,8 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
   kembali ke jendela lain keduanya turun lagi. Flag fullscreen, `fs_window`, dan rekonsiliasi tidak disentuh
   (rekonsiliasi tetap membaca fullscreen selama menu terbuka). Task switcher (Alt+Tab/Win+Tab,
   `XamlExplorerHostIslandWindow`) sengaja tidak memunculkan bar. Tidak aktif di mode `auto_hide`.
+  Bar tanpa latar (`backdrop = "none"`) memakai acrylic sementara selama itu (`restyle` saat `peek`), karena
+  yang di belakangnya adalah game, bukan wallpaper; bar sekunder tetap memakai tampilan biasa.
 - Batas dan risiko: [batasan.md](batasan.md#bar-dan-fullscreen).
 
 ## 5. Penahan jendela (`src/bar/clamp.rs`)
@@ -193,7 +195,7 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/appbar.rs` | `SHAppBarMessage` (ABE_TOP), dilepas di setiap jalur keluar |
 | `src/backdrop.rs` | acrylic / Mica dari warna `theme` |
 | `src/theme.rs` | tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) → warna bar dan menu |
-| `src/wallpaper.rs` | terang wallpaper di bawah bar (WIC, thread sekali pakai) |
+| `src/wallpaper.rs` | terang layar di belakang bar: potongan layar per kejadian (cadangan: file wallpaper lewat WIC), thread sekali pakai |
 | `src/menu/` | mesin dropdown & panel: `model.rs` tata letak/keyboard menu (murni), `draw.rs` gambar menu, `host.rs` blur (Windows.UI.Composition) + animasi buka, `widgets.rs` widget panel bersama (slider, sakelar, header, baris lingkaran), `panel.rs` jendela panel status |
 | `src/render.rs` | Direct2D + DirectComposition (WARP, hemat RAM) |
 | `src/about.rs` | dialog About (Direct2D, satu instance, tanpa timer) |

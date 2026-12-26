@@ -63,6 +63,7 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE;
 
 pub const CLASS: PCWSTR = w!("WictopBar");
+
 const WM_APPBAR: u32 = WM_APP + 1;
 const WM_FOREGROUND: u32 = WM_APP + 2;
 const WM_VOLUME: u32 = WM_APP + 3;
@@ -94,6 +95,10 @@ const WM_AI_USAGE: u32 = WM_APP + 17;
 const WM_VIEW_DEFERRED: u32 = WM_APP + 18;
 /// Jendela fullscreen yang menyembunyikan sudut layar berubah posisi/ukuran (`wParam` = jendela).
 const WM_CORNER_WINDOW: u32 = WM_APP + 19;
+/// Hasil satu sampel layar di belakang bar (`wallpaper::sample`).
+const WM_WALL_SAMPLE: u32 = WM_APP + 20;
+/// wParam WM_WTSSESSION_CHANGE: sesi dibuka kuncinya.
+const WTS_SESSION_UNLOCK_EVENT: u32 = 8;
 const TIMER_CLOCK: usize = 1;
 /// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
 const TIMER_STARTUP: usize = 10;
@@ -111,6 +116,19 @@ const TIMER_WIFI_CLOSE: usize = 14;
 /// puluhan detik), sehingga event saja tidak cukup untuk masuk ke mode fullscreen.
 const TIMER_FS_ENTRY: usize = 15;
 const FS_ENTRY_MS: u32 = 1000;
+/// Sekali pakai: sampel berikutnya dari rangkaian pembacaan warna di belakang bar.
+const TIMER_WALL: usize = 16;
+/// Satu rangkaian = 5 sampel berjarak 400 ms (± 2 dtk). Wallpaper baru: 10 sampel (± 4 dtk), karena
+/// Windows mengumumkannya sebelum gambar baru selesai diproses dan tampil.
+const WALL_SAMPLES: u8 = 5;
+const WALL_SAMPLES_NEW: u8 = 10;
+const WALL_GAP_MS: u32 = 400;
+/// Jeda sampel kedua (konfirmasi cepat setelah sampel pertama) dan jeda awal setelah wallpaper baru
+/// (terukur: gambar baru sudah tampil ±0,5 dtk setelah pengumuman, sering lebih cepat).
+const WALL_CONFIRM_MS: u32 = 150;
+const WALL_NEW_DELAY_MS: u32 = 250;
+/// Durasi peralihan warna teks bar (putih <-> hitam) saat wallpaper berganti.
+const TEXT_FADE_MS: f64 = 300.0;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
 const TIMER_STATS: usize = 4;
@@ -205,6 +223,16 @@ struct Bar {
     look: Cell<BarLook>,
     /// Luminans wallpaper di bawah bar (hanya diukur untuk latar "none").
     wallpaper: Cell<Option<f32>>,
+    /// Sisa sampel rangkaian yang sedang berjalan (0 = tidak ada).
+    wall_left: Cell<u8>,
+    /// Keputusan sampel sebelumnya dalam rangkaian (None = belum ada).
+    wall_prev: Cell<Option<bool>>,
+    /// Rangkaian setelah wallpaper baru: tanpa histeresis (gambar baru dinilai apa adanya).
+    wall_fresh: Cell<bool>,
+    /// Pembacaan tertunda karena fullscreen/terkunci; dijalankan saat keluar fullscreen.
+    wall_pending: Cell<bool>,
+    /// Peralihan warna teks: (mulai, warna asal). Hanya hidup ±300 ms setelah keputusan berubah.
+    text_fade: Cell<Option<(f64, (crate::config::Rgb, f32))>>,
 
     view: RefCell<View>,
     /// Edit `View` yang datang saat `view` sedang dipinjam (pesan bersarang); diterapkan lewat `WM_VIEW_DEFERRED`.
@@ -344,6 +372,11 @@ pub fn run(config: Config) -> Result<bool> {
             theme: Cell::new(theme),
             look: Cell::new(look),
             wallpaper: Cell::new(None),
+            wall_left: Cell::new(0),
+            wall_prev: Cell::new(None),
+            wall_fresh: Cell::new(false),
+            wall_pending: Cell::new(false),
+            text_fade: Cell::new(None),
             view: RefCell::new(View::default()),
             view_edits: Default::default(),
             view_posted: Cell::new(false),
@@ -476,10 +509,13 @@ impl Bar {
         if config.items.privacy {
             privacy::start(Notify::new(self.hwnd, WM_PRIVACY));
         }
-        let reads_wallpaper = config.appearance.effective_backdrop() == Backdrop::None;
         drop(config);
-        if reads_wallpaper && self.wallpaper.get().is_none() {
-            wallpaper::measure(Notify::new(self.hwnd, WM_WALLPAPER));
+        if !self.reads_wallpaper() {
+            // Nilai lama bisa basi saat kembali ke otomatis (wallpaper berganti tanpa dibaca).
+            self.wallpaper.set(None);
+            self.wall_left.set(0);
+        } else if self.wallpaper.get().is_none() && self.wall_left.get() == 0 {
+            self.sample_wallpaper_after(1);
         }
         self.restyle();
         self.refresh_app();
@@ -522,23 +558,43 @@ impl Bar {
 
     /// Baca ulang tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) dan warnai bar.
     fn restyle(&self) {
+        self.restyle_with(true);
+    }
+
+    /// Hanya warna di belakang bar yang berubah (wallpaper): latar DWM tidak dipasang ulang selama
+    /// materialnya sama. Memasang ulang (accent, frame, atribut gelap) membuat bar berkedip sesaat.
+    fn recolor(&self) {
+        self.restyle_with(false);
+    }
+
+    fn restyle_with(&self, reapply: bool) {
         let config = self.config.borrow();
         let theme = theme::read(config.appearance.theme);
         let wallpaper = (config.appearance.effective_backdrop() == Backdrop::None)
             .then(|| self.wallpaper.get())
             .flatten();
-        let look = theme::bar_look(
+        let base = theme::bar_look(
             &theme,
             &config.appearance,
             &config.text,
             self.saver(),
             wallpaper,
         );
+        // Start/Search dibuka di atas fullscreen: yang di belakang bar adalah game, bukan wallpaper,
+        // jadi bar tanpa latar memakai kaca sementara (hanya bar utama yang muncul).
+        let look = if self.peek.get() && config.appearance.effective_backdrop() == Backdrop::None {
+            let mut glass = config.appearance.clone();
+            glass.backdrop = Backdrop::Acrylic;
+            theme::bar_look(&theme, &glass, &config.text, self.saver(), None)
+        } else {
+            base
+        };
         // Selama sapaan latar belum dipasang; `finish_startup` memasangnya penuh sekali.
-        if !self.startup.get() {
+        let reapply = reapply || self.look.get().material != look.material;
+        if !self.startup.get() && reapply {
             backdrop::apply(self.hwnd, &look, config.bar.rounded);
             for sec in self.secondaries.borrow().iter() {
-                sec.restyle(&look, config.bar.rounded);
+                sec.restyle(&base, config.bar.rounded);
             }
         }
         drop(config);
@@ -644,7 +700,9 @@ impl Bar {
 
     fn reveal_tick(&self) {
         let Some(t0) = self.reveal_start.get() else {
-            frame::stop(self.hwnd);
+            if self.text_fade.get().is_none() {
+                frame::stop(self.hwnd);
+            }
             return;
         };
         let reduced = self.reveal_reduced.get();
@@ -666,10 +724,44 @@ impl Bar {
         }
         if p >= 1.0 {
             self.reveal_start.set(None);
-            frame::stop(self.hwnd);
+            if self.text_fade.get().is_none() {
+                frame::stop(self.hwnd);
+            }
             // Satu gambar ulang penuh setelah reveal: tak ada item yang menunggu event.
             self.draw();
         }
+    }
+
+    /// Satu frame peralihan warna teks; selesai = berhenti menerima frame (kecuali reveal berjalan).
+    fn fade_tick(&self) {
+        let Some((t0, _)) = self.text_fade.get() else {
+            return;
+        };
+        if frame::now_ms() - t0 >= TEXT_FADE_MS {
+            self.text_fade.set(None);
+            if self.reveal_start.get().is_none() {
+                frame::stop(self.hwnd);
+            }
+        }
+        self.draw();
+    }
+
+    /// Warna teks yang digambar: selama peralihan, campuran warna asal -> tujuan (ease-out).
+    fn fading_text(&self, to: (crate::config::Rgb, f32)) -> (crate::config::Rgb, f32) {
+        let Some((t0, from)) = self.text_fade.get() else {
+            return to;
+        };
+        let p = ((frame::now_ms() - t0) / TEXT_FADE_MS).clamp(0.0, 1.0) as f32;
+        let e = 1.0 - (1.0 - p) * (1.0 - p);
+        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * e).round() as u8;
+        (
+            crate::config::Rgb(
+                mix(from.0 .0, to.0 .0),
+                mix(from.0 .1, to.0 .1),
+                mix(from.0 .2, to.0 .2),
+            ),
+            from.1 + (to.1 - from.1) * e,
+        )
     }
 
     /// Selaraskan mode sembunyi (auto_hide / hide_on_maximized) dengan AppBar dan EdgeTrigger.
@@ -1107,7 +1199,8 @@ impl Bar {
             center,
             config.pill.clock_in_notch(),
         );
-        let look = self.look.get();
+        let mut look = self.look.get();
+        look.text = self.fading_text(look.text);
         let frame = Frame {
             config: &config,
             look: &look,
@@ -1271,6 +1364,8 @@ impl Bar {
         self.refresh_app();
         self.tick_clock();
         self.place("resume");
+        // Slideshow/Spotlight bisa mengganti wallpaper selama tidur. Masih terkunci: ditunda.
+        self.sample_wallpaper_after(1500);
     }
 
     fn reload(&self) {
@@ -2386,9 +2481,15 @@ impl Bar {
     /// Satu jalur masuk/keluar fullscreen: dipakai ABN dan rekonsiliasi.
     fn set_fullscreen(&self, on: bool) {
         self.fullscreen.set(on);
-        self.peek.set(false);
+        let peeked = self.peek.replace(false);
         if !on {
             self.fs_window.set(None);
+        }
+        if peeked && self.clear_backdrop() {
+            self.restyle();
+        }
+        if !on && self.wall_pending.replace(false) {
+            self.sample_wallpaper_after(500);
         }
         self.fullscreen_votes.borrow_mut().reset();
         // SAFETY: jendela milik kita; timer hanya hidup selama fullscreen.
@@ -2541,6 +2642,11 @@ impl Bar {
             return;
         }
         self.peek.set(want);
+        // Bar tanpa latar: kaca dipasang sebelum naik dan dilepas setelah turun (lihat `restyle`).
+        let glass = self.clear_backdrop();
+        if glass && want {
+            self.restyle();
+        }
         // SAFETY: jendela milik kita; urutan z saja, tanpa aktivasi.
         unsafe {
             let z = if want { HWND_TOPMOST } else { HWND_BOTTOM };
@@ -2556,6 +2662,151 @@ impl Bar {
         }
         // Setelah z-order: pill ikut naik/turun, lalu animasinya masuk/keluar.
         pill::fullscreen(self.pill.get(), !want);
+        if glass && !want {
+            self.restyle();
+        }
+    }
+
+    /// Bar tanpa latar dengan teks otomatis: hanya saat itu layar di belakang bar dibaca.
+    fn reads_wallpaper(&self) -> bool {
+        let c = self.config.borrow();
+        c.appearance.effective_backdrop() == Backdrop::None
+            && c.appearance.clear_text == crate::config::ClearText::Auto
+    }
+
+    /// Sakelar latar: dipakai Start di atas fullscreen (kaca), apa pun pilihan warna teks.
+    fn clear_backdrop(&self) -> bool {
+        self.config.borrow().appearance.effective_backdrop() == Backdrop::None
+    }
+
+    /// Mulai rangkaian pembacaan warna di belakang bar setelah `delay_ms` (hanya bar tanpa latar).
+    /// Rangkaian yang sedang berjalan diulang dari awal.
+    fn sample_wallpaper_after(&self, delay_ms: u32) {
+        self.sample_wallpaper(delay_ms, WALL_SAMPLES);
+    }
+
+    fn sample_wallpaper(&self, delay_ms: u32, samples: u8) {
+        if !self.reads_wallpaper() {
+            return;
+        }
+        self.wall_left.set(samples);
+        self.wall_prev.set(None);
+        self.wall_fresh.set(samples == WALL_SAMPLES_NEW);
+        // SAFETY: timer sekali pakai pada jendela sendiri.
+        unsafe {
+            SetTimer(Some(self.hwnd), TIMER_WALL, delay_ms.max(1), None);
+        }
+    }
+
+    /// TIMER_WALL: ambil satu sampel. Fullscreen/terkunci: yang tampil bukan desktop, tunda.
+    fn wall_tick(&self) {
+        self.kill(TIMER_WALL);
+        if self.wall_left.get() == 0 {
+            return;
+        }
+        if self.fullscreen.get() || crate::activity::paused() {
+            self.wall_left.set(0);
+            self.wall_pending.set(true);
+            return;
+        }
+        wallpaper::sample(self.wall_strip(), Notify::new(self.hwnd, WM_WALL_SAMPLE));
+    }
+
+    /// Baris teratas monitor utama, tanpa kolom notch dan tanpa ujung kiri/kanan (sudut layar).
+    fn wall_strip(&self) -> wallpaper::Strip {
+        let mon = appbar::primary_monitor();
+        let edge = (48.0 * self.scale()).round() as i32;
+        let mut skip = Vec::new();
+        let pill = self.pill.get();
+        let mut r = RECT::default();
+        // SAFETY: hanya membaca posisi jendela pill milik kita.
+        if unsafe { IsWindowVisible(pill).as_bool() && GetWindowRect(pill, &mut r).is_ok() } {
+            skip.push((r.left, r.right));
+        }
+        wallpaper::Strip {
+            left: mon.left + edge,
+            right: mon.right - edge,
+            top: mon.top,
+            skip,
+        }
+    }
+
+    /// Hasil satu sampel. Belum ada nilai (start): sampel pertama langsung dipakai. Selain itu keputusan
+    /// baru dipakai bila dua sampel berturut-turut sepakat: satu frame wallpaper bergerak tidak
+    /// membalik warna, dan wallpaper baru yang tampil di tengah rangkaian tetap terbaca.
+    fn wall_sampled(&self, value: usize) {
+        let left = self.wall_left.get();
+        if left == 0 {
+            return;
+        }
+        if value == wallpaper::SAMPLE_FAILED {
+            self.wall_left.set(0);
+            // Cadangan: luminans file wallpaper (cara lama).
+            if self.wallpaper.get().is_none() {
+                wallpaper::measure(Notify::new(self.hwnd, WM_WALLPAPER));
+            }
+            return;
+        }
+        let lum = value as f32 / 1000.0;
+        let current = self.wallpaper.get().map(|l| l < wallpaper::DARK_BELOW);
+        // Histeresis hanya untuk gambar yang sama (wallpaper bergerak, bangun, buka kunci); wallpaper
+        // baru dinilai dengan batas apa adanya (terukur: 0.752 tetap putih karena histeresis).
+        let basis = if self.wall_fresh.get() { None } else { current };
+        let dark = wallpaper::is_dark(lum, basis);
+        let prev = self.wall_prev.replace(Some(dark));
+        self.wall_left.set(left - 1);
+        let decided = wallpaper::settle(current, prev, dark);
+        if let Some(dark) = decided {
+            let l = if dark {
+                lum.min(wallpaper::DARK_BELOW - 0.001)
+            } else {
+                lum.max(wallpaper::DARK_BELOW)
+            };
+            self.set_wallpaper(l);
+        }
+        if left > 1 {
+            // Sampel yang menyarankan perubahan dikonfirmasi cepat (terukur: gambar baru muncul
+            // ±400 ms setelah pengumuman), sisanya berjarak normal.
+            let gap = if prev.is_none() || (decided.is_none() && Some(dark) != current) {
+                WALL_CONFIRM_MS
+            } else {
+                WALL_GAP_MS
+            };
+            // SAFETY: timer sekali pakai pada jendela sendiri.
+            unsafe {
+                SetTimer(Some(self.hwnd), TIMER_WALL, gap, None);
+            }
+        }
+    }
+
+    /// Simpan luminans di belakang bar; gambar ulang hanya bila keputusan terang/gelap berubah.
+    fn set_wallpaper(&self, lum: f32) {
+        let before = self.wallpaper.get().map(|l| l < wallpaper::DARK_BELOW);
+        self.wallpaper.set(Some(lum));
+        if before == Some(lum < wallpaper::DARK_BELOW) {
+            return;
+        }
+        // Berganti dari keputusan yang sudah tampil: teks beralih halus dari warna yang sedang
+        // digambar (juga bila peralihan sebelumnya belum selesai).
+        // Peralihan dipasang sebelum menggambar, supaya frame pertama masih warna asal (tanpa kilat
+        // warna tujuan sebelum animasi mulai).
+        let from = self.fading_text(self.look.get().text);
+        let fade = before.is_some() && !self.startup.get() && !crate::motion::reduced();
+        if fade {
+            self.text_fade.set(Some((frame::now_ms(), from)));
+        }
+        self.recolor();
+        if fade {
+            frame::start(self.hwnd);
+        }
+        if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
+            if let Some(cc) = self.cc_panel.borrow().as_ref() {
+                if let Ok(mut c) = cc.try_borrow_mut() {
+                    c.refresh_theme();
+                    menu::panel::update(c.spec());
+                }
+            }
+        }
     }
 
     /// Turunkan jendela depan yang puncaknya di balik bar (lihat `clamp::clamp_top`).
@@ -2704,10 +2955,10 @@ impl Bar {
             unsafe { PCWSTR(lparam.0 as *const u16).to_string() }.unwrap_or_default()
         };
         let action = SYSTEM_PARAMETERS_INFO_ACTION(wparam.0 as u32);
-        if action == SPI_SETDESKWALLPAPER
-            && self.config.borrow().appearance.effective_backdrop() == Backdrop::None
-        {
-            wallpaper::measure(Notify::new(self.hwnd, WM_WALLPAPER));
+        // Pengaturan Windows mengirim SPI_SETDESKWALLPAPER; "Set as background" di Explorer hanya
+        // mengirim wParam 0 + "WindowsThemeElement" (terukur), jadi keduanya memicu pembacaan.
+        if action == SPI_SETDESKWALLPAPER || area == "WindowsThemeElement" {
+            self.sample_wallpaper(WALL_NEW_DELAY_MS, WALL_SAMPLES_NEW);
         }
         if area == "ImmersiveColorSet" || action == SPI_SETHIGHCONTRAST {
             self.restyle();
@@ -2732,6 +2983,7 @@ impl Bar {
             TIMER_FULLSCREEN => self.reconcile_fullscreen(),
             TIMER_FS_PENDING => self.fullscreen_pending_timer(),
             TIMER_FS_ENTRY => self.poll_fullscreen_entry(),
+            TIMER_WALL => self.wall_tick(),
             TIMER_WIFI_CLOSE => {
                 self.kill(TIMER_WIFI_CLOSE);
                 let due = menu::panel::open_tag() == Some(TAG_WIFI)
@@ -3113,16 +3365,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_WALLPAPER => {
-            bar.wallpaper.set(Some(wparam.0 as f32 / 1000.0));
-            bar.restyle();
-            if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
-                if let Some(cc) = bar.cc_panel.borrow().as_ref() {
-                    if let Ok(mut c) = cc.try_borrow_mut() {
-                        c.refresh_theme();
-                        menu::panel::update(c.spec());
-                    }
-                }
-            }
+            bar.set_wallpaper(wparam.0 as f32 / 1000.0);
+            LRESULT(0)
+        }
+        WM_WALL_SAMPLE => {
+            bar.wall_sampled(wparam.0);
             LRESULT(0)
         }
         WM_MENU_READY => {
@@ -3276,6 +3523,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         m if m == frame::message() => {
             frame::ack(hwnd);
             bar.reveal_tick();
+            bar.fade_tick();
             LRESULT(0)
         }
         // Bar ber-WS_EX_NOACTIVATE tapi DefWindowProc tetap mengaktifkannya saat diklik dan
@@ -3350,6 +3598,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if crate::activity::session_event(wparam.0 as u32) {
                 bar.activity_changed();
             }
+            if wparam.0 as u32 == WTS_SESSION_UNLOCK_EVENT {
+                bar.sample_wallpaper_after(1000);
+            }
             LRESULT(0)
         }
         WM_TIMECHANGE => {
@@ -3407,6 +3658,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
             }
             bar.sync_monitors();
+            bar.sample_wallpaper_after(800);
             LRESULT(0)
         }
         WM_PAINT => {

@@ -1819,6 +1819,7 @@ fn groups_for(c: &Config, page: Page, startup: autostart::Mode) -> Vec<SettingGr
                             },
                         },
                     },
+                    clear_text_row(c),
                     opt_row(
                         "Glass Transparency",
                         "How see-through the bar and menus are",
@@ -2169,6 +2170,35 @@ fn row_subtitle(row: &SettingRow, fonts: &Fonts, width: f32) -> String {
     }
 }
 
+/// "Bar Text": warna teks bar tanpa latar. Nonaktif (redup) bila bar memakai latar.
+fn clear_text_row(c: &Config) -> SettingRow {
+    let clear = c.appearance.effective_backdrop() == crate::config::Backdrop::None;
+    let current = opts::index_of_str(
+        opts::CLEAR_TEXT,
+        match c.appearance.clear_text {
+            crate::config::ClearText::Auto => "\"auto\"",
+            crate::config::ClearText::White => "\"white\"",
+            crate::config::ClearText::Black => "\"black\"",
+        },
+    );
+    let mut row = opt_row(
+        "Bar Text",
+        if clear {
+            "Follow the background, or always white or black"
+        } else {
+            "Only for a menu bar without backdrop"
+        },
+        "appearance",
+        "clear_text",
+        opts::CLEAR_TEXT,
+        current,
+    );
+    if let Control::Choice { enabled, .. } = &mut row.control {
+        *enabled = clear;
+    }
+    row
+}
+
 /// Baris yang mengosongkan logo kustom (kembali ke logo Windows). Nonaktif bila tidak ada logo kustom.
 fn reset_logo_row(has_custom: bool) -> SettingRow {
     SettingRow {
@@ -2296,6 +2326,7 @@ fn key_id(section: &'static str, key: &'static str) -> &'static str {
     match (section, key) {
         ("bar", "logo") => "bar.logo",
         ("bar", "height") => "bar.height",
+        ("appearance", "clear_text") => "appearance.clear_text",
         ("items", "input_label") => "items.input_label",
         ("text", "size") => "text.size",
         ("appearance", "transparency") => "appearance.transparency",
@@ -4690,6 +4721,38 @@ mod tests {
             .flat_map(|g| g.rows)
             .map(|r| r.control)
             .collect()
+    }
+
+    #[test]
+    fn bar_text_row_is_dimmed_unless_the_bar_has_no_backdrop() {
+        let state = |src: &str| {
+            let cfg = Config::parse(src).unwrap();
+            groups_for(&cfg, Page::Appearance, autostart::Mode::Off)
+                .into_iter()
+                .flat_map(|g| g.rows)
+                .find(|r| r.title == "Bar Text")
+                .map(|r| match r.control {
+                    Control::Choice {
+                        label,
+                        enabled,
+                        writes,
+                        ..
+                    } => (label, enabled, writes[0].2.clone()),
+                    _ => panic!("bukan pilihan"),
+                })
+                .unwrap()
+        };
+        // Sequoia = acrylic: redup.
+        assert!(!state("").1);
+        // Tahoe tanpa latar: aktif, siklus Automatic -> White -> Black -> Automatic.
+        let tahoe = "[appearance]\nlook = \"tahoe\"\n";
+        assert_eq!(state(tahoe), ("Automatic".into(), true, "\"white\"".into()));
+        let white = format!("{tahoe}clear_text = \"white\"\n");
+        assert_eq!(state(&white), ("White".into(), true, "\"black\"".into()));
+        let black = format!("{tahoe}clear_text = \"black\"\n");
+        assert_eq!(state(&black), ("Black".into(), true, "\"auto\"".into()));
+        // Latar dipaksa acrylic di Tahoe: redup lagi.
+        assert!(!state(&format!("{tahoe}backdrop = \"acrylic\"\n")).1);
     }
 
     #[test]

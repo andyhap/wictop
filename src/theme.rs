@@ -284,8 +284,13 @@ pub fn bar_look(
         };
     }
     if look.effective_backdrop() == Backdrop::None {
-        // Tanpa latar: teks putih kalau wallpaper di bawah bar cukup gelap (< 0.72).
-        let dark = wallpaper.map_or(theme.dark, |l| l < 0.72);
+        // Tanpa latar: teks putih kalau wallpaper di bawah bar cukup gelap (< 0.72), atau
+        // tetap putih/hitam sesuai pilihan pengguna.
+        let dark = match look.clear_text {
+            config::ClearText::White => true,
+            config::ClearText::Black => false,
+            config::ClearText::Auto => wallpaper.map_or(theme.dark, |l| l < 0.72),
+        };
         // Liquid Glass tanpa latar: putih 96% / hitam 90% (lebih tegas).
         let text = match text.color {
             Paint::Auto if liquid && text.opacity.is_none() => {
@@ -714,6 +719,38 @@ mod tests {
         assert_eq!((b.material, b.text.0), (Material::Clear, BLACK));
         let b = bar_look(&Theme::default(), &clear, &text, false, Some(0.5));
         assert_eq!(b.text.0, WHITE);
+
+        // Pilihan tetap mengabaikan latar; latar lain tidak terpengaruh pilihan ini.
+        for (choice, want) in [
+            (config::ClearText::White, WHITE),
+            (config::ClearText::Black, BLACK),
+        ] {
+            let fixed = Appearance {
+                clear_text: choice,
+                ..clear.clone()
+            };
+            for lum in [Some(0.0), Some(1.0), None] {
+                let b = bar_look(&Theme::default(), &fixed, &text, false, lum);
+                assert_eq!(
+                    (b.text.0, b.dark),
+                    (want, want == WHITE),
+                    "{choice:?} {lum:?}"
+                );
+            }
+            let acrylic = Appearance {
+                backdrop: Backdrop::Acrylic,
+                clear_text: choice,
+                ..appearance()
+            };
+            let plain = Appearance {
+                backdrop: Backdrop::Acrylic,
+                ..appearance()
+            };
+            assert_eq!(
+                bar_look(&Theme::default(), &acrylic, &text, false, None),
+                bar_look(&Theme::default(), &plain, &text, false, None)
+            );
+        }
     }
 
     #[test]

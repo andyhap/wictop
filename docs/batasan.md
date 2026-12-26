@@ -11,7 +11,7 @@ Perilaku yang disengaja atau keterbatasan dari Windows/aplikasi lain. Fitur dan 
   saat ia menjadi jendela depan. Game yang tak pernah menjadi jendela depan dan tak mengirim ABN tidak terdeteksi;
   `ABN(true)` saat fokus di monitor lain ditolak sampai jendelanya menjadi jendela depan.
 - Tombol Windows saat fullscreen memunculkan bar dan notch selama Start/Search terbuka (tidak di mode `auto_hide`;
-  Alt+Tab/Win+Tab tidak memunculkan bar). Masuk fullscreen bisa tertunda sampai 1 dtk bila event foreground tidak
+  Alt+Tab/Win+Tab tidak memunculkan bar). Bar tanpa latar memakai kaca selama itu. Masuk fullscreen bisa tertunda sampai 1 dtk bila event foreground tidak
   datang (polling 1 dtk).
 - Bar monitor kedua (`all_monitors`) turun di bawah aplikasi fullscreen di monitornya sendiri; fullscreen di monitor
   utama tidak menyembunyikan bar kedua. Bila shell tidak melaporkan "busy" untuk monitor kedua, bar tetap terlihat

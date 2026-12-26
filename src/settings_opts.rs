@@ -42,6 +42,11 @@ pub const GREETING_MS: &[Opt] = &[
     opt("Long", "5000"),
 ];
 pub const BAR_HEIGHT: &[Opt] = &[opt("Compact", "24"), opt("Tall", "30")];
+pub const CLEAR_TEXT: &[Opt] = &[
+    opt("Automatic", "\"auto\""),
+    opt("White", "\"white\""),
+    opt("Black", "\"black\""),
+];
 pub const CORNER_FULLSCREEN: &[Opt] = &[opt("Hide", "\"hide\""), opt("Keep", "\"keep\"")];
 
 /// Indeks opsi bila nilai angka `v` cocok (toleransi kecil untuk float).
@@ -454,7 +459,7 @@ mod tests {
 
     #[test]
     fn every_written_value_is_accepted_by_config_parse() {
-        let sections: [(&str, &str, &[Opt]); 7] = [
+        let sections: [(&str, &str, &[Opt]); 8] = [
             ("items", "input_label", INPUT_LABEL),
             ("text", "size", TEXT_SIZE),
             ("appearance", "transparency", TRANSPARENCY),
@@ -462,6 +467,7 @@ mod tests {
             ("startup", "hello_duration_ms", GREETING_MS),
             ("bar", "height", BAR_HEIGHT),
             ("corners", "fullscreen", CORNER_FULLSCREEN),
+            ("appearance", "clear_text", CLEAR_TEXT),
         ];
         for (section, key, table) in sections {
             for o in table {

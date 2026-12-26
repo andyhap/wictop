@@ -74,9 +74,31 @@ tanpa latar untuk Tahoe/Golden Gate (`Appearance::effective_backdrop`).
 
 ## Wallpaper (`wallpaper.rs`)
 
-Luminans wallpaper di bawah bar, hanya untuk warna teks pada `backdrop = "none"`. Diukur saat start dan saat
-Windows mengumumkan wallpaper baru (`WM_SETTINGCHANGE` `SPI_SETDESKWALLPAPER`) di thread sekali pakai; bukan
-dicek berkala, sehingga slideshow wallpaper bisa terlewat sampai pengumuman berikutnya.
+Terang di belakang bar, hanya untuk warna teks pada `backdrop = "none"` (putih di bawah 0.72) dengan
+`clear_text = "auto"`. Pilihan `"white"`/`"black"` ("Bar Text" di Settings) memakai warna tetap dan tidak membaca
+layar sama sekali; latar lain dan menu tidak terpengaruh pilihan ini.
+
+- **Sumber**: piksel yang benar-benar tampil, bukan file wallpaper. `wallpaper::sample` menyalin 3 baris teratas
+  monitor utama (mulai baris kedua, belum ada teks bar di sana) dengan `BitBlt` dari DC layar ke DIB kecil, di
+  thread sekali pakai. Kolom notch (persegi jendela pill) dan 48 px logis di kiri/kanan (sudut layar) dilewati.
+  Karena membaca layar, slideshow, Spotlight, dan aplikasi wallpaper bergerak ikut terbaca.
+- **Kapan**: hanya saat ada kejadian, tanpa timer berulang: start/muat ulang config (bila belum ada nilai),
+  wallpaper baru (`SPI_SETDESKWALLPAPER` dari Pengaturan, atau wParam 0 + `"WindowsThemeElement"` dari "Set as
+  background" di Explorer; +250 ms, 10 sampel), `WM_DISPLAYCHANGE`/`WM_DPICHANGED` (+800 ms), bangun dari
+  tidur (+1,5 dtk), buka kunci (+1 dtk). Selama fullscreen atau sesi terkunci yang tampil bukan desktop, jadi
+  pembacaan ditunda sampai keluar fullscreen (buka kunci memulai pembacaan sendiri).
+- **Rangkaian**: 5 sampel (wallpaper baru: 10); sampel kedua, dan sampel yang menyarankan perubahan, dikonfirmasi
+  150 ms kemudian, sisanya berjarak 400 ms (terukur: gambar baru tampil ±400 ms setelah pengumuman). Belum ada nilai (start): sampel pertama langsung
+  dipakai. Sesudahnya keputusan baru dipakai bila dua sampel berturut-turut sepakat (`wallpaper::settle`), jadi
+  satu frame wallpaper bergerak tidak membalik warna dan wallpaper baru yang tampil di tengah rangkaian tetap
+  terbaca. Histeresis ±0.04 di sekitar 0.72 mencegah warna teks bolak-balik pada gambar yang sama; wallpaper
+  baru dinilai tanpa histeresis. Bar hanya digambar ulang bila
+  keputusan terang/gelap berubah; saat itu warna teks beralih halus 300 ms (ease-out, lewat frame clock, berhenti
+  sesudahnya; langsung tanpa animasi bila "Animation effects" Windows mati).
+- **Cadangan**: bila pembacaan layar gagal dan belum ada nilai, `measure` membaca file wallpaper
+  (`SPI_GETDESKWALLPAPER`, WIC 96 x 54, 3 baris teratas).
+- **Batas**: wallpaper bergerak yang berubah dari terang ke gelap di antara kejadian tidak ikut terbaca; bar
+  monitor lain memakai keputusan monitor utama.
 
 ## Tes
 

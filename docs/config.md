@@ -66,6 +66,7 @@ bawaan atau berupa komentar).
 | `border_color` | teks | `"auto"` | seperti `color` | tidak | garis tepi bawah bar |
 | `border_opacity` | angka | 0.0 | 0..1 | tidak | 0 = tanpa garis |
 | `highlight_opacity` | angka | 0.0 | 0..1 | tidak | 0 = otomatis (20% gelap, 10% terang) |
+| `clear_text` | teks | `"auto"` | `"auto"`, `"white"`, `"black"` | ya ("Bar Text", redup bila bar berlatar) | warna teks bar tanpa latar; auto = ikut yang tampil di belakang bar (dibaca per kejadian), putih/hitam = tetap tanpa pembacaan layar. Latar lain dan menu tidak terpengaruh |
 | `glass` | (apa saja) | — | — | tidak | **kunci lama**: diterima dan diabaikan agar config lama tetap termuat |
 
 Bila transparansi Windows mati atau penghemat energi aktif, bar dan menu memakai warna polos; kontras
