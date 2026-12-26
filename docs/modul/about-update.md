@@ -24,7 +24,8 @@ Page` dan tidak bisa menimpa pemasangan lain.
 
 Alur (thread `wictop-update-install`): `Downloading…` -> unduh -> periksa -> tulis ke `%TEMP%\wictop-update\
 wictop-setup.exe` (berkas `.tmp` lalu rename) -> jalankan `wictop-setup.exe /S --run` (+ `--no-autostart` /
-`--no-shortcut` bila pengguna memang mematikannya; pembaruan tidak menyalakan ulang pilihan itu) -> `Installing…`.
+`--no-shortcut` bila pengguna memang mematikannya, juga `--no-autostart` saat mode High priority karena task-nya
+tetap dipakai; pembaruan tidak menyalakan ulang pilihan itu) -> `Installing…`.
 Pemasang menutup wictop (`wictop.exe --quit`), menimpa exe (yang lama disimpan sebagai `wictop-prev.exe`), lalu
 `--run` menjalankan wictop lagi; bila pemasangan gagal, wictop yang ada tetap dijalankan lagi. Bila pemasang keluar
 dengan kode bukan 0 dan wictop masih hidup, status menjadi `Couldn't run the installer` (log pemasang:

@@ -1,6 +1,8 @@
-//! Auto-start per pengguna lewat `HKCU\...\Run`. Tanpa admin/UAC. Hanya menyentuh satu nilai milik
-//! wictop ("wictop") di Run dan nilai "wictop" di `Explorer\StartupApproved\Run`; tidak pernah
-//! menyentuh HKLM, nilai aplikasi lain, scheduled task, atau layanan.
+//! Auto-start per pengguna, dua mode, tanpa admin/UAC:
+//! - **Normal**: `HKCU\...\Run`. Hanya menyentuh nilai "wictop" di Run dan di
+//!   `Explorer\StartupApproved\Run`; tidak pernah HKLM atau nilai aplikasi lain.
+//! - **High priority**: scheduled task milik pengguna ini (`startup_task`), dimulai saat logon tanpa
+//!   antrean startup Explorer. Saat mode ini aktif, nilai Run dihapus supaya wictop tidak dimulai dua kali.
 //!
 //! `StartupApproved\Run` dipakai Windows (Task Manager > Startup) untuk menyala/matikan entri Run:
 //! nilai biner dengan byte pertama genap (02/06) = diaktifkan, ganjil (03/07) = dimatikan
@@ -181,20 +183,100 @@ fn refresh_for(t: &Target, exe: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// Auto-start aktif (nilai Run ada dan tidak dimatikan lewat Task Manager).
+/// Mode auto-start yang sedang berlaku.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Off,
+    Normal,
+    High,
+}
+
+/// Mode dari keadaan Windows: task aktif = High; nilai Run aktif = Normal.
+fn mode_from(task_enabled: bool, run_enabled: bool) -> Mode {
+    if task_enabled {
+        Mode::High
+    } else if run_enabled {
+        Mode::Normal
+    } else {
+        Mode::Off
+    }
+}
+
+pub fn mode() -> Mode {
+    let task = crate::startup_task::query().is_some_and(|t| t.enabled);
+    mode_from(task, run_enabled())
+}
+
+/// Auto-start aktif (mode apa pun).
 pub fn enabled() -> bool {
+    mode() != Mode::Off
+}
+
+/// Hanya nilai Run (dipakai pembaruan: pemasang hanya mengurus Run).
+pub fn run_enabled() -> bool {
     is_enabled(&Target::system())
 }
 
+/// Nyala/mati dari menu: menyalakan memakai Normal, kecuali High sudah aktif.
 pub fn set(on: bool) -> Result<()> {
-    set_for(&Target::system(), on, &std::env::current_exe()?)
+    match (on, mode()) {
+        (true, Mode::High) => Ok(()),
+        (true, _) => set_mode(Mode::Normal),
+        (false, _) => set_mode(Mode::Off),
+    }
 }
 
-/// Dipanggil saat start: bila auto-start aktif tetapi path usang, perbarui.
-pub fn refresh_path() {
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = refresh_for(&Target::system(), &exe);
+pub fn set_mode(m: Mode) -> Result<()> {
+    let exe = std::env::current_exe()?;
+    let run = Target::system();
+    match m {
+        Mode::Off => {
+            // Run tetap dihapus walau task gagal dihapus; error task dilaporkan sesudahnya.
+            let task = crate::startup_task::remove();
+            set_for(&run, false, &exe)?;
+            task
+        }
+        Mode::Normal => {
+            set_for(&run, true, &exe)?;
+            crate::startup_task::remove()
+        }
+        Mode::High => {
+            // Run baru dihapus setelah task pasti terdaftar: gagal = mode lama tetap utuh.
+            crate::startup_task::install(&exe)?;
+            set_for(&run, false, &exe)
+        }
     }
+}
+
+/// Untuk pencopot: hapus task hanya bila menunjuk exe ini (task salinan lain dibiarkan).
+pub fn remove_own_task() -> Result<()> {
+    let exe = std::env::current_exe()?;
+    match crate::startup_task::query() {
+        Some(t) if same_path(&t.exe, &exe.display().to_string()) => crate::startup_task::remove(),
+        _ => Ok(()),
+    }
+}
+
+/// Dipanggil saat start: perbarui path usang, dan rapikan Run bila mode High aktif (mis. pemasang
+/// manual mencentang "Run at login" lagi untuk exe yang sama).
+pub fn refresh_path() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let run = Target::system();
+    if let Some(task) = crate::startup_task::query().filter(|t| t.enabled) {
+        if !task.exe.is_empty() && !Path::new(&task.exe).exists() {
+            let _ = crate::startup_task::install(&exe);
+        }
+        // Hanya Run yang menunjuk exe yang sama dengan task: salinan uji tidak menyentuh milik lain.
+        let duplicate =
+            read_string(&run.run, &run.value).is_some_and(|cmd| same_path(exe_of(&cmd), &task.exe));
+        if duplicate {
+            let _ = set_for(&run, false, &exe);
+        }
+        return;
+    }
+    let _ = refresh_for(&run, &exe);
 }
 
 #[cfg(test)]
@@ -251,6 +333,14 @@ mod tests {
         assert_eq!(exe_of(&cmd), r"C:\Program Files\wic top\wictop.exe");
         assert_eq!(exe_of(r"C:\a\b.exe --x"), r"C:\a\b.exe");
         assert!(same_path(r"c:\A\b.exe", r"C:/a/B.exe"));
+    }
+
+    #[test]
+    fn task_wins_over_run_and_disabled_task_falls_back() {
+        assert_eq!(mode_from(true, true), Mode::High);
+        assert_eq!(mode_from(true, false), Mode::High);
+        assert_eq!(mode_from(false, true), Mode::Normal);
+        assert_eq!(mode_from(false, false), Mode::Off);
     }
 
     #[test]

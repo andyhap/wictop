@@ -6,7 +6,7 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
 ## Struktur
 
 - **Halaman** (`enum Page`, `PAGES`): Menu Bar, Dynamic Island, Appearance, Layout & Clock, General.
-  `groups_for(config, page, autostart_on)` mengembalikan `Vec<SettingGroup { header, rows }>`; header
+  `groups_for(config, page, startup_mode)` mengembalikan `Vec<SettingGroup { header, rows }>`; header
   grup (Title Case, huruf tebal 13,5 pt) mis. `Menu Bar Items`, `Behavior`, `System Stats`, `Style`, `Alerts`, `Lyrics`, `Island Tabs`,
   `Style & Glass`, `Accent`, `Menu Bar`, `Clock`, `Text`, `Weather`, `General`.
 - **Tampilan**: sidebar memakai kotak ikon berwarna per halaman (`page_tint`: biru, ungu, merah muda, oranye,
@@ -20,7 +20,7 @@ penuh saat ditutup (0% CPU dan tanpa RAM tambahan saat tertutup).
   hanya dibutuhkan saat kompilasi; exe jadi tidak bergantung pada berkas lain.
 - **Jenis kontrol** (`enum Control`): `Toggle { on, section, key }`, `Cycle { label, next_toml, section, key }`,
   `Choice { label, id, writes }` (pilihan bernilai dinamis; satu klik bisa menulis beberapa kunci sekaligus),
-  `Autostart`, `OpenConfig`, `LookPicker` (tiga kartu pratinjau gaya), `AccentMode` (tombol siklus warna
+  `Autostart { on, high }` (dua baris: "Open at Login" dan "High Priority Startup"), `OpenConfig`, `LookPicker` (tiga kartu pratinjau gaya), `AccentMode` (tombol siklus warna
   aksen), `HexField` (kolom kode warna).
 - `settings_opts.rs` (murni, tanpa Win32): tabel opsi bertipe (`INPUT_LABEL`, `TEXT_SIZE`, `TRANSPARENCY`,
   `POWER_TIMEOUT`, `GREETING_MS`, `BAR_HEIGHT`), pencocokan nilai (`index_of_num`, `index_of_str`), dan

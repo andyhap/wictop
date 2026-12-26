@@ -45,7 +45,11 @@ keduanya belum ada**; tidak pernah menimpa dan tidak pernah membuat config kedua
 
 Dicentang: nilai Run ditulis ke exe terpasang (menimpa nilai lama, termasuk yang menunjuk salinan lain).
 Tidak dicentang: nilai Run dihapus hanya bila menunjuk exe terpasang atau lokasi pemasangan sebelumnya; nilai yang
-menunjuk tempat lain (mis. salinan portabel) dibiarkan.
+menunjuk tempat lain (mis. salinan portabel) dibiarkan. Installer tidak mengurus mode High priority (scheduled
+task); pembaruan dari About meneruskan `--no-autostart` bila mode itu aktif sehingga Run tidak ditulis, dan task tetap
+menunjuk exe di path yang sama. Bila Run tetap ditulis untuk exe yang sama (pasang manual dengan centang), wictop
+menghapusnya saat start. Saat copot, `uninstall.exe` menjalankan `wictop.exe --remove-startup-task` (maks 5 dtk)
+sebelum menghapus berkas: task dihapus hanya bila menunjuk exe itu.
 
 ## Memasang dan memperbarui
 

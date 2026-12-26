@@ -152,8 +152,11 @@ enum Control {
         /// Nonaktif: digambar redup (`tokens::DISABLED_ALPHA`), tanpa hit/hover/tekan.
         enabled: bool,
     },
+    /// Sakelar auto-start. `high` = baris "High Priority Startup" (Task Scheduler); selain itu baris
+    /// "Open at Login" (mode apa pun).
     Autostart {
         on: bool,
+        high: bool,
     },
     /// Pilih gambar logo kustom lewat dialog berkas. Tombol selalu "Choose…"; `name` = nama berkas
     /// terpasang (kosong = tidak ada) yang tampil di subjudul baris.
@@ -561,7 +564,13 @@ impl State {
     }
 
     fn build_groups(&self) -> Vec<SettingGroup> {
-        let mut groups = groups_for(&self.config, self.page, autostart::enabled());
+        // Task Scheduler/registry hanya dibaca untuk halaman yang menampilkan sakelar startup.
+        let startup = if self.page == Page::General {
+            autostart::mode()
+        } else {
+            autostart::Mode::Off
+        };
+        let mut groups = groups_for(&self.config, self.page, startup);
         if let Some(ed) = &self.edit {
             apply_edit(&mut groups, ed);
         }
@@ -834,11 +843,21 @@ impl State {
                 self.write_many_and_reload(&refs);
                 self.start_anim();
             }
-            Control::Autostart { on } => {
-                self.toggles
-                    .entry("autostart".into())
-                    .or_insert(if on { 1.0 } else { 0.0 });
-                let _ = autostart::set(!on);
+            Control::Autostart { on, high } => {
+                let result = if high {
+                    autostart::set_mode(if on {
+                        autostart::Mode::Normal
+                    } else {
+                        autostart::Mode::High
+                    })
+                } else {
+                    autostart::set(!on)
+                };
+                if let Err(e) = result {
+                    // Di thread lain: kotak pesan modal di thread UI akan memompa pesan Settings.
+                    let msg = format!("Couldn't change startup: {}", e.message());
+                    std::thread::spawn(move || crate::system::error_box(&msg));
+                }
                 self.refresh_groups();
                 self.start_anim();
                 self.paint();
@@ -1241,12 +1260,20 @@ impl State {
 fn toggle_key_state(ctrl: &Control) -> Option<(String, bool)> {
     match ctrl {
         Control::Toggle { on, section, key } => Some((format!("{section}.{key}"), *on)),
-        Control::Autostart { on } => Some(("autostart".into(), *on)),
+        Control::Autostart { on, high } => Some((autostart_key(*high).into(), *on)),
         _ => None,
     }
 }
 
-fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
+fn autostart_key(high: bool) -> &'static str {
+    if high {
+        "autostart.high"
+    } else {
+        "autostart"
+    }
+}
+
+fn groups_for(c: &Config, page: Page, startup: autostart::Mode) -> Vec<SettingGroup> {
     match page {
         Page::Bar => vec![
             SettingGroup {
@@ -1931,7 +1958,18 @@ fn groups_for(c: &Config, page: Page, autostart_on: bool) -> Vec<SettingGroup> {
                     SettingRow {
                         title: "Open at Login",
                         subtitle: "Start wictop when you sign in",
-                        control: Control::Autostart { on: autostart_on },
+                        control: Control::Autostart {
+                            on: startup != autostart::Mode::Off,
+                            high: false,
+                        },
+                    },
+                    SettingRow {
+                        title: "High Priority Startup",
+                        subtitle: "Start right at sign-in, ahead of other startup apps",
+                        control: Control::Autostart {
+                            on: startup == autostart::Mode::High,
+                            high: true,
+                        },
                     },
                     toggle_row(
                         "Greeting on Startup",
@@ -2728,14 +2766,13 @@ fn draw_content(
                             .unwrap_or(if *on { 1.0 } else { 0.0 });
                         draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
                     }
-                    Control::Autostart { on } => {
+                    Control::Autostart { on, high } => {
                         let tx = cx + cw - inner - TOGGLE_W;
                         let ty = ry + (ROW_H - TOGGLE_H) / 2.0;
-                        let pos = toggles.get("autostart").copied().unwrap_or(if *on {
-                            1.0
-                        } else {
-                            0.0
-                        });
+                        let pos = toggles
+                            .get(autostart_key(*high))
+                            .copied()
+                            .unwrap_or(if *on { 1.0 } else { 0.0 });
                         draw_toggle(dc, &brush, tx, ty, pos, dark, accent, page_ease);
                     }
                     Control::Cycle { .. }
@@ -3896,7 +3933,7 @@ mod tests {
         for width in [715u32, 540] {
             for dark in [false, true] {
                 for page in [Page::Bar, Page::Appearance] {
-                    let groups = groups_for(&cfg, page, false);
+                    let groups = groups_for(&cfg, page, autostart::Mode::Off);
                     let t = crate::testutil::Target::new(width, 640);
                     let mut cache = None;
                     let mut check = |label: &str, t: &crate::testutil::Target| {
@@ -3942,7 +3979,7 @@ mod tests {
     #[ignore]
     fn render_scroll_cached() {
         let fonts = Fonts::new("Segoe UI").unwrap();
-        let groups = groups_for(&Config::default(), Page::Bar, false);
+        let groups = groups_for(&Config::default(), Page::Bar, autostart::Mode::Off);
         let mut cache = None;
         render_png("wictop-settings-cached-300.png", 715, 640, |dc| {
             scene_frame(dc, &fonts, &groups, &mut cache, 715.0, 640.0, 300.0, true);
@@ -3987,7 +4024,7 @@ mod tests {
     #[ignore]
     fn bench_settings_scroll_cached() {
         let fonts = Fonts::new("Segoe UI").unwrap();
-        let groups = groups_for(&Config::default(), Page::Bar, false);
+        let groups = groups_for(&Config::default(), Page::Bar, autostart::Mode::Off);
         for (w, h) in [(715.0f32, 640.0f32), (540.0, 640.0)] {
             let mut cache = None;
             let ms = crate::testutil::time_frames(w as u32, h as u32, 300, |i, dc| {
@@ -4052,7 +4089,7 @@ mod tests {
             cfg.bar.logo_path = p;
         }
         for (pi, (page, _, name)) in PAGES.iter().enumerate() {
-            let groups = groups_for(&cfg, *page, false);
+            let groups = groups_for(&cfg, *page, autostart::Mode::Off);
             let h = match page {
                 Page::Bar => 1760.0,
                 Page::Island => 1250.0,
@@ -4110,7 +4147,7 @@ mod tests {
         let cfg = Config::default();
         for (width, height) in [(715.0f32, 640.0f32), (540.0, 640.0)] {
             for (pi, page) in [(0usize, Page::Bar), (1, Page::Island)] {
-                let groups = groups_for(&cfg, page, false);
+                let groups = groups_for(&cfg, page, autostart::Mode::Off);
                 let hover = HashMap::new();
                 let ms = crate::testutil::time_frames(width as u32, height as u32, 200, |i, dc| {
                     let mut hits = Vec::new();
@@ -4231,7 +4268,7 @@ mod tests {
     fn content_height_covers_all_rows() {
         let cfg = Config::default();
         for (page, _, _) in PAGES {
-            let g = groups_for(&cfg, page, false);
+            let g = groups_for(&cfg, page, autostart::Mode::Off);
             let rows: f32 = g
                 .iter()
                 .flat_map(|x| x.rows.iter())
@@ -4267,7 +4304,11 @@ mod tests {
             }
         }
         for (page, _, label) in PAGES {
-            for on in [false, true] {
+            for on in [
+                autostart::Mode::Off,
+                autostart::Mode::Normal,
+                autostart::Mode::High,
+            ] {
                 for g in groups_for(&cfg, page, on) {
                     let mut all = vec![g.header, label];
                     for r in &g.rows {
@@ -4339,7 +4380,7 @@ mod tests {
         let custom = make_custom();
         for cfg in [Config::default(), make_custom()] {
             for page in [Page::Bar, Page::Appearance, Page::Layout, Page::General] {
-                for g in groups_for(&cfg, page, false) {
+                for g in groups_for(&cfg, page, autostart::Mode::Off) {
                     for r in g.rows {
                         if let Control::Choice { writes, .. } = r.control {
                             assert!(!writes.is_empty());
@@ -4355,10 +4396,10 @@ mod tests {
             }
         }
         // Nilai kustom tampil "Custom" dan belum ditimpa (baris hanya menawarkan preset pertama).
-        let labels: Vec<(String, String)> = groups_for(&custom, Page::Layout, false)
+        let labels: Vec<(String, String)> = groups_for(&custom, Page::Layout, autostart::Mode::Off)
             .into_iter()
-            .chain(groups_for(&custom, Page::Appearance, false))
-            .chain(groups_for(&custom, Page::General, false))
+            .chain(groups_for(&custom, Page::Appearance, autostart::Mode::Off))
+            .chain(groups_for(&custom, Page::General, autostart::Mode::Off))
             .flat_map(|g| g.rows)
             .filter_map(|r| match r.control {
                 Control::Choice { label, .. } => Some((r.title.to_string(), label)),
@@ -4378,14 +4419,15 @@ mod tests {
             assert_eq!(l.1, "Custom", "{title}");
         }
         // Bawaan: label opsi bernama.
-        let d: Vec<(String, String)> = groups_for(&Config::default(), Page::Layout, false)
-            .into_iter()
-            .flat_map(|g| g.rows)
-            .filter_map(|r| match r.control {
-                Control::Choice { label, .. } => Some((r.title.to_string(), label)),
-                _ => None,
-            })
-            .collect();
+        let d: Vec<(String, String)> =
+            groups_for(&Config::default(), Page::Layout, autostart::Mode::Off)
+                .into_iter()
+                .flat_map(|g| g.rows)
+                .filter_map(|r| match r.control {
+                    Control::Choice { label, .. } => Some((r.title.to_string(), label)),
+                    _ => None,
+                })
+                .collect();
         assert!(d.contains(&("Time Format".into(), "24-hour".into())));
         assert!(d.contains(&("Date".into(), "Short".into())));
         assert!(d.contains(&("Menu Bar Height".into(), "Compact".into())));
@@ -4432,7 +4474,7 @@ mod tests {
     fn custom_logo_row_shows_name_in_subtitle_and_short_button() {
         let mut cfg = Config::default();
         cfg.bar.logo_path = r"C:\Users\me\Pictures\avatars-XF0QD2iFZ.png".into();
-        let row = groups_for(&cfg, Page::Bar, false)
+        let row = groups_for(&cfg, Page::Bar, autostart::Mode::Off)
             .into_iter()
             .flat_map(|g| g.rows)
             .find(|r| r.title == "Custom Logo")
@@ -4442,7 +4484,7 @@ mod tests {
         assert_eq!(row_subtitle(&row, &fonts, 1000.0), "avatars-XF0QD2iFZ.png");
         let narrow = row_subtitle(&row, &fonts, 100.0);
         assert!(narrow.ends_with(".png") && narrow.contains('…'), "{narrow}");
-        let none = groups_for(&Config::default(), Page::Bar, false)
+        let none = groups_for(&Config::default(), Page::Bar, autostart::Mode::Off)
             .into_iter()
             .flat_map(|g| g.rows)
             .find(|r| r.title == "Custom Logo")
@@ -4454,7 +4496,7 @@ mod tests {
     fn every_page_stays_within_the_height_budget() {
         let cfg = Config::default();
         for (page, _, name) in PAGES {
-            let h = content_height(&groups_for(&cfg, page, false));
+            let h = content_height(&groups_for(&cfg, page, autostart::Mode::Off));
             assert!(h <= 1760.0, "{name}: {h}");
         }
     }
@@ -4464,7 +4506,7 @@ mod tests {
         let cfg = Config::default();
         let mut seen = std::collections::HashSet::new();
         for (page, _, _) in PAGES {
-            for g in groups_for(&cfg, page, false) {
+            for g in groups_for(&cfg, page, autostart::Mode::Off) {
                 for r in g.rows {
                     let id = match &r.control {
                         Control::Toggle { section, key, .. }
@@ -4489,7 +4531,7 @@ mod tests {
     }
 
     fn appearance_controls(cfg: &Config) -> Vec<Control> {
-        groups_for(cfg, Page::Appearance, false)
+        groups_for(cfg, Page::Appearance, autostart::Mode::Off)
             .into_iter()
             .flat_map(|g| g.rows)
             .map(|r| r.control)
@@ -4620,7 +4662,7 @@ mod tests {
     fn accent_row_keys_do_not_clash_and_fit_the_budget() {
         // "Custom Color" menambah satu baris; halaman Appearance tetap dalam anggaran tinggi.
         let cfg = Config::parse("[menu]\nhighlight = \"#FF7A00\"").unwrap();
-        let groups = groups_for(&cfg, Page::Appearance, false);
+        let groups = groups_for(&cfg, Page::Appearance, autostart::Mode::Off);
         assert!(content_height(&groups) <= 1500.0);
         assert_eq!(
             groups.last().map(|g| (g.header, g.rows.len())),
@@ -4644,7 +4686,7 @@ mod tests {
         ];
         for (name, value, typing) in cases {
             let cfg = Config::parse(&format!("[menu]\nhighlight = \"{value}\"")).unwrap();
-            let mut groups = groups_for(&cfg, Page::Appearance, false);
+            let mut groups = groups_for(&cfg, Page::Appearance, autostart::Mode::Off);
             if let Some(buf) = typing {
                 let mut ed = HexEdit::new(buf);
                 ed.selected = name == "custom-select";
@@ -4695,7 +4737,7 @@ mod tests {
     fn lyrics_settings_live_in_one_island_group() {
         let cfg = Config::default();
         let keys = |page| -> Vec<String> {
-            groups_for(&cfg, page, false)
+            groups_for(&cfg, page, autostart::Mode::Off)
                 .into_iter()
                 .flat_map(|g| g.rows)
                 .filter_map(|r| match r.control {
@@ -4704,7 +4746,7 @@ mod tests {
                 })
                 .collect()
         };
-        let island = groups_for(&cfg, Page::Island, false);
+        let island = groups_for(&cfg, Page::Island, autostart::Mode::Off);
         let g = island
             .iter()
             .find(|g| g.header == "Lyrics")
@@ -4730,7 +4772,7 @@ mod tests {
         for k in ["items.lyrics", "pill.lyrics", "lyrics.online"] {
             assert_eq!(island_keys.iter().filter(|x| *x == k).count(), 1, "{k}");
         }
-        assert!(groups_for(&cfg, Page::General, false)
+        assert!(groups_for(&cfg, Page::General, autostart::Mode::Off)
             .iter()
             .any(|g| g.header == "Weather"));
     }

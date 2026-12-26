@@ -96,3 +96,26 @@ pub fn launch(dir: &Path) {
             .spawn();
     }
 }
+
+/// `wictop.exe --remove-startup-task`: wictop menghapus task startup High priority miliknya (hanya bila
+/// task menunjuk exe ini). Ditunggu paling lama `timeout`; macet = dibiarkan, pencopotan lanjut.
+pub fn remove_startup_task(exe: &Path, timeout: Duration) {
+    if !exe.is_file() {
+        return;
+    }
+    let Ok(mut child) = std::process::Command::new(exe)
+        .arg("--remove-startup-task")
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+    else {
+        return;
+    };
+    let end = Instant::now() + timeout;
+    while Instant::now() < end {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+}

@@ -15,13 +15,23 @@ baru punya nilai bawaan). Klik logo (atau klik kanan bar) > submenu "wictop": te
 config, jalankan saat login; di bawahnya "Restart wictop" dan "Quit wictop".
 
     wictop --quit
-    wictop --autostart on|off
+    wictop --autostart on|off|high
 
-Auto-start hanya menulis satu nilai `wictop` (REG_SZ, path exe diapit tanda kutip) di
-`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; tanpa admin, tanpa scheduled task, tidak
-menyentuh HKLM atau entri aplikasi lain. Status "aktif" juga menghormati Task Manager > Startup
-(`Explorer\StartupApproved\Run`, hanya nilai `wictop`). Pindahkan exe setelah auto-start aktif?
-Path di Run diperbarui otomatis saat wictop berikutnya dijalankan. Saat start wictop menunggu
+Auto-start punya dua mode, keduanya tanpa admin/UAC dan hanya untuk pengguna yang sedang masuk:
+
+- **Normal** (Settings > General > "Open at Login", `--autostart on`): satu nilai `wictop` (REG_SZ, path exe
+  diapit tanda kutip) di `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Explorer menjalankannya setelah
+  desktop siap, bersama antrean aplikasi startup lain. Status "aktif" menghormati Task Manager > Startup
+  (`Explorer\StartupApproved\Run`, hanya nilai `wictop`).
+- **High priority** ("High Priority Startup", `--autostart high`): satu scheduled task `wictop (<nama pengguna>)`
+  di folder akar Task Scheduler. Trigger: saat pengguna itu sendiri masuk, tanpa jeda; dijalankan dengan token
+  interaktif pengguna (`LeastPrivilege`), prioritas proses Normal, tanpa batas waktu, tetap jalan di baterai.
+  Layanan Task Scheduler memulainya begitu logon, tanpa antrean startup Explorer. Saat mode ini aktif nilai Run
+  dihapus supaya wictop tidak dimulai dua kali. Bukan service, tidak berjalan sebagai SYSTEM.
+
+Mematikan "High Priority Startup" kembali ke Normal; mematikan "Open at Login" menghapus keduanya. Task yang
+dimatikan lewat Task Scheduler dianggap tidak aktif. Pindahkan exe setelah auto-start aktif? Path di Run atau di
+task diperbarui otomatis saat wictop berikutnya dijalankan. Saat start wictop menunggu
 taskbar Explorer (maks 10 dtk) sebelum mendaftarkan AppBar, dan mendaftar ulang bila Explorer
 restart (`TaskbarCreated`).
 

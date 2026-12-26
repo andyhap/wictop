@@ -50,6 +50,8 @@ pub struct Env<'a> {
     pub version: &'a str,
     pub setup_exe: PathBuf,
     pub stop_timeout: Duration,
+    /// Saat copot, minta wictop menghapus task startup High priority miliknya. Tes: mati (payload palsu).
+    pub remove_task: bool,
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -70,6 +72,7 @@ impl<'a> Env<'a> {
             version,
             setup_exe: std::env::current_exe().unwrap_or_default(),
             stop_timeout: Duration::from_secs(10),
+            remove_task: true,
         }
     }
 
@@ -247,8 +250,14 @@ pub fn uninstall(
     progress("Closing wictop…");
     proc::stop(dir, env.stop_timeout).map_err(|m| Fail::new(E_RUNNING, m))?;
 
-    progress("Removing files…");
     let exe = dir.join(plan::EXE);
+    if env.remove_task {
+        progress("Removing startup task…");
+        // Task Scheduler diurus wictop sendiri (COM); gagal tidak menghentikan pencopotan.
+        proc::remove_startup_task(&exe, Duration::from_secs(5));
+    }
+
+    progress("Removing files…");
     for f in [
         plan::EXE,
         plan::PREV_EXE,
@@ -338,6 +347,7 @@ mod tests {
             version: "9.9.9",
             setup_exe: setup,
             stop_timeout: Duration::from_millis(500),
+            remove_task: false,
         }
     }
 

@@ -9,6 +9,11 @@ Isi dokumen ini dibaca dari kode (bukan rencana). Batas yang diketahui: [batasan
   (`WictopEdge`), bar monitor sekunder (`WictopBarSecondary`), menu/panel (`src/menu/`), Settings, dan
   alert. Pill dimiliki bar secara logis tetapi jendelanya terpisah; keduanya memakai satu message loop.
   Hampir semua state ada di `Cell`/`RefCell` milik struct `Bar` atau di `thread_local!` (mis. `PILL`).
+- **Reentrancy.** `SHAppBarMessage`/`SendMessage` memproses pesan kiriman (WM_APPBAR, WM_SETTINGCHANGE,
+  WM_POWERBROADCAST) selama menunggu, jadi wndproc bisa masuk lagi saat fungsi luar masih memegang
+  borrow. Aturannya: jangan pegang borrow `RefCell` melewati panggilan semacam itu. Perubahan `view`
+  lewat `Bar::change` memakai `reentry::EditQueue`: bila `view` sedang dipinjam, edit diantre lalu
+  diterapkan lewat `WM_VIEW_DEFERRED`, bukan panik.
 - **Thread pekerja** dibuat sesuai kebutuhan, bukan permanen, kecuali yang digerakkan event: pembaca
   media SMTC (`pill/media.rs`), pemantau jaringan (`bar/network.rs`, tidur sampai event), WLAN/Bluetooth
   (`system/wlan.rs`, `system/btdev.rs`, hanya selama sesi panel), WMI/DDC kecerahan, wallpaper, cuaca,
@@ -189,7 +194,8 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/settings.rs` | jendela Pengaturan bawaan (Direct2D murni, simpan `config.toml` + terapkan langsung) |
 | `src/config.rs` | `config.toml` (termasuk gaya `sequoia` / `tahoe` / `golden_gate`) |
 | `src/menu/alert.rs` | alert konfirmasi kaca daya (logika murni + jendela kartu/scrim di atas mesin `host`) |
-| `src/autostart.rs` | registry `HKCU\...\Run` + `StartupApproved\Run` (hanya nilai `wictop`) |
+| `src/autostart.rs` | registry `HKCU\...\Run` + `StartupApproved\Run` (hanya nilai `wictop`), atau task startup High priority |
+| `src/startup_task.rs` | scheduled task per pengguna (trigger logon sendiri, tanpa admin) |
 | `src/single_instance.rs` | named mutex |
 | `src/system/` | volume Core Audio (dipakai bar dan pill), kecerahan WMI+DDC/CI & Dark Mode (`brightness.rs`), radio & perangkat Wi-Fi/Bluetooth (`radios.rs`), WinHTTP, Cuaca & pencarian kota Open-Meteo (`http.rs`, `weather.rs`, `geocode.rs`), daftar aplikasi tray (`tray.rs`), peredam OSD/toast bawaan Windows (`suppress.rs`), kunci/tidur/matikan, URI, kombinasi tombol (`keys.rs`) |
 | `src/bar/mod.rs` | jendela bar, pesan, klik, menu terbuka |

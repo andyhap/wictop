@@ -29,6 +29,7 @@ Salin `wictop.exe` ke folder tetap lalu jalankan. Perintah:
     wictop                    # mulai
     wictop --quit             # minta instance yang jalan menutup diri
     wictop --autostart on|off # jalankan saat login (HKCU\...\Run, tanpa admin)
+    wictop --autostart high   # startup prioritas tinggi (scheduled task saat login, tanpa admin)
 
 ## Config
 

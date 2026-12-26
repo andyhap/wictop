@@ -17,11 +17,13 @@ mod menu;
 mod motion;
 mod persist;
 mod pill;
+mod reentry;
 mod render;
 mod secret;
 mod settings;
 mod settings_opts;
 mod single_instance;
+mod startup_task;
 mod system;
 #[cfg(test)]
 mod testutil;
@@ -38,7 +40,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
-/// `wictop [--quit | --autostart on|off]`
+/// `wictop [--quit | --autostart on|off|high | --remove-startup-task]`
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args
@@ -49,9 +51,19 @@ fn main() {
     {
         [] => start(),
         ["--quit"] => quit(),
-        ["--autostart", state @ ("on" | "off")] => {
-            if let Err(e) = autostart::set(*state == "on") {
+        ["--autostart", state @ ("on" | "off" | "high")] => {
+            let result = match *state {
+                "high" => autostart::set_mode(autostart::Mode::High),
+                on => autostart::set(on == "on"),
+            };
+            if let Err(e) = result {
                 system::error_box(&e.message());
+                std::process::exit(1);
+            }
+        }
+        // Dipanggil pencopot sebelum exe dihapus; tanpa jendela.
+        ["--remove-startup-task"] => {
+            if autostart::remove_own_task().is_err() {
                 std::process::exit(1);
             }
         }
@@ -85,7 +97,7 @@ fn main() {
                 t.elapsed().as_millis()
             ));
         }
-        _ => system::error_box("Pemakaian: wictop [--quit | --autostart on|off]"),
+        _ => system::error_box("Pemakaian: wictop [--quit | --autostart on|off|high]"),
     }
 }
 

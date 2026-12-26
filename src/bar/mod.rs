@@ -90,6 +90,8 @@ const WM_GEOCODE: u32 = WM_APP + 15;
 const WM_WEATHER_SAVED: u32 = WM_APP + 16;
 /// Snapshot pemakaian AI berubah: segarkan angka kecil di sebelah ikon AI.
 const WM_AI_USAGE: u32 = WM_APP + 17;
+/// Terapkan edit `View` yang tertunda karena datang bersarang (lihat `reentry`).
+const WM_VIEW_DEFERRED: u32 = WM_APP + 18;
 const TIMER_CLOCK: usize = 1;
 /// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
 const TIMER_STARTUP: usize = 10;
@@ -203,6 +205,11 @@ struct Bar {
     wallpaper: Cell<Option<f32>>,
 
     view: RefCell<View>,
+    /// Edit `View` yang datang saat `view` sedang dipinjam (pesan bersarang); diterapkan lewat `WM_VIEW_DEFERRED`.
+    view_edits: crate::reentry::EditQueue<View>,
+    view_posted: Cell<bool>,
+    monitors_busy: Cell<bool>,
+    monitors_again: Cell<bool>,
     slots: RefCell<Vec<Slot>>,
     /// Urutan item status yang bisa dipindah (Ctrl+drag).
     order: RefCell<Vec<Item>>,
@@ -332,6 +339,10 @@ pub fn run(config: Config) -> Result<bool> {
             look: Cell::new(look),
             wallpaper: Cell::new(None),
             view: RefCell::new(View::default()),
+            view_edits: Default::default(),
+            view_posted: Cell::new(false),
+            monitors_busy: Cell::new(false),
+            monitors_again: Cell::new(false),
             slots: RefCell::new(Vec::new()),
             order: RefCell::new(order),
             reorder: Cell::new(None),
@@ -788,6 +799,22 @@ impl Bar {
         if self.startup.get() {
             return; // bar sekunder dibuat setelah sapaan selesai
         }
+        // Bersarang (pesan tampilan/AppBar saat SHAppBarMessage menunggu): jalankan ulang sesudahnya.
+        if self.monitors_busy.replace(true) {
+            self.monitors_again.set(true);
+            return;
+        }
+        loop {
+            self.monitors_again.set(false);
+            self.sync_monitors_once();
+            if !self.monitors_again.get() {
+                break;
+            }
+        }
+        self.monitors_busy.set(false);
+    }
+
+    fn sync_monitors_once(&self) {
         let config = self.config.borrow();
         if !config.bar.all_monitors {
             self.secondaries.borrow_mut().clear();
@@ -804,14 +831,14 @@ impl Bar {
                         .any(|ex| ex.eq_ignore_ascii_case(&m.device))
             })
             .collect();
-        let mut list = self.secondaries.borrow_mut();
-        list.retain(|s| {
+        let mut guard = self.secondaries.borrow_mut();
+        guard.retain(|s| {
             wanted
                 .iter()
                 .any(|m| m.device == s.device && m.rect == s.monitor)
         });
         for m in &wanted {
-            if !list.iter().any(|s| s.device == m.device) {
+            if !guard.iter().any(|s| s.device == m.device) {
                 if let Some(sec) =
                     secondary::SecondaryBar::new(self.hwnd, &self.gpu, m.device.clone(), m.rect)
                 {
@@ -820,24 +847,41 @@ impl Bar {
                         // Isi transparan sampai `reveal_tick` menaikkannya bersama bar utama.
                         sec.reveal(&self.gpu, 0.0, 0.0);
                     }
-                    list.push(sec);
+                    guard.push(sec);
                 }
             }
         }
+        // `place` memanggil SHAppBarMessage, yang memproses pesan kiriman explorer (WM_APPBAR, daya, tampilan)
+        // selagi menunggu: daftar dikeluarkan dari RefCell dan `view`/`order`/`fonts` tidak dipinjam
+        // selama itu, supaya handler bersarang tidak menabrak pinjaman ("RefCell already borrowed").
+        let mut list = std::mem::take(&mut *guard);
+        drop(guard);
         let look = self.look.get();
-        let view = self.view.borrow();
-        let order = self.order.borrow();
-        let fonts = self.fonts.borrow();
-        for sec in list.iter_mut() {
-            let sec_hidden = config.bar.auto_hide
-                || (config.bar.hide_on_maximized && app::has_maximized_on(sec.monitor));
+        let hidden: Vec<bool> = list
+            .iter()
+            .map(|sec| {
+                config.bar.auto_hide
+                    || (config.bar.hide_on_maximized && app::has_maximized_on(sec.monitor))
+            })
+            .collect();
+        for (sec, &sec_hidden) in list.iter().zip(&hidden) {
             sec.restyle(&look, config.bar.rounded);
             sec.place(&config, sec_hidden);
-            if !sec_hidden {
-                if let Some(f) = fonts.as_ref() {
+        }
+        {
+            let view = self.view.borrow();
+            let order = self.order.borrow();
+            let fonts = self.fonts.borrow();
+            if let Some(f) = fonts.as_ref() {
+                for (sec, _) in list.iter_mut().zip(&hidden).filter(|(_, h)| !**h) {
                     sec.draw(&self.gpu, f, &config, &look, &view, &order);
                 }
             }
+        }
+        let mut cell = self.secondaries.borrow_mut();
+        // Pemanggilan bersarang sudah dicegah (`monitors_busy`), jadi isi sel kosong; bila tidak, yang lama dipakai.
+        if cell.is_empty() {
+            *cell = list;
         }
     }
 
@@ -871,7 +915,7 @@ impl Bar {
     fn sync_focus(&self, state: panels::FocusState) {
         self.focus_state.set(state);
         let active = state.active();
-        self.change(|v| v.focus_active = active);
+        self.change(move |v| v.focus_active = active);
         pill::set_focus_active(self.pill.get(), active);
     }
 
@@ -1016,15 +1060,28 @@ impl Bar {
     }
 
     /// Ubah yang ditampilkan; gambar ulang hanya kalau ada yang berbeda.
-    fn change(&self, edit: impl FnOnce(&mut View)) {
-        let changed = {
-            let mut view = self.view.borrow_mut();
-            let before = view.clone();
-            edit(&mut view);
-            *view != before
-        };
-        if changed {
-            self.draw();
+    /// Bila `view` sedang dipinjam (pesan kiriman masuk bersarang, mis. selama `SHAppBarMessage`), edit
+    /// ditunda dan diterapkan lewat `WM_VIEW_DEFERRED`, tidak panic.
+    fn change(&self, edit: impl FnOnce(&mut View) + 'static) {
+        match self.view_edits.apply(&self.view, Box::new(edit)) {
+            crate::reentry::Applied::Changed => self.draw(),
+            crate::reentry::Applied::Unchanged => {}
+            crate::reentry::Applied::Deferred => {
+                if !self.view_posted.replace(true) {
+                    // SAFETY: pesan ke jendela sendiri.
+                    unsafe {
+                        let _ =
+                            PostMessageW(Some(self.hwnd), WM_VIEW_DEFERRED, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_deferred_view(&self) {
+        self.view_posted.set(false);
+        for edit in self.view_edits.take() {
+            self.change(edit);
         }
     }
 
@@ -1071,13 +1128,13 @@ impl Bar {
             .as_ref()
             .and_then(|v| v.read())
             .map(|(level, muted)| volume::speaker(level, muted));
-        self.change(|v| v.speaker = speaker);
+        self.change(move |v| v.speaker = speaker);
     }
 
     fn refresh_battery(&self) {
         let before = self.saver();
         let status = battery::read();
-        self.change(|v| v.battery = status);
+        self.change(move |v| v.battery = status);
         if self.saver() != before {
             self.restyle();
         }
@@ -2014,7 +2071,9 @@ impl Bar {
             Action::Reload => self.reload(),
             Action::Autostart => {
                 if let Err(e) = crate::autostart::set(!crate::autostart::enabled()) {
-                    error_box(&e.message());
+                    // Di thread lain: kotak modal di thread UI memompa pesan saat Bar sedang dipinjam.
+                    let msg = e.message();
+                    std::thread::spawn(move || error_box(&msg));
                 }
             }
             Action::RestartWictop => {
@@ -2883,6 +2942,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             SetTimer(Some(hwnd), TIMER_MAXIMIZED, MAXIMIZED_MS, None);
             LRESULT(0)
         }
+        WM_VIEW_DEFERRED => {
+            bar.apply_deferred_view();
+            LRESULT(0)
+        }
         WM_FOREGROUND => {
             bar.reconcile_fullscreen();
             bar.enter_fullscreen_on_foreground();
@@ -2942,7 +3005,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_NETWORK => {
-            bar.change(|v| v.net = network::decode(wparam.0));
+            let code = wparam.0;
+            bar.change(move |v| v.net = network::decode(code));
             if menu::panel::open_tag() == Some(TAG_CONTROL_CENTER) {
                 if let Some(cc) = bar.cc_panel.borrow().as_ref() {
                     if let Ok(mut c) = cc.try_borrow_mut() {
@@ -2972,7 +3036,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_PRIVACY => {
             let p = privacy::Privacy::decode(wparam.0);
-            bar.change(|v| v.privacy = p);
+            bar.change(move |v| v.privacy = p);
             pill::privacy_changed(bar.pill.get(), p);
             LRESULT(0)
         }

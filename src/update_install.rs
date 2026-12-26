@@ -142,7 +142,8 @@ pub fn cdn_target(location: &str) -> Option<(String, String)> {
 }
 
 /// Argumen pemasang senyap. `--run` = jalankan wictop lagi setelah selesai. Pilihan pengguna dipertahankan:
-/// autostart/pintasan yang mati tidak dinyalakan oleh pembaruan.
+/// autostart/pintasan yang mati tidak dinyalakan oleh pembaruan. `autostart` = nilai Run saja: pada mode
+/// High priority pemasang tidak menulis Run, task-nya tetap (exe diganti di path yang sama).
 pub fn installer_args(autostart: bool, shortcut: bool) -> Vec<&'static str> {
     let mut a = vec!["/S", "--run"];
     if !autostart {
@@ -329,7 +330,7 @@ fn run_installer(exe: &Path) -> std::io::Result<std::process::ExitStatus> {
     use std::os::windows::process::CommandExt;
     let shortcut = start_menu_shortcut().is_some_and(|p| p.is_file());
     let mut child = std::process::Command::new(exe)
-        .args(installer_args(crate::autostart::enabled(), shortcut))
+        .args(installer_args(crate::autostart::run_enabled(), shortcut))
         .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
         .spawn()?;
     child.wait()
