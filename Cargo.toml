@@ -1,6 +1,6 @@
 [package]
 name = "wictop"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 publish = false
 description = "A lightweight menu bar and notch/island for Windows 11"
