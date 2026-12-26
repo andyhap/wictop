@@ -1,5 +1,5 @@
-//! Tab System di pill: CPU %, Memory %, Network down/up + sparkline 40 sampel.
-//! Hanya disampel sekali per detik saat tab System terlihat; 0% CPU saat tab lain atau tertutup.
+//! The pill's System tab: CPU %, Memory %, network down/up and a 40-sample sparkline.
+//! Sampled once a second only while the System tab is visible; 0% CPU on other tabs or when closed.
 
 use std::collections::VecDeque;
 
@@ -27,7 +27,7 @@ pub struct SysMon {
 }
 
 impl SysMon {
-    /// Atur ulang baseline delta saat tab System baru dibuka (menghindari lonjakan dari jeda lama).
+    /// Resets the delta baseline when the System tab opens (avoids a spike from the long gap).
     pub fn prime(&mut self, now_ms: u64) {
         self.prev_cpu = read_cpu_times();
         self.prev_net = read_net_octets().map(|(rx, tx)| (rx, tx, now_ms));
@@ -37,7 +37,7 @@ impl SysMon {
         }
     }
 
-    /// Ambil satu sampel (dipanggil 1 Hz hanya saat tab System terlihat).
+    /// Takes one sample (called at 1 Hz only while the System tab is visible).
     pub fn sample(&mut self, now_ms: u64) {
         if let Some(cur) = read_cpu_times() {
             if let Some(prev) = self.prev_cpu {
@@ -79,7 +79,7 @@ fn ft_to_u64(ft: FILETIME) -> u64 {
     ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64)
 }
 
-/// Persen CPU 0..100 dari selisih (idle, kernel, user). Kernel sudah mencakup idle di Win32.
+/// CPU percent 0..100 from (idle, kernel, user) deltas. Win32 kernel time already includes idle.
 pub fn cpu_percent(prev: (u64, u64, u64), cur: (u64, u64, u64)) -> f32 {
     let idle = cur.0.saturating_sub(prev.0);
     let kernel = cur.1.saturating_sub(prev.1);
@@ -92,7 +92,7 @@ pub fn cpu_percent(prev: (u64, u64, u64), cur: (u64, u64, u64)) -> f32 {
     ((busy as f64 / total as f64) * 100.0).clamp(0.0, 100.0) as f32
 }
 
-/// Format laju jaringan dalam B/K/M/G per detik.
+/// Formats a network rate in B/K/M/G per second.
 pub fn format_rate(bps: Option<f64>) -> String {
     let Some(v) = bps else {
         return "—".into();
@@ -117,7 +117,7 @@ fn read_cpu_times() -> Option<(u64, u64, u64)> {
         FILETIME::default(),
         FILETIME::default(),
     );
-    // SAFETY: struct keluaran lokal.
+    // SAFETY: local output structs.
     unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
     Some((ft_to_u64(idle), ft_to_u64(kernel), ft_to_u64(user)))
 }
@@ -127,7 +127,7 @@ fn read_mem_pct() -> u8 {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
-    // SAFETY: struct keluaran dengan dwLength yang benar.
+    // SAFETY: output struct with the correct dwLength.
     if unsafe { GlobalMemoryStatusEx(&mut mem) }.is_ok() {
         mem.dwMemoryLoad.min(100) as u8
     } else {
@@ -137,7 +137,7 @@ fn read_mem_pct() -> u8 {
 
 fn read_net_octets() -> Option<(u64, u64)> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
-    // SAFETY: table dibebaskan oleh FreeMibTable sebelum keluar.
+    // SAFETY: the table is freed with FreeMibTable before leaving.
     unsafe {
         GetIfTable2(&mut table).ok().ok()?;
         if table.is_null() {

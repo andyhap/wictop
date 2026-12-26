@@ -1,6 +1,6 @@
-//! Notifikasi Windows lewat UserNotificationListener. Event-nya tidak tersedia untuk exe biasa (tanpa
-//! paket MSIX) dan mengambil daftarnya lewat RPC cukup mahal, jadi yang dicek tiap detik hanya penghitung
-//! perubahan SQLite milik database notifikasi (48 byte); daftar diambil kalau penghitung itu berubah.
+//! Windows notifications via UserNotificationListener. Its events are unavailable to a plain exe (no MSIX
+//! package) and fetching the list over RPC is fairly expensive, so each second only the SQLite change
+//! counter of the notification database (48 bytes) is checked; the list is fetched when it changes.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -20,7 +20,7 @@ use windows::UI::Notifications::Management::{
 };
 use windows::UI::Notifications::{KnownNotificationBindings, NotificationKinds, UserNotification};
 
-/// Status izin Windows Notification Listener.
+/// Permission status of the Windows Notification Listener.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum NoticeAccess {
     #[default]
@@ -29,8 +29,8 @@ pub enum NoticeAccess {
     Denied,
 }
 
-/// Kunci stabil sebuah notifikasi: Id Windows (bisa dipakai ulang), waktu pembuatan, dan hash
-/// identitas aplikasi (bukan nama). Dua notifikasi berbeda hampir pasti punya kunci berbeda.
+/// Stable key of a notification: Windows Id (may be reused), creation time and a hash of the app identity
+/// (not the name). Two different notifications almost certainly get different keys.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NoticeKey {
     pub id: u32,
@@ -38,18 +38,18 @@ pub struct NoticeKey {
     pub app: u64,
 }
 
-/// Batas atas himpunan kunci yang sudah dibersihkan pengguna.
+/// Upper bound of the set of keys the user has cleared.
 const DISMISSED_MAX: usize = 2000;
-/// Kunci dibuang setelah sekian bacaan berturut-turut tidak lagi muncul di daftar Windows.
+/// A key is dropped after this many consecutive reads without it in the Windows list.
 const DISMISSED_PRUNE_AFTER: u32 = 3;
 
-/// Notifikasi yang sudah dibersihkan pengguna (hanya di RAM). Windows kadang tetap menyimpannya
-/// (Clear/Remove gagal diam-diam), jadi setiap bacaan disaring dengan himpunan ini.
+/// Notifications the user has cleared (RAM only). Windows sometimes keeps them (Clear/Remove fails
+/// silently), so every read is filtered through this set.
 #[derive(Default)]
 pub struct Dismissed {
-    /// Kunci -> jumlah bacaan berturut-turut tanpa kunci itu.
+    /// Key -> consecutive reads without that key.
     missed: HashMap<NoticeKey, u32>,
-    /// Urutan masuk, untuk membuang yang tertua saat penuh.
+    /// Insertion order, to drop the oldest when full.
     order: std::collections::VecDeque<NoticeKey>,
 }
 
@@ -74,8 +74,8 @@ impl Dismissed {
         self.missed.len()
     }
 
-    /// Setelah satu bacaan: `present` = kunci semua notifikasi yang Windows kembalikan. Kunci yang
-    /// sudah beberapa bacaan tidak ada lagi dibuang (Windows benar-benar menghapusnya).
+    /// After a read: `present` = keys of every notification Windows returned. Keys absent for several reads
+    /// are dropped (Windows really removed them).
     pub fn prune(&mut self, present: &HashSet<NoticeKey>) {
         let mut gone = Vec::new();
         for (key, missed) in self.missed.iter_mut() {
@@ -104,7 +104,7 @@ fn with_dismissed<R>(f: impl FnOnce(&mut Dismissed) -> R) -> Option<R> {
     Some(f(g.get_or_insert_with(Dismissed::default)))
 }
 
-/// Satu entri notifikasi lengkap untuk Notification Center.
+/// One full notification entry for the Notification Center.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoticeItem {
     pub key: NoticeKey,
@@ -113,24 +113,24 @@ pub struct NoticeItem {
     pub title: String,
     pub body: String,
     pub time: i64,
-    /// Logo aplikasi pengirim (dari Windows, di-cache per aplikasi).
+    /// Sending app's logo (from Windows, cached per app).
     pub icon: Option<TrayIcon>,
 }
 
-/// Ukuran logo aplikasi hasil decode (ikon kartu 34 pt hingga skala 150%).
+/// Decoded app logo size (34 pt card icon up to 150% scale).
 pub const LOGO_PX: u32 = 56;
 
-/// Logo per aplikasi (kunci AppUserModelId/nama); `None` = sudah dicoba dan tidak ada.
-/// Batas jumlah logo yang disimpan.
+/// Logo per app (AppUserModelId/name key); `None` = tried and none exists.
+/// Cap on stored logos.
 const LOGOS_MAX: usize = 128;
 static LOGOS: Mutex<Option<HashMap<String, Option<TrayIcon>>>> = Mutex::new(None);
-/// Logo daftar notifikasi baru dimuat setelah Notification Center pertama kali dibuka: memuat ikon
-/// shell menarik DLL shell/codec (~5 MB privat) yang tidak perlu selama NC belum pernah dilihat.
+/// Logos for the list load only after the Notification Center is first opened: loading shell icons pulls
+/// in shell/codec DLLs (~5 MB private) that are not needed while it has never been viewed.
 static WANT_LOGOS: AtomicBool = AtomicBool::new(false);
-/// Minta pembaca membaca ulang daftar segera (tanpa menunggu perubahan database).
+/// Asks the reader to reread the list right away (without waiting for a database change).
 static FORCE_READ: AtomicBool = AtomicBool::new(false);
 
-/// Dipanggil saat Notification Center dibuka.
+/// Called when the Notification Center is opened.
 pub fn want_logos() {
     if !WANT_LOGOS.swap(true, Ordering::Relaxed) {
         FORCE_READ.store(true, Ordering::Relaxed);
@@ -155,8 +155,8 @@ fn logo(n: &UserNotification, fallback_key: &str) -> Option<TrayIcon> {
         Width: LOGO_PX as f32,
         Height: LOGO_PX as f32,
     };
-    // Ikon shell dulu (berlaku juga untuk aplikasi Win32 seperti Discord/PowerShell yang tidak
-    // punya logo paket), lalu logo paket sebagai cadangan.
+    // Shell icon first (also covers Win32 apps like Discord/PowerShell that have no package
+    // logo), then the package logo as a fallback.
     let icon = crate::system::tray::shell_app_icon(&key, LOGO_PX).or_else(|| {
         info.DisplayInfo()
             .and_then(|d| d.GetLogo(size))
@@ -164,7 +164,7 @@ fn logo(n: &UserNotification, fallback_key: &str) -> Option<TrayIcon> {
             .ok()
             .and_then(|s| {
                 let s: windows::Storage::Streams::IRandomAccessStream = s.cast().ok()?;
-                // SAFETY: COM sudah aktif di thread pembaca notifikasi.
+                // SAFETY: COM is already initialized on the notification reader thread.
                 let stream = unsafe { CreateStreamOverRandomAccessStream(&s) }.ok()?;
                 crate::system::tray::decode_istream(&stream, LOGO_PX)
             })
@@ -172,7 +172,7 @@ fn logo(n: &UserNotification, fallback_key: &str) -> Option<TrayIcon> {
     if let Ok(mut g) = LOGOS.lock() {
         let map = g.get_or_insert_with(HashMap::new);
         if map.len() >= LOGOS_MAX {
-            map.clear(); // dibangun ulang saat dibutuhkan
+            map.clear(); // rebuilt when needed
         }
         map.insert(key, icon.clone());
     }
@@ -190,28 +190,28 @@ static SNAPSHOT: Mutex<NoticeSnapshot> = Mutex::new(NoticeSnapshot {
     items: Vec::new(),
 });
 
-/// Naik setiap `SNAPSHOT` berubah: Notification Center yang terbuka membandingkannya dengan versi
-/// terakhir yang ia lihat, sehingga daftar atau logo baru tampil segera tanpa menunggu refresh berkala.
+/// Bumped whenever `SNAPSHOT` changes: an open Notification Center compares it with the last version it
+/// saw, so a new list or logo shows right away without waiting for the periodic refresh.
 static SNAPSHOT_VERSION: AtomicU64 = AtomicU64::new(0);
 
 fn touch() {
     SNAPSHOT_VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Versi `SNAPSHOT` saat ini (lihat `touch`).
+/// Current `SNAPSHOT` version (see `touch`).
 pub fn snapshot_version() -> u64 {
     SNAPSHOT_VERSION.load(Ordering::Relaxed)
 }
 
-/// Ambil salinan daftar notifikasi terbaru untuk Notification Center (tanpa memblokir UI).
+/// Copy of the latest notification list for the Notification Center (does not block the UI).
 pub fn snapshot() -> NoticeSnapshot {
     SNAPSHOT.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
-/// Hapus satu notifikasi dari Windows Action Center secara asinkron.
+/// Removes one notification from the Windows Action Center asynchronously.
 pub fn dismiss(id: u32) {
     if let Ok(mut g) = SNAPSHOT.lock() {
-        // Ingat kuncinya dulu: bacaan berikutnya menyaring yang sudah dibersihkan.
+        // Remember the key first: the next read filters out cleared ones.
         let keys: Vec<NoticeKey> = g
             .items
             .iter()
@@ -225,7 +225,7 @@ pub fn dismiss(id: u32) {
     let _ = std::thread::Builder::new()
         .name("wictop-notif-dismiss".into())
         .spawn(move || {
-            // SAFETY: COM multithreaded untuk WinRT di thread pekerja.
+            // SAFETY: multithreaded COM for WinRT on the worker thread.
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
@@ -235,9 +235,9 @@ pub fn dismiss(id: u32) {
         });
 }
 
-/// Rencana cadangan Clear: ClearNotifications bisa gagal (ERROR_NOT_FOUND) sementara Windows
-/// tetap menyimpan semuanya; hanya bila gagal, hapus satu per satu semua id snapshot.
-/// Fungsi murni (tanpa WinRT) agar bisa diuji.
+/// Fallback plan for Clear: ClearNotifications can fail (ERROR_NOT_FOUND) while Windows keeps everything;
+/// only on failure, remove every snapshot id one by one.
+/// Pure function (no WinRT) so it can be tested.
 fn clear_fallback_plan(clear_ok: bool, ids: &[u32]) -> Vec<u32> {
     if clear_ok {
         Vec::new()
@@ -246,11 +246,11 @@ fn clear_fallback_plan(clear_ok: bool, ids: &[u32]) -> Vec<u32> {
     }
 }
 
-/// Hapus semua notifikasi dari Windows Action Center secara asinkron.
+/// Removes all notifications from the Windows Action Center asynchronously.
 pub fn clear_all() {
     let mut ids: Vec<u32> = Vec::new();
     if let Ok(mut g) = SNAPSHOT.lock() {
-        // Ingat kunci semuanya dulu: bacaan berikutnya menyaring yang sudah dibersihkan.
+        // Remember every key first: the next read filters out cleared ones.
         ids = g.items.iter().map(|n| n.id).collect();
         with_dismissed(|d| g.items.iter().for_each(|n| d.add(n.key)));
         g.items.clear();
@@ -259,14 +259,14 @@ pub fn clear_all() {
     let _ = std::thread::Builder::new()
         .name("wictop-notif-clear".into())
         .spawn(move || {
-            // SAFETY: COM multithreaded untuk WinRT di thread pekerja.
+            // SAFETY: multithreaded COM for WinRT on the worker thread.
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
             if let Ok(listener) = Listener::Current() {
                 let r = listener.ClearNotifications();
-                // ClearNotifications bisa gagal (ERROR_NOT_FOUND) sementara Windows tetap menyimpan
-                // semuanya; kalau begitu hapus satu per satu.
+                // ClearNotifications can fail (ERROR_NOT_FOUND) while Windows keeps everything;
+                // then remove them one by one.
                 for id in clear_fallback_plan(r.is_ok(), &ids) {
                     let _ = listener.RemoveNotification(id);
                 }
@@ -275,18 +275,18 @@ pub fn clear_all() {
 }
 
 const TICK: Duration = Duration::from_secs(1);
-/// Tetap ambil daftar sesekali, kalau-kalau penghitungnya tidak berubah atau tidak terbaca.
+/// Still fetch the list now and then, in case the counter does not change or cannot be read.
 const FALLBACK_TICKS: u32 = 30;
-/// Tanpa penghitung: polling biasa.
+/// Without the counter: plain polling.
 const BLIND_TICKS: u32 = 3;
-/// Tanpa penghitung dan daftar tak berubah beberapa kali berturut-turut: jarangkan polling.
+/// Without the counter and an unchanged list several times in a row: poll less often.
 const BLIND_IDLE_TICKS: u32 = 6;
 const BLIND_IDLE_AFTER: u32 = 5;
 
-/// Thread pembaca tidur di sini (bukan sleep 1 detik) selama notifikasi dimatikan.
+/// The reader thread sleeps here (not a 1 s sleep) while notifications are off.
 static PARK: (Mutex<()>, std::sync::Condvar) = (Mutex::new(()), std::sync::Condvar::new());
 
-/// Jarak (dalam TICK) sampai pembacaan paksa berikutnya.
+/// Distance (in TICKs) to the next forced read.
 fn due_ticks(has_counter: bool, unchanged_reads: u32) -> u32 {
     if has_counter {
         FALLBACK_TICKS
@@ -301,9 +301,8 @@ fn due_ticks(has_counter: bool, unchanged_reads: u32) -> u32 {
 pub struct Notice {
     pub title: String,
     pub body: String,
-    /// Nama aplikasi pengirim (kosong kalau tidak diketahui).
+    /// Sending app's name (empty if unknown).
     pub app: String,
-    /// Logo aplikasi pengirim.
     pub icon: Option<TrayIcon>,
 }
 
@@ -313,7 +312,7 @@ pub struct Notices {
 }
 
 impl Notices {
-    /// Nyalakan/matikan; saat dimatikan thread pembaca tidur total sampai dinyalakan lagi.
+    /// Turns it on or off; while off the reader thread sleeps entirely until turned on again.
     pub fn set_active(&self, on: bool) {
         self.active.store(on, Ordering::Relaxed);
         let _g = PARK.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -325,7 +324,7 @@ impl Notices {
         let active = Arc::new(AtomicBool::new(true));
         let (slot, on) = (latest.clone(), active.clone());
         std::thread::spawn(move || {
-            // SAFETY: inisialisasi COM untuk thread ini.
+            // SAFETY: COM initialization for this thread.
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
@@ -352,7 +351,7 @@ impl Notices {
             let mut unchanged = 0u32;
             loop {
                 if !on.load(Ordering::Relaxed) {
-                    // Dimatikan: tidur sampai `set_active(true)`; yang lama tidak diputar ulang.
+                    // Off: sleep until `set_active(true)`; old ones are not replayed.
                     seen = None;
                     let g = PARK.0.lock().unwrap_or_else(|e| e.into_inner());
                     drop(
@@ -384,7 +383,7 @@ impl Notices {
                         .iter()
                         .filter_map(|n| read_item(n, WANT_LOGOS.load(Ordering::Relaxed)))
                         .collect();
-                    // Saring yang sudah dibersihkan pengguna walau Windows masih menyimpannya.
+                    // Filter out what the user cleared even if Windows still keeps it.
                     let present: HashSet<NoticeKey> = all.iter().filter_map(key_of).collect();
                     with_dismissed(|d| {
                         d.prune(&present);
@@ -429,7 +428,7 @@ fn index_path() -> Option<PathBuf> {
     Some(base.join(r"Microsoft\Windows\Notifications\wpndatabase.db-shm"))
 }
 
-/// Header indeks WAL: berubah pada setiap transaksi. Hanya dibaca, tanpa kunci.
+/// WAL index header: changes on every transaction. Read only, no locks.
 fn read_counter(path: &std::path::Path) -> Option<[u8; 48]> {
     let mut header = [0; 48];
     File::open(path).ok()?.read_exact(&mut header).ok()?;
@@ -449,9 +448,9 @@ fn access() -> Result<Listener> {
     }
 }
 
-/// Teks pertama jadi judul, sisanya isi. Tanpa teks: nama aplikasinya.
+/// The first text is the title, the rest the body. Without text: the app name.
 fn read(n: &UserNotification) -> Result<Notice> {
-    // Banner notch selalu memakai logo.
+    // The notch banner always uses the logo.
     let item = read_item(n, true).ok_or_else(windows::core::Error::empty)?;
     Ok(Notice {
         title: item.title,
@@ -465,7 +464,7 @@ fn read(n: &UserNotification) -> Result<Notice> {
     })
 }
 
-/// Kunci stabil dari notifikasi Windows.
+/// Stable key from a Windows notification.
 fn key_of(n: &UserNotification) -> Option<NoticeKey> {
     use std::hash::{Hash, Hasher};
     let id = n.Id().ok()?;
@@ -547,7 +546,7 @@ mod dismissed_tests {
         let mut d = Dismissed::default();
         d.add(k(1, 100));
         assert!(!d.contains(&k(1, 999)));
-        // Aplikasi lain dengan Id dan waktu sama juga tidak ikut tersaring.
+        // Another app with the same Id and time is not filtered either.
         assert!(!d.contains(&NoticeKey {
             app: 8,
             ..k(1, 100)
@@ -596,7 +595,7 @@ mod dismissed_tests {
         assert_eq!(d.len(), DISMISSED_MAX);
         assert!(!d.contains(&k(0, 0)));
         assert!(d.contains(&k(DISMISSED_MAX as u32 + 49, DISMISSED_MAX as i64 + 49)));
-        // Menambah kunci yang sama dua kali tidak menggandakan.
+        // Adding the same key twice does not duplicate it.
         d.add(k(60, 60));
         assert_eq!(d.len(), DISMISSED_MAX);
     }

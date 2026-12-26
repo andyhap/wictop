@@ -1,7 +1,7 @@
-//! Lirik tersinkron (.lrc): membaca file `.lrc` lokal (`%APPDATA%\wictop\lyrics`), lalu opsional
-//! LRCLIB lewat HTTPS bila `[lyrics] online = true`. Disimpan di RAM saja (maks 32 lagu).
-//! Hasil kosong ikut disimpan (supaya tidak dicari terus), tetapi bertanda apakah pencarian daring
-//! ikut dijalankan: hasil kosong tanpa daring dicari ulang begitu `online` menyala.
+//! Synced lyrics (.lrc): reads local `.lrc` files (`%APPDATA%\wictop\lyrics`), then optionally LRCLIB over
+//! HTTPS when `[lyrics] online = true`. Cached in RAM only (max 32 songs).
+//! Empty results are cached too (so they are not searched over and over), flagged with whether an online
+//! search ran: an empty result without one is searched again once `online` is turned on.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -24,29 +24,29 @@ pub struct LyricLine {
 pub struct TrackLyrics {
     pub key: String,
     pub lines: Vec<LyricLine>,
-    /// Pencarian daring ikut dijalankan saat entri ini dibuat.
+    /// An online search ran when this entry was created.
     pub online: bool,
 }
 
-/// Tahap pemuatan lirik untuk lagu yang sedang ditampilkan.
+/// Lyrics loading stage for the song on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Load {
-    /// Belum dicari.
+    /// Not searched yet.
     Pending,
-    /// Pencarian berjalan di thread latar.
+    /// A search is running on a background thread.
     Searching,
-    /// Selesai; `online` = pencarian daring ikut dijalankan.
+    /// Finished; `online` = an online search ran.
     Done { online: bool },
 }
 
-/// Isi baris lirik di pemutar notch.
+/// Content of the lyric row in the notch player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row<'a> {
-    /// Baris lirik aktif.
+    /// Active lyric line.
     Line(&'a str),
-    /// Lirik ada tetapi belum ada baris aktif (intro, jeda): tampilkan nama artis.
+    /// Lyrics exist but no line is active yet (intro, pause): show the artist name.
     Artist,
-    /// Pesan status singkat (teks UI Inggris).
+    /// Short status message (English UI text).
     Notice(&'static str),
 }
 
@@ -54,8 +54,8 @@ pub const NOTICE_SEARCHING: &str = "Searching lyrics\u{2026}";
 pub const NOTICE_NOT_FOUND: &str = "No lyrics found";
 pub const NOTICE_TURN_ON: &str = "Turn on Find Lyrics Online in Settings";
 
-/// Pilih isi baris lirik. `active` = baris pada posisi putar (bila ada), `has_lines` = lirik termuat,
-/// `load` = tahap pemuatan, `online` = `[lyrics] online` saat ini.
+/// Picks the lyric row content. `active` = line at the playback position (if any), `has_lines` = lyrics
+/// loaded, `load` = loading stage, `online` = current `[lyrics] online`.
 pub fn row(active: Option<&str>, has_lines: bool, load: Load, online: bool) -> Row<'_> {
     if let Some(line) = active {
         return Row::Line(line);
@@ -64,15 +64,15 @@ pub fn row(active: Option<&str>, has_lines: bool, load: Load, online: bool) -> R
         return Row::Artist;
     }
     match load {
-        // Pencarian lokal singkat tanpa daring tidak ditampilkan sebagai "mencari".
+        // A brief local-only lookup is not shown as "searching".
         Load::Pending | Load::Searching if online => Row::Notice(NOTICE_SEARCHING),
         Load::Done { .. } if online => Row::Notice(NOTICE_NOT_FOUND),
         _ => Row::Notice(NOTICE_TURN_ON),
     }
 }
 
-/// Apakah lirik perlu (dicari) ulang: belum pernah dicari, atau hasil kosong yang dicari tanpa
-/// daring sedangkan `online` kini menyala. Hasil kosong dengan daring dianggap final untuk sesi.
+/// Whether lyrics need (re)searching: never searched, or an empty result found without online search
+/// while `online` is now on. An empty result with online search is final for the session.
 pub fn needs_load(load: Load, has_lines: bool, online: bool) -> bool {
     match load {
         Load::Pending => true,
@@ -87,7 +87,7 @@ pub fn track_key(artist: &str, title: &str) -> String {
     format!("{} — {}", artist.trim(), title.trim())
 }
 
-/// Entri cache RAM: (baris lirik, apakah pencarian daring ikut dijalankan).
+/// RAM cache entry: (lyric lines, whether an online search ran).
 pub fn entry(key: &str) -> Option<(Vec<LyricLine>, bool)> {
     let guard = CACHE.lock().ok()?;
     guard
@@ -106,8 +106,8 @@ fn store(key: String, lines: Vec<LyricLine>, online: bool) {
     }
 }
 
-/// Muat lirik secara asinkron (lokal `.lrc`, lalu LRCLIB hanya jika `online == true`). Pemanggil
-/// memutuskan lewat `needs_load` apakah pencarian perlu dijalankan.
+/// Loads lyrics asynchronously (local `.lrc`, then LRCLIB only if `online == true`). The caller decides
+/// with `needs_load` whether a search is needed.
 pub fn fetch_async(artist: String, title: String, online: bool, notify: HWND, msg: u32) {
     let key = track_key(&artist, &title);
     let target = notify.0 as usize;
@@ -121,7 +121,7 @@ pub fn fetch_async(artist: String, title: String, online: bool, notify: HWND, ms
                 }
             }
             store(key, lines, online);
-            // SAFETY: HWND valid untuk PostMessageW.
+            // SAFETY: the HWND is valid for PostMessageW.
             unsafe {
                 let _ = PostMessageW(
                     Some(HWND(target as *mut core::ffi::c_void)),
@@ -133,7 +133,7 @@ pub fn fetch_async(artist: String, title: String, online: bool, notify: HWND, ms
         });
 }
 
-/// Baris lirik aktif pada posisi `pos_ms`.
+/// Active lyric line at position `pos_ms`.
 pub fn line_at(lines: &[LyricLine], pos_ms: u64) -> Option<&str> {
     if lines.is_empty() {
         return None;
@@ -146,39 +146,39 @@ pub fn line_at(lines: &[LyricLine], pos_ms: u64) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Indeks baris lirik aktif pada posisi `pos_ms` (baris terakhir yang waktunya sudah lewat). Berbeda
-/// dengan `line_at`, baris kosong (jeda instrumental) tetap dihitung sebagai baris aktif.
+/// Index of the active lyric line at `pos_ms` (the last line whose time has passed). Unlike `line_at`,
+/// blank lines (instrumental breaks) still count as the active line.
 pub fn active_index(lines: &[LyricLine], pos_ms: u64) -> Option<usize> {
     lines
         .partition_point(|l| l.time_ms <= pos_ms)
         .checked_sub(1)
 }
 
-/// Tampilan lirik "split" di panel terbuka tab Home: hanya bila tab Home, lirik dinyalakan, ada lagu,
-/// dan lirik benar-benar termuat. Mencari / tidak ditemukan / petunjuk / lirik mati = pemutar biasa.
+/// "Split" lyrics view in the open Home tab panel: only on the Home tab, with lyrics on, a song and lyrics
+/// actually loaded. Searching / not found / hint / lyrics off use the normal player.
 pub fn split_active(home_tab: bool, lyrics_on: bool, has_track: bool, has_lines: bool) -> bool {
     home_tab && lyrics_on && has_track && has_lines
 }
 
-/// Posisi gulir tujuan (satuan: indeks baris di tengah kolom). Sebelum baris pertama (intro) daftar
-/// berhenti satu baris di bawah tengah supaya baris pertama muncul sebagai "berikutnya", redup.
+/// Target scroll position (unit: index of the line at the column center). Before the first line (intro) the
+/// list stops one row below center so the first line shows as "next", dimmed.
 pub fn scroll_target(active: Option<usize>) -> f32 {
     active.map_or(-1.0, |i| i as f32)
 }
 
-/// Selisih gulir terbesar yang masih dianimasikan: lompatan jauh (seek) dipotong supaya tidak ada
-/// daftar panjang yang melesat lewat.
+/// Largest scroll distance that is still animated: far jumps (seeks) are cut so a long list does not
+/// fly past.
 pub const MAX_SCROLL_JUMP: f32 = 5.0;
 
-/// Posisi gulir awal untuk animasi menuju `target`: `from` dijepit ke jarak `MAX_SCROLL_JUMP`.
+/// Starting scroll position for animating to `target`: `from` clamped within `MAX_SCROLL_JUMP`.
 pub fn clamp_scroll_start(from: f32, target: f32) -> f32 {
     target - (target - from).clamp(-MAX_SCROLL_JUMP, MAX_SCROLL_JUMP)
 }
 
-/// Berapa baris di atas/bawah posisi gulir yang ikut digambar (selebihnya di luar kolom).
+/// How many rows above and below the scroll position are drawn (the rest is outside the column).
 pub const WINDOW_RADIUS: f32 = 3.0;
 
-/// Rentang indeks baris yang tampil untuk posisi gulir `focus` (setengah terbuka: `start..end`).
+/// Visible line index range for scroll position `focus` (half-open: `start..end`).
 pub fn visible_range(len: usize, focus: f32) -> std::ops::Range<usize> {
     if len == 0 || !focus.is_finite() {
         return 0..0;
@@ -192,12 +192,12 @@ pub fn visible_range(len: usize, focus: f32) -> std::ops::Range<usize> {
     lo.min(len)..hi
 }
 
-/// Penekanan 0..1 satu baris menurut jaraknya (dalam baris) dari posisi gulir: 1 = baris aktif.
+/// Emphasis 0..1 of a line by its distance (in rows) from the scroll position: 1 = active line.
 pub fn emphasis(distance: f32) -> f32 {
     (1.0 - distance.abs()).clamp(0.0, 1.0)
 }
 
-/// Keburaman baris menurut jarak: aktif 1.0; satu baris dari aktif 0.5; lalu menurun ke 0.35.
+/// Line opacity by distance: active 1.0; one row away 0.5; then down to 0.35.
 pub fn line_alpha(distance: f32) -> f32 {
     let d = distance.abs();
     if d <= 1.0 {
@@ -207,8 +207,8 @@ pub fn line_alpha(distance: f32) -> f32 {
     }
 }
 
-/// Pengali keburaman di tepi atas/bawah kolom: penuh di dalam, memudar linear ke 0 pada jarak
-/// `fade` terakhir sebelum tepi `top`/`bottom`. `y` = tengah baris.
+/// Opacity multiplier at the column's top and bottom edges: full inside, fading linearly to 0 over the
+/// last `fade` before the `top`/`bottom` edge. `y` = row center.
 pub fn edge_fade(y: f32, top: f32, bottom: f32, fade: f32) -> f32 {
     if fade <= 0.0 {
         return if y >= top && y <= bottom { 1.0 } else { 0.0 };
@@ -216,7 +216,7 @@ pub fn edge_fade(y: f32, top: f32, bottom: f32, fade: f32) -> f32 {
     (((y - top) / fade).min((bottom - y) / fade)).clamp(0.0, 1.0)
 }
 
-/// Teks baris untuk digambar: baris kosong (jeda instrumental) menjadi tiga titik.
+/// Line text to draw: a blank line (instrumental break) becomes three dots.
 pub fn display(text: &str) -> &str {
     let t = text.trim();
     if t.is_empty() {
@@ -226,7 +226,7 @@ pub fn display(text: &str) -> &str {
     }
 }
 
-/// Parse format LRC standar (`[mm:ss.xx]` atau `[mm:ss.xxx]`, mendukung beberapa tag per baris).
+/// Parses standard LRC (`[mm:ss.xx]` or `[mm:ss.xxx]`, several tags per line allowed).
 pub fn parse_lrc(input: &str) -> Vec<LyricLine> {
     let mut out = Vec::new();
     for raw_line in input.lines() {
@@ -327,7 +327,7 @@ fn fetch_lrclib(artist: &str, title: &str) -> Option<String> {
     extract_json_string(&body, "\"syncedLyrics\"")
 }
 
-/// Ekstrak nilai string JSON (mendukung `\n`, `\"`, `\\`) untuk satu kunci.
+/// Extracts the JSON string value of one key (handles `\n`, `\"`, `\\`).
 pub fn extract_json_string(json: &str, key: &str) -> Option<String> {
     let pos = json.find(key)?;
     let after = json[pos + key.len()..]
@@ -355,8 +355,8 @@ pub fn extract_json_string(json: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Teks config setelah tombol lirik ditekan: `[pill] lyrics` selalu diisi; menyalakan juga menyalakan
-/// `[lyrics] online`, mematikan tidak menyentuh `online`.
+/// Config text after the lyrics button is pressed: `[pill] lyrics` is always set; turning on also turns
+/// on `[lyrics] online`, turning off leaves `online` alone.
 pub fn switch_toml(text: &str, on: bool) -> String {
     let updated = crate::settings::update_toml_key(text, "pill", "lyrics", &on.to_string());
     if on {
@@ -366,8 +366,8 @@ pub fn switch_toml(text: &str, on: bool) -> String {
     }
 }
 
-/// Simpan hasil tombol lirik ke config (atomik, jalur yang sama dengan Settings). Mengembalikan
-/// `true` bila tersimpan. Tes tidak menyentuh disk pengguna.
+/// Saves the lyrics button result to the config (atomically, same path as Settings). Returns `true` when
+/// saved. Tests do not touch the user's disk.
 #[cfg(not(test))]
 pub fn persist_switch(on: bool) -> bool {
     let path = crate::config::Config::path();
@@ -417,14 +417,14 @@ mod tests {
     #[test]
     fn row_shows_line_artist_or_status() {
         use Load::*;
-        // Baris aktif selalu menang.
+        // The active line always wins.
         assert_eq!(
             row(Some("hi"), true, Done { online: true }, true),
             Row::Line("hi")
         );
-        // Lirik termuat tetapi belum ada baris aktif: artis.
+        // Lyrics loaded but no line active yet: artist.
         assert_eq!(row(None, true, Done { online: false }, false), Row::Artist);
-        // Daring menyala: mencari lalu tidak ditemukan.
+        // Online on: searching, then not found.
         assert_eq!(
             row(None, false, Pending, true),
             Row::Notice(NOTICE_SEARCHING)
@@ -437,7 +437,7 @@ mod tests {
             row(None, false, Done { online: true }, true),
             Row::Notice(NOTICE_NOT_FOUND)
         );
-        // Daring mati dan tidak ada .lrc lokal: petunjuk, juga saat pencarian lokal berjalan.
+        // Online off and no local .lrc: the hint, also while the local lookup runs.
         assert_eq!(
             row(None, false, Searching, false),
             Row::Notice(NOTICE_TURN_ON)
@@ -446,7 +446,7 @@ mod tests {
             row(None, false, Done { online: false }, false),
             Row::Notice(NOTICE_TURN_ON)
         );
-        // Daring baru menyala, hasil lama kosong tanpa daring: kembali "mencari" saat dicari ulang.
+        // Online just turned on, old result empty without online: "searching" again during the retry.
         assert_eq!(
             row(None, false, Done { online: false }, true),
             Row::Notice(NOTICE_NOT_FOUND)
@@ -458,13 +458,13 @@ mod tests {
         use Load::*;
         assert!(needs_load(Pending, false, false));
         assert!(!needs_load(Searching, false, true));
-        // Kosong tanpa daring: tidak dicari ulang selama daring mati, dicari ulang begitu menyala.
+        // Empty without online: not retried while online is off, retried once it is on.
         assert!(!needs_load(Done { online: false }, false, false));
         assert!(needs_load(Done { online: false }, false, true));
-        // Kosong dengan daring: final untuk sesi, dan tidak ada permintaan jaringan baru.
+        // Empty with online: final for the session, and no new network request.
         assert!(!needs_load(Done { online: true }, false, true));
         assert!(!needs_load(Done { online: true }, false, false));
-        // Lirik yang sudah ada tidak pernah dicari ulang.
+        // Existing lyrics are never searched again.
         assert!(!needs_load(Done { online: false }, true, true));
     }
 
@@ -491,11 +491,11 @@ mod tests {
         let off = switch_toml(&on, false);
         assert!(off.contains("lyrics = false"));
         assert!(off.contains("online = true"));
-        // Bagian belum ada: ditambahkan.
+        // Missing section: added.
         let fresh = switch_toml("", true);
         assert!(fresh.contains("[pill]\nlyrics = true"));
         assert!(fresh.contains("[lyrics]\nonline = true"));
-        // Mematikan tidak membuat bagian [lyrics].
+        // Turning off does not create the [lyrics] section.
         assert!(!switch_toml("", false).contains("[lyrics]"));
     }
 
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(active_index(&l, 0), None);
         assert_eq!(active_index(&l, 999), None);
         assert_eq!(active_index(&l, 1000), Some(0));
-        // Baris kosong tetap aktif (line_at menyembunyikannya, tampilan split menampilkan titik).
+        // A blank line stays active (line_at hides it, the split view shows dots).
         assert_eq!(active_index(&l, 2500), Some(1));
         assert_eq!(line_at(&l, 2500), None);
         assert_eq!(active_index(&l, 99_999), Some(2));
@@ -525,13 +525,13 @@ mod tests {
 
     #[test]
     fn split_mode_decision_table() {
-        // (tab Home, lirik nyala, ada lagu, lirik termuat) -> aktif
+        // (Home tab, lyrics on, has song, lyrics loaded) -> active
         let table = [
             (true, true, true, true, true),
-            (true, false, true, true, false), // lirik mati
-            (false, true, true, true, false), // tab lain
-            (true, true, false, true, false), // tanpa lagu
-            (true, true, true, false, false), // lirik kosong (mencari / tidak ada / petunjuk)
+            (true, false, true, true, false), // lyrics off
+            (false, true, true, true, false), // other tab
+            (true, true, false, true, false), // no song
+            (true, true, true, false, false), // no lyrics (searching / none / hint)
             (false, false, false, false, false),
         ];
         for (home, on, track, has, want) in table {
@@ -551,7 +551,7 @@ mod tests {
             -1.0,
             "intro: baris pertama di bawah tengah"
         );
-        // Lompatan dekat tidak diubah; lompatan jauh dipotong ke batas.
+        // A short jump is unchanged; a long jump is cut to the limit.
         assert_eq!(clamp_scroll_start(3.0, 4.0), 3.0);
         assert_eq!(clamp_scroll_start(0.0, 40.0), 40.0 - MAX_SCROLL_JUMP);
         assert_eq!(clamp_scroll_start(40.0, 0.0), MAX_SCROLL_JUMP);
@@ -561,14 +561,14 @@ mod tests {
     fn visible_range_is_clamped_to_the_list() {
         assert_eq!(visible_range(0, 0.0), 0..0);
         assert_eq!(visible_range(10, f32::NAN), 0..0);
-        // Di awal: baris negatif tidak ada.
+        // At the start: no negative rows.
         assert_eq!(visible_range(10, 0.0), 0..4);
         assert_eq!(visible_range(10, -1.0), 0..3);
-        // Di tengah: radius penuh di kedua sisi (3 sebelum + aktif + 3 sesudah).
+        // In the middle: full radius on both sides (3 before + active + 3 after).
         assert_eq!(visible_range(20, 10.0), 7..14);
-        // Di antara dua baris saat bergulir: satu baris lebih lebar di tepi.
+        // Between two rows while scrolling: one row wider at the edge.
         assert_eq!(visible_range(20, 10.5), 7..15);
-        // Di akhir dan lirik pendek.
+        // At the end, and short lyrics.
         assert_eq!(visible_range(10, 9.0), 6..10);
         assert_eq!(visible_range(2, 1.0), 0..2);
         assert_eq!(visible_range(3, 50.0), 3..3, "jauh di luar daftar = kosong");
@@ -595,7 +595,7 @@ mod tests {
 
     #[test]
     fn edge_fade_is_full_inside_and_zero_outside() {
-        // Kolom 0..100, pudar 20 di tiap tepi.
+        // Column 0..100, 20 fade at each edge.
         assert_eq!(edge_fade(50.0, 0.0, 100.0, 20.0), 1.0);
         assert_eq!(edge_fade(20.0, 0.0, 100.0, 20.0), 1.0);
         assert!((edge_fade(10.0, 0.0, 100.0, 20.0) - 0.5).abs() < 1e-6);
@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(edge_fade(0.0, 0.0, 100.0, 20.0), 0.0);
         assert_eq!(edge_fade(-30.0, 0.0, 100.0, 20.0), 0.0);
         assert_eq!(edge_fade(130.0, 0.0, 100.0, 20.0), 0.0);
-        // Tanpa pudar: potong keras.
+        // No fade: hard clip.
         assert_eq!(edge_fade(50.0, 0.0, 100.0, 0.0), 1.0);
         assert_eq!(edge_fade(101.0, 0.0, 100.0, 0.0), 0.0);
     }

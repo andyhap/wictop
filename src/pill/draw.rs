@@ -1,4 +1,4 @@
-//! Gambar pill. Piksel logis di dalam jendela pill; bentuknya dari `shape`, isinya per keadaan.
+//! Draws the pill. Logical pixels inside the pill window; the shape comes from `shape`, content per state.
 
 use std::collections::VecDeque;
 use std::f32::consts::FRAC_PI_2;
@@ -62,27 +62,27 @@ const ICON_CHEVRON_RIGHT: &str = "\u{E76C}";
 const ICON_FILE: &str = "\u{E7C3}";
 const ICON_FOLDER: &str = "\u{E8B7}";
 const WHITE: Rgb = Rgb(255, 255, 255);
-/// Akhir pekan di tab Calendar: putih bersemu merah muda.
+/// Weekends in the Calendar tab: white with a pink tint.
 const WEEKEND: Rgb = Rgb(0xFF, 0x8A, 0x80);
 const GREEN: Rgb = Rgb(0x30, 0xD1, 0x58);
 const ORANGE: Rgb = Rgb(0xFF, 0x95, 0x00);
 const BLUE: Rgb = Rgb(0x0A, 0x84, 0xFF);
 const RED: Rgb = Rgb(0xFF, 0x45, 0x3A);
-/// Tampilan lirik split: lebar panel pemutar di kiri (sama dengan badan panel normal), ukuran font
-/// baris aktif, tinggi satu barisnya, skala baris lain, jarak antarbaris, dan baris maksimum
-/// untuk baris aktif.
+/// Split lyrics view: width of the player panel on the left (same as the normal panel body), active line
+/// font size, its single-line height, scale of other lines, line spacing, and maximum lines for the
+/// active line.
 const SPLIT_LEFT_W: f32 = 300.0;
 const LYRIC_FONT: f32 = 15.0;
 const LYRIC_LH: f32 = 20.0;
 const LYRIC_SIDE_SCALE: f32 = 0.82;
 const LYRIC_GAP: f32 = 7.0;
 const LYRIC_MAX_LINES: u32 = 2;
-/// Jarak pudar di tepi atas/bawah kolom lirik.
+/// Fade distance at the top and bottom edges of the lyrics column.
 const LYRIC_EDGE_FADE: f32 = 26.0;
-/// Tinggi blok isi panel terbuka; diletakkan di tengah area (`shape::OPEN_BODY_MIN` = 122 pt).
+/// Height of the open panel's content block, centered in the area (`shape::OPEN_BODY_MIN` = 122 pt).
 const OPEN_BLOCK: f32 = 112.0;
 
-/// Titik yang bisa diklik di panel terbuka.
+/// Clickable spots in the open panel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Tab(Tab),
@@ -106,13 +106,13 @@ pub enum Hit {
     CalPrev,
     CalNext,
     CalToday,
-    /// Grid tanggal: menyerap klik supaya tidak dianggap klik kosong (yang menutup panel).
+    /// Date grid: swallows clicks so they are not treated as empty clicks (which close the panel).
     CalGrid,
-    /// Kolom lirik split: menyerap klik supaya tidak dianggap klik kosong (yang menutup panel).
+    /// Split lyrics column: swallows clicks so they are not treated as empty clicks (which close the panel).
     LyricCol,
-    /// Satu baris lirik (indeks): klik = lompat ke waktunya.
+    /// One lyric line (index): click = seek to its time.
     LyricLine(usize),
-    /// Jam (notch tertutup atau beranda panel): buka Notification Center.
+    /// Clock (closed notch or panel home): opens the Notification Center.
     Clock,
 }
 
@@ -124,7 +124,7 @@ pub struct Fonts {
     small: IDWriteTextFormat,
     small_center: IDWriteTextFormat,
     small_right: IDWriteTextFormat,
-    /// Tab Calendar (sedikit lebih besar dari teks pill lain agar enak dibaca).
+    /// Calendar tab (slightly larger than other pill text for readability).
     cal_title: IDWriteTextFormat,
     cal_head: IDWriteTextFormat,
     cal_day: IDWriteTextFormat,
@@ -135,17 +135,17 @@ pub struct Fonts {
     icon_xl: IDWriteTextFormat,
     large: IDWriteTextFormat,
     timer_big: IDWriteTextFormat,
-    /// Baris lirik split (semi-tebal, 15 pt): satu baris berelipsis, dan pembungkus untuk baris aktif.
+    /// Split lyric lines (semibold, 15 pt): one line with ellipsis, plus a wrapping one for the active line.
     lyric_one: IDWriteTextFormat,
     lyric_wrap: IDWriteTextFormat,
-    /// Untuk mengukur pembungkusan baris lirik (`fit_lines`).
+    /// For measuring lyric line wrapping (`fit_lines`).
     factory: IDWriteFactory,
     color: Rgb,
 }
 
 impl Fonts {
     pub fn new(text: &Text) -> Result<Self> {
-        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        // SAFETY: shared DirectWrite factory; the strings live for the duration of the call.
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let format = |family: &HSTRING,
@@ -203,7 +203,7 @@ impl Fonts {
                     f
                 },
                 factory: factory.clone(),
-                // Isi pill selalu putih di atas hitam, apa pun warna teks bar.
+                // Pill content is always white on black, whatever the bar text color.
                 color: WHITE,
             })
         }
@@ -211,10 +211,10 @@ impl Fonts {
 }
 
 impl Fonts {
-    /// Jumlah baris yang dipakai `text` bila dibungkus pada lebar `width` (minimal 1).
+    /// Number of lines `text` takes when wrapped at `width` (at least 1).
     fn lines_of(&self, text: &str, width: f32) -> u32 {
         let wide: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: layout dibuat dari format yang hidup; struct keluaran lengkap.
+        // SAFETY: the layout is built from a live format; the output struct is complete.
         unsafe {
             let Ok(layout) = self
                 .factory
@@ -230,8 +230,8 @@ impl Fonts {
         }
     }
 
-    /// `text` dibungkus pada `width`, paling banyak `max` baris; kelebihannya dipotong dengan
-    /// elipsis. Mengembalikan teks yang akan digambar dan jumlah barisnya.
+    /// `text` wrapped at `width`, at most `max` lines, excess cut with an ellipsis. Returns the text to
+    /// draw and its line count.
     fn fit_lines(&self, text: &str, width: f32, max: u32) -> (String, u32) {
         let n = self.lines_of(text, width);
         if n <= max {
@@ -257,12 +257,12 @@ impl Fonts {
     }
 }
 
-/// Rentang x jam di notch saat Media: di antara sampul (kiri) dan equalizer (kanan).
+/// Horizontal span of the clock in the Media notch: between the art (left) and the equalizer (right).
 pub fn clock_span(x: f32, cw: f32) -> (f32, f32) {
     (x + 30.0, (x + cw - 30.0).max(x + 30.0))
 }
 
-/// Isi satu keadaan dalam peralihan (lama atau baru).
+/// Content of one state in a transition (old or new).
 #[derive(Clone, Copy)]
 pub struct Layer {
     pub mode: Mode,
@@ -271,18 +271,18 @@ pub struct Layer {
     pub scale: f32,
 }
 
-/// Keadaan tampilan lirik split: bila `on`, tab Home menggambar pemutar di kiri dan kolom lirik di kanan.
+/// Split lyrics view state: when `on`, the Home tab draws the player left and the lyrics column right.
 #[derive(Clone, Copy)]
 pub struct Split<'a> {
     pub on: bool,
     pub lines: &'a [LyricLine],
-    /// Posisi gulir (indeks baris di tengah kolom; pecahan = sedang bergulir).
+    /// Scroll position (line index at the column center; fractional = scrolling).
     pub scroll: f32,
 }
 
 pub struct Scene<'a> {
     pub shape: Shape,
-    /// Tengah jendela.
+    /// Window center.
     pub cx: f32,
     pub fill: Rgb,
     pub opacity: f32,
@@ -290,32 +290,32 @@ pub struct Scene<'a> {
     pub layers: [Layer; 2],
     pub track: Option<&'a Track>,
     pub notice: &'a Notice,
-    /// (tingkat, bisu)
+    /// (level, muted)
     pub volume: (f32, bool),
     pub battery: Option<Status>,
-    /// Kecerahan layar 0..1 untuk HUD kecerahan.
+    /// Screen brightness 0..1 for the brightness HUD.
     pub brightness: f32,
-    /// Status Caps Lock untuk HUD Caps Lock.
+    /// Caps Lock state for the Caps Lock HUD.
     pub caps_on: bool,
-    /// Titik privasi kamera/mikrofon.
+    /// Camera/microphone privacy dot.
     pub privacy: Privacy,
-    /// Posisi lagu (ms) untuk seek bar (hasil interpolasi atau seretan).
+    /// Song position (ms) for the seek bar (interpolated or dragged).
     pub position_ms: u64,
-    /// Kursor sedang menyorot atau menyeret seek bar (track menebal 3 -> 5 pt).
+    /// The cursor is hovering or dragging the seek bar (the track thickens from 3 to 5 pt).
     pub seek_hot: bool,
-    /// Tinggi batang equalizer 0..1.
+    /// Equalizer bar heights 0..1.
     pub bars: [f32; 4],
     pub tint: Rgb,
-    /// (jam, tanggal) untuk panel tanpa musik.
+    /// (time, date) for the panel without music.
     pub clock: &'a (String, String),
-    /// Tab aktif dan daftar tab yang diaktifkan config.
+    /// Active tab and the list of tabs enabled in the config.
     pub tab: Tab,
     pub tabs: &'a [Tab],
-    /// Header tab di strip atas notch (None untuk gaya island yang memakai 28 pt teratas area Open).
+    /// Tab header in the notch's top strip (None for the island, which uses the top 28 pt of the Open area).
     pub notch_header: Option<Area>,
-    /// Elemen yang sedang disorot kursor di panel terbuka.
+    /// Element under the cursor in the open panel.
     pub hover_hit: Option<Hit>,
-    /// Waktu sekarang (GetTickCount64 ms) untuk timer & flash clipboard.
+    /// Current time (GetTickCount64 ms) for the timer and clipboard flash.
     pub now_ms: u64,
     pub timer: &'a Timer,
     pub clipboard: &'a History,
@@ -325,26 +325,26 @@ pub struct Scene<'a> {
     pub cal_labels: &'a Labels,
     pub lyrics_on: bool,
     pub lyric: lyrics::Row<'a>,
-    /// Tampilan lirik split (kolom lirik di kanan pemutar).
+    /// Split lyrics view (lyrics column right of the player).
     pub split: Split<'a>,
-    /// Jam bar yang dipindah ke notch: (lengkap untuk Idle, pendek untuk Media).
+    /// Bar clock moved into the notch: (full for Idle, short for Media).
     pub bar_clock: Option<&'a String>,
-    /// Sapaan awal: (huruf, jejak 0..1, isi 0..1); menggantikan isi banner saat ada.
+    /// First greeting: (letters, stroke 0..1, fill 0..1); replaces the banner content when present.
     pub hello: Option<(&'a crate::hello::Script, f32, f32)>,
 }
 
-/// Sampul album sebagai brush, dibuat sekali per lagu.
+/// Album art as a brush, created once per song.
 #[derive(Default)]
 pub struct Cache {
     art: Option<(usize, ID2D1BitmapBrush)>,
-    /// Logo aplikasi banner notifikasi terakhir (kunci = alamat piksel).
+    /// Last notification banner's app logo (key = pixel address).
     logo: Option<(usize, ID2D1BitmapBrush)>,
-    /// Hasil pembungkusan baris lirik: (teks, lebar piksel, teks terpotong, jumlah baris).
+    /// Lyric line wrapping results: (text, pixel width, cut text, line count).
     fit: Vec<(String, u32, String, u32)>,
 }
 
 impl Cache {
-    /// `Fonts::fit_lines` dengan cache kecil (pengukuran DirectWrite hanya sekali per baris dan lebar).
+    /// `Fonts::fit_lines` with a small cache (one DirectWrite measurement per line and width).
     fn fit(&mut self, fonts: &Fonts, text: &str, width: f32) -> (String, u32) {
         let w = width.round() as u32;
         if let Some(e) = self.fit.iter().find(|e| e.1 == w && e.0 == text) {
@@ -359,7 +359,7 @@ impl Cache {
     }
 }
 
-/// Garis patah (atau poligon tertutup) dari titik-titik `shape::outline`.
+/// Polyline (or closed polygon) from the `shape::outline` points.
 fn polyline(
     factory: &ID2D1Factory,
     points: &[(f32, f32)],
@@ -369,7 +369,7 @@ fn polyline(
         .iter()
         .map(|&(x, y)| Vector2 { X: x, Y: y })
         .collect();
-    // SAFETY: sink ditutup sebelum geometri dipakai.
+    // SAFETY: the sink is closed before the geometry is used.
     unsafe {
         let geometry = factory.CreatePathGeometry()?;
         let sink = geometry.Open()?;
@@ -397,7 +397,7 @@ struct Painter<'a> {
 
 impl Painter<'_> {
     fn ink(&self, c: Rgb, alpha: f32) {
-        // SAFETY: brush milik dc ini.
+        // SAFETY: the brush belongs to this dc.
         unsafe { self.brush.SetColor(&color(c, alpha * self.fade)) }
     }
 
@@ -405,12 +405,12 @@ impl Painter<'_> {
         self.text_color(s, format, r, self.fonts.color, alpha);
     }
 
-    /// Ikon vektor header (tab, gear) di tengah `r`, sisi 16 pt.
+    /// Header vector icon (tab, gear) centered in `r`, side 16 pt.
     fn shape(&self, icon: Icon, r: D2D_RECT_F, alpha: f32) {
         self.shape_color(icon, r, 16.0, self.fonts.color, alpha);
     }
 
-    /// Ikon vektor sisi `size` di tengah `r`, berwarna `c`.
+    /// Vector icon of side `size` centered in `r`, colored `c`.
     fn shape_color(&self, icon: Icon, r: D2D_RECT_F, size: f32, c: Rgb, alpha: f32) {
         self.ink(c, alpha);
         let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
@@ -422,17 +422,17 @@ impl Painter<'_> {
     fn text_color(&self, s: &str, format: &IDWriteTextFormat, r: D2D_RECT_F, c: Rgb, alpha: f32) {
         self.ink(c, alpha);
         let wide: Vec<u16> = s.encode_utf16().collect();
-        // Ikon dipertebal (gaya Atoll: garis lebih tebal, rapi); teks biasa tidak.
+        // Icons are emboldened (Atoll style: thicker, clean strokes); plain text is not.
         let f = self.fonts;
         let bold = [(&f.icon, 0.20), (&f.icon_big, 0.28), (&f.icon_xl, 0.38)]
             .into_iter()
             .find(|(i, _)| i.as_raw() == format.as_raw());
         if let Some((_, d)) = bold {
-            // SAFETY: di antara BeginDraw dan EndDraw.
+            // SAFETY: between BeginDraw and EndDraw.
             unsafe { crate::ui_util::draw_text_bold(self.dc, &wide, format, r, self.brush, d) };
             return;
         }
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide,
@@ -449,7 +449,7 @@ impl Painter<'_> {
         self.fill(rect(cx - r, cy - r, r * 2.0, r * 2.0), r, c, alpha);
     }
 
-    /// Cincin progres oranye (track latar + busur searah jarum jam dari jam 12).
+    /// Orange progress ring (background track + clockwise arc from 12 o'clock).
     fn ring(&self, cx: f32, cy: f32, r: f32, stroke: f32, progress: f32, c: Rgb) {
         let ellipse = D2D1_ELLIPSE {
             point: Vector2 { X: cx, Y: cy },
@@ -457,7 +457,7 @@ impl Painter<'_> {
             radiusY: r,
         };
         self.ink(WHITE, 0.14);
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawEllipse(&ellipse, self.brush, stroke, None);
             let frac = progress.clamp(0.0, 1.0);
@@ -521,9 +521,9 @@ impl Painter<'_> {
         }
     }
 
-    /// Kotak membulat bergaris putus-putus (dash 4/3, radius 14 untuk Shelf kosong).
+    /// Rounded box with a dashed outline (dash 4/3, radius 14 for the empty Shelf).
     fn dashed_rect(&self, r: D2D_RECT_F, radius: f32) {
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             let Ok(factory) = self.dc.GetFactory() else {
                 return;
@@ -546,7 +546,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Sparkline terisi di dalam kotak `r` (maks 40 sampel, `max_val` = skala atas).
+    /// Filled sparkline inside box `r` (max 40 samples, `max_val` = top of scale).
     fn sparkline(&self, r: D2D_RECT_F, samples: &VecDeque<f32>, max_val: f32, c: Rgb) {
         if samples.len() < 2 {
             return;
@@ -567,12 +567,12 @@ impl Painter<'_> {
                 }
             })
             .collect();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             let Ok(factory) = self.dc.GetFactory() else {
                 return;
             };
-            // Area terisi di bawah kurva.
+            // Filled area under the curve.
             if let (Ok(fill), Some(first), Some(last)) =
                 (factory.CreatePathGeometry(), pts.first(), pts.last())
             {
@@ -595,7 +595,7 @@ impl Painter<'_> {
                     self.dc.FillGeometry(&fill, self.brush, None);
                 }
             }
-            // Garis atas kurva.
+            // Line along the top of the curve.
             if let (Ok(line), Some((first, rest))) =
                 (factory.CreatePathGeometry(), pts.split_first())
             {
@@ -613,12 +613,12 @@ impl Painter<'_> {
 
     fn fill(&self, r: D2D_RECT_F, radius: f32, c: Rgb, alpha: f32) {
         self.ink(c, alpha);
-        // SAFETY: seperti di atas.
+        // SAFETY: as above.
         unsafe { self.dc.FillRoundedRectangle(&round(r, radius), self.brush) }
     }
 
-    /// Sampul album bersudut bulat, atau kotak bernot kalau tidak ada.
-    /// Logo aplikasi (PBGRA persegi) di `r` dengan sudut membulat; false bila gagal.
+    /// Rounded album art, or a box with a music note when there is none.
+    /// App logo (square PBGRA) in `r` with rounded corners; false on failure.
     fn logo(&self, cache: &mut Cache, icon: &TrayIcon, r: D2D_RECT_F, radius: f32) -> bool {
         let key = Arc::as_ptr(&icon.pixels) as *const u8 as usize;
         if cache.logo.as_ref().map(|c| c.0) != Some(key) {
@@ -630,7 +630,7 @@ impl Painter<'_> {
             return false;
         };
         let s = (r.right - r.left) / icon.size as f32;
-        // SAFETY: brush dibuat dari perangkat yang sama dengan dc.
+        // SAFETY: the brush is created from the same device as dc.
         unsafe {
             brush.SetTransform(&Matrix3x2 {
                 M11: s,
@@ -654,7 +654,7 @@ impl Painter<'_> {
             }
             if let Some((_, brush)) = &cache.art {
                 let s = (r.right - r.left) / ART as f32;
-                // SAFETY: brush dibuat dari perangkat yang sama dengan dc.
+                // SAFETY: the brush is created from the same device as dc.
                 unsafe {
                     brush.SetTransform(&Matrix3x2 {
                         M11: s,
@@ -699,7 +699,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Ikon baterai 22×11 dengan isi sesuai persen.
+    /// 22×11 battery icon filled to the percentage.
     fn battery(&self, x: f32, y: f32, s: Status) {
         let tint = if s.charging {
             GREEN
@@ -709,7 +709,7 @@ impl Painter<'_> {
             self.fonts.color
         };
         self.ink(self.fonts.color, 0.45);
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawRoundedRectangle(
                 &round(rect(x + 0.5, y + 0.5, 20.0, 10.0), 3.0),
@@ -751,7 +751,7 @@ fn bitmap_brush(dc: &ID2D1DeviceContext, pixels: &[u8], side: u32) -> Result<ID2
         width: side,
         height: side,
     };
-    // SAFETY: buffer seukuran side×side×4.
+    // SAFETY: the buffer is side×side×4.
     unsafe {
         let target = dc.cast::<ID2D1RenderTarget>()?;
         let bitmap =
@@ -760,7 +760,7 @@ fn bitmap_brush(dc: &ID2D1DeviceContext, pixels: &[u8], side: u32) -> Result<ID2
     }
 }
 
-/// Isi bentuk dan garis tepinya; mengembalikan kuas yang dipakai untuk isi.
+/// Fills the shape and its rim; returns the brush used for the fill.
 fn body(
     dc: &ID2D1DeviceContext,
     s: Shape,
@@ -769,15 +769,15 @@ fn body(
     opacity: f32,
     rim_opacity: f32,
 ) -> Result<ID2D1SolidColorBrush> {
-    // SAFETY: di antara BeginDraw dan EndDraw.
+    // SAFETY: between BeginDraw and EndDraw.
     unsafe {
         let factory = dc.GetFactory()?;
         let (outline, _) = s.outline(cx);
         let brush = dc.CreateSolidColorBrush(&color(fill, opacity * s.alpha), None)?;
         dc.FillGeometry(&polyline(&factory, &outline, true)?, &brush, None);
 
-        // Garis tepi di sisi dan bawah; di sudut atas dan tepi atas hanya pada pulau,
-        // jadi notch yang menempel layar tidak punya garis atas.
+        // Rim on the sides and bottom; on the top corners and top edge only for the island,
+        // so a notch attached to the screen has no top line.
         if rim_opacity > 0.0 {
             let (rim, split) = s.grown(-0.5).outline(cx);
             brush.SetColor(&color(WHITE, rim_opacity * s.alpha));
@@ -804,8 +804,8 @@ fn body(
     }
 }
 
-/// Jalur cepat saat Media diam: hanya bentuk (di dalam area kotor) dan batang equalizer. `x`/`middle`
-/// = posisi equalizer persis seperti di `content` (Mode::Media).
+/// Fast path while Media is idle: only the shape (inside the dirty area) and the equalizer bars.
+/// `x`/`middle` = equalizer position exactly as in `content` (Mode::Media).
 #[allow(clippy::too_many_arguments)]
 pub fn paint_equalizer(
     dc: &ID2D1DeviceContext,
@@ -829,7 +829,7 @@ pub fn paint_equalizer(
     Ok(())
 }
 
-/// Menggambar bentuk dan isinya; mengembalikan area yang bisa diklik di panel terbuka.
+/// Draws the shape and its content; returns the clickable areas of the open panel.
 pub fn paint(
     dc: &ID2D1DeviceContext,
     fonts: &Fonts,
@@ -841,10 +841,10 @@ pub fn paint(
     if s.alpha <= 0.004 || s.width < 1.0 || s.height < 1.0 {
         return Ok(hits);
     }
-    // SAFETY: di antara BeginDraw dan EndDraw; Push/PopAxisAlignedClip berpasangan.
+    // SAFETY: between BeginDraw and EndDraw; Push/PopAxisAlignedClip are paired.
     unsafe {
         let brush = body(dc, s, scene.cx, scene.fill, scene.opacity, scene.rim)?;
-        // Isi tidak boleh keluar dari badan yang sedang berubah ukuran.
+        // Content must not spill outside the body while it is resizing.
         let o = s.resolve(scene.cx);
         let (l, r) = o.body();
         dc.PushAxisAlignedClip(
@@ -894,7 +894,7 @@ fn content(
     let (level, muted) = s.volume;
     let speaker = if muted { ICON_MUTE } else { ICON_VOLUME };
     let shown = if muted { 0.0 } else { level };
-    // Ruang kanan 16 pt saat titik privasi menyala pada keadaan tertutup.
+    // 16 pt of room on the right while the privacy dot is on in closed states.
     let priv_pad = if s.privacy != Privacy::None && mode.closed() {
         16.0
     } else {
@@ -933,7 +933,7 @@ fn content(
                 4.0,
             );
             p.equalizer(a.x + cw - 22.5, middle, 12.0, s.bars, s.tint);
-            // Jam tetap terlihat saat musik diputar: di antara sampul dan equalizer.
+            // The clock stays visible during playback: between the art and the equalizer.
             if let Some(short) = s.bar_clock {
                 let (l, r) = clock_span(a.x, cw);
                 p.text(short, &fonts.title_center, rect(l, a.y, r - l, a.h), 0.95);
@@ -1017,8 +1017,8 @@ fn content(
         }
         Mode::Notice if s.hello.is_some() => {
             if let Some((script, write, alpha)) = s.hello {
-                // `a` hanya bagian di bawah strip bar; tulisan dipusatkan di seluruh notch yang
-                // terlihat (dari tepi layar sampai tepi bawah), bukan di bagian bawahnya saja.
+                // `a` is only the part below the bar strip; center the writing in the whole visible notch
+                // (screen edge to bottom edge), not just its lower part.
                 let (top, height) = match s.notch_header {
                     Some(h) => (h.y, h.h + a.h),
                     None => (a.y, a.h),
@@ -1034,8 +1034,8 @@ fn content(
             }
         }
         Mode::Notice => {
-            // Notch: strip setinggi bar di atas isi jangan kosong (permintaan pengguna): jadikan
-            // kepala banner: nama aplikasi kiri, "now" kanan.
+            // Notch: the bar-height strip above the content must not stay empty (user request): it becomes
+            // the banner header: app name on the left, "now" on the right.
             if let Some(h) = s.notch_header {
                 let head = rect(a.x + 16.0, h.y, (a.w - 32.0).max(0.0), h.h);
                 let app = if s.notice.app.is_empty() {
@@ -1053,7 +1053,7 @@ fn content(
             }
             let y = a.y + ((a.h - 54.0) / 2.0).max(0.0);
             let icon = rect(a.x + 12.0, y + 11.0, 32.0, 32.0);
-            // Logo aplikasi pengirim bila Windows menyediakannya; selain itu lonceng.
+            // Sending app's logo when Windows provides one; otherwise a bell.
             let drawn = s
                 .notice
                 .icon
@@ -1078,7 +1078,7 @@ fn content(
             );
         }
         Mode::Open => {
-            // Header tab: pada notch duduk di strip atas bar; pada island di 28 pt teratas kartu.
+            // Tab header: the notch puts it in the top bar strip; the island in the top 28 pt of the card.
             let (header, body) = match s.notch_header {
                 Some(h) => (h, a),
                 None => (
@@ -1107,7 +1107,7 @@ fn content(
             }
         }
     }
-    // Titik privasi di tepi kanan pill saat kamera/mikrofon dipakai.
+    // Privacy dot at the right edge of the pill while the camera or microphone is in use.
     if let Some(col) = s.privacy.color() {
         if mode.closed() {
             p.dot(a.x + a.w - 11.0, middle, 3.0, col, 1.0);
@@ -1145,7 +1145,7 @@ fn draw_header(p: &Painter, s: &Scene, h: Area, hits: &mut Vec<(Hit, D2D_RECT_F)
         hits.push((Hit::Tab(tab), r));
     }
 
-    // Tombol Gear di kanan (buka config.toml).
+    // Gear button on the right (opens config.toml).
     let gear_r = rect(h.x + h.w - 12.0 - 28.0, chip_y, 28.0, 20.0);
     if s.hover_hit == Some(Hit::Gear) {
         p.fill(gear_r, 10.0, WHITE, 0.12);
@@ -1153,7 +1153,7 @@ fn draw_header(p: &Painter, s: &Scene, h: Area, hits: &mut Vec<(Hit, D2D_RECT_F)
     p.shape(Icon::Gear, gear_r, 0.78);
     hits.push((Hit::Gear, gear_r));
 
-    // Tombol "Clear" di sebelah Gear saat di tab Clipboard/Shelf yang tidak kosong.
+    // "Clear" button next to the Gear on a non-empty Clipboard or Shelf tab.
     let show_clear = (s.tab == Tab::Clipboard && !s.clipboard.entries.is_empty())
         || (s.tab == Tab::Shelf && !s.shelf.items.is_empty());
     if show_clear {
@@ -1179,7 +1179,7 @@ fn draw_home(
     hits: &mut Vec<(Hit, D2D_RECT_F)>,
 ) {
     let fonts = p.fonts;
-    // Lirik split: pemutar memakai 300 pt kiri (tata letak sama dengan panel normal), kolom lirik di kanan.
+    // Split lyrics: the player takes the left 300 pt (same layout as the normal panel), lyrics on the right.
     let full = a;
     let split = s.split.on && s.track.is_some() && a.w >= SPLIT_LEFT_W + 120.0;
     let a = if split {
@@ -1405,9 +1405,9 @@ fn draw_home(
     }
 }
 
-/// Kolom lirik di kanan pemutar: baris aktif putih, tebal, dan besar (maks. 2 baris); baris lain lebih
-/// kecil dan redup menurut jarak; tepi atas/bawah memudar. Posisi gulir pecahan (`s.split.scroll`)
-/// menggeser daftar dengan mulus: penekanan, skala, tinggi, dan posisi semuanya kontinu.
+/// Lyrics column right of the player: active line white, bold and large (max 2 lines); other lines smaller
+/// and dimmer with distance; top and bottom edges fade. A fractional scroll position (`s.split.scroll`)
+/// scrolls the list smoothly: emphasis, scale, height and position are all continuous.
 fn draw_lyric_column(
     p: &Painter,
     cache: &mut Cache,
@@ -1417,7 +1417,7 @@ fn draw_lyric_column(
 ) {
     let fonts = p.fonts;
     let pane_x = full.x + SPLIT_LEFT_W;
-    // Garis pemisah tipis antara pemutar dan lirik.
+    // Thin divider between the player and the lyrics.
     p.fill(
         rect(pane_x, full.y + 14.0, 1.0, (full.h - 28.0).max(0.0)),
         0.5,
@@ -1440,7 +1440,7 @@ fn draw_lyric_column(
         return;
     }
 
-    // Tiap baris: penekanan e (1 = di tengah), skala, jumlah baris bila aktif, tinggi, dan posisi.
+    // Per line: emphasis e (1 = centered), scale, line count when active, height and position.
     struct Row {
         idx: usize,
         e: f32,
@@ -1469,7 +1469,7 @@ fn draw_lyric_column(
             h,
         });
     }
-    // Pusat tiap baris di sumbu tumpukan, lalu geser supaya titik gulir tepat di tengah kolom.
+    // Center of each line on the stack axis, then shifted so the scroll point sits at the column center.
     let mut centres = Vec::with_capacity(rows.len());
     let mut top = 0.0;
     for r in &rows {
@@ -1489,7 +1489,7 @@ fn draw_lyric_column(
     let mid = col.y + col.h / 2.0;
     let (col_top, col_bottom) = (col.y, col.y + col.h);
 
-    // SAFETY: di antara BeginDraw dan EndDraw; transform dan klip dipulihkan sebelum keluar.
+    // SAFETY: between BeginDraw and EndDraw; transform and clip are restored before leaving.
     unsafe {
         let mut base = Matrix3x2::default();
         p.dc.GetTransform(&mut base);
@@ -1505,11 +1505,11 @@ fn draw_lyric_column(
             if alpha <= 0.01 {
                 continue;
             }
-            // Baris yang cukup dekat ke tengah memakai pembungkus dua baris; lainnya satu baris berelipsis.
+            // Lines close enough to the center use the two-line wrap; the rest are one line with ellipsis.
             let wrapped = r.e >= 0.5 && r.lines > 1;
             let rows_drawn = if wrapped { r.lines } else { 1 };
             let boxh = LYRIC_LH * rows_drawn as f32;
-            // Satu baris: kotak dilebarkan 1/skala supaya, setelah diskala, memakai seluruh lebar kolom.
+            // Single line: the box is widened by 1/scale so that, once scaled, it uses the full column width.
             let boxw = if wrapped { col.w } else { col.w / r.scale };
             let text_r = rect(col.x, y - boxh / 2.0, boxw, boxh);
             let format = if wrapped {
@@ -1537,7 +1537,7 @@ fn draw_lyric_column(
         p.dc.PopAxisAlignedClip();
         p.dc.SetTransform(&base);
     }
-    // Sisa kolom menyerap klik (setelah baris, karena pencarian mengambil yang pertama cocok).
+    // The rest of the column swallows clicks (pushed after the lines, since lookup takes the first match).
     hits.push((
         Hit::LyricCol,
         rect(pane_x, full.y, full.w - SPLIT_LEFT_W, full.h),
@@ -1765,7 +1765,7 @@ fn draw_shelf_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT
     }
 }
 
-/// Tab Calendar: judul bulan + tombol, nama hari, grid 6x7. Tinggi isi = `calendar::BODY_H`.
+/// Calendar tab: month title + buttons, weekday names, 6x7 grid. Content height = `calendar::BODY_H`.
 fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_RECT_F)>) {
     const ROW: f32 = 23.0;
     let fonts = p.fonts;
@@ -1773,10 +1773,10 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
     let x = a.x + 12.0;
     let w = (a.w - 24.0).max(70.0);
     let col_w = w / 7.0;
-    // Bila area lebih tinggi dari yang dibutuhkan (config), isi dipusatkan.
+    // If the area is taller than needed (config), center the content.
     let top = a.y + 6.0 + ((a.h - calendar::BODY_H) / 2.0).max(0.0);
 
-    // Baris judul: bulan + tahun di kiri, "Today" (hanya bila melihat bulan lain) dan < > di kanan.
+    // Title row: month + year on the left, "Today" (only when viewing another month) and < > on the right.
     let next_r = rect(x + w - 24.0, top, 24.0, ROW);
     let prev_r = rect(next_r.left - 26.0, top, 24.0, ROW);
     let mut title_w = w - 54.0;
@@ -1809,7 +1809,7 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
         }
     }
 
-    // Nama hari: kolom pertama = awal pekan Windows.
+    // Weekday names: the first column is the Windows week start.
     let head_y = top + ROW + 6.0;
     for (i, name) in s.cal_labels.weekdays.iter().enumerate() {
         let weekday = (cal.week_start + i as u32) % 7;
@@ -1827,7 +1827,7 @@ fn draw_calendar_tab(p: &Painter, s: &Scene, a: Area, hits: &mut Vec<(Hit, D2D_R
         );
     }
 
-    // Grid. Tanggal bulan lain redup, akhir pekan sedikit hangat, hari ini = pil aksen.
+    // Grid. Other months' dates dimmed, weekends slightly warm, today = accent pill.
     let grid_y = head_y + 18.0;
     for (i, cell) in cal.grid().iter().enumerate() {
         let r = rect(
@@ -1961,7 +1961,7 @@ mod eq_tests {
     use crate::pill::timer::Timer;
     use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
 
-    /// Adegan Media diam di notch 230x24 (piksel logis), batang = `bars`.
+    /// Idle Media scene in a 230x24 notch (logical pixels), bars = `bars`.
     fn with_scene<R>(bars: [f32; 4], f: impl FnOnce(&Scene, &Fonts) -> R) -> R {
         let fonts = Fonts::new(&Text::default()).unwrap();
         let notice = Notice::default();
@@ -2061,7 +2061,7 @@ mod eq_tests {
     fn partial(dc: &ID2D1DeviceContext, scene: &Scene, fonts: &Fonts) {
         let a = scene.layers[1].area;
         let (x, m) = (a.x + a.w - 22.5, a.y + a.h / 2.0);
-        // SAFETY: di antara BeginDraw dan EndDraw; Push/Pop berpasangan.
+        // SAFETY: between BeginDraw and EndDraw; Push/Pop are paired.
         unsafe {
             dc.PushAxisAlignedClip(&dirty(scene), D2D1_ANTIALIAS_MODE_ALIASED);
             dc.Clear(None);
@@ -2070,8 +2070,8 @@ mod eq_tests {
         }
     }
 
-    /// Gambar penuh (batang A) lalu perbarui hanya area equalizer (batang B) harus identik dengan
-    /// gambar penuh langsung dengan batang B. Hasil PNG dibandingkan byte per byte.
+    /// A full draw (bars A) followed by updating only the equalizer area (bars B) must match a direct full
+    /// draw with bars B. The PNG outputs are compared byte for byte.
     #[test]
     #[ignore]
     fn partial_equalizer_matches_full_paint() {
@@ -2096,8 +2096,8 @@ mod eq_tests {
         assert!(p == f, "equalizer parsial berbeda dari gambar penuh");
     }
 
-    /// Tab Calendar di notch dan pulau (bulan ini, bulan lain dengan tombol Today, awal pekan Minggu,
-    /// Februari kabisat). PNG di %TEMP%: wictop-cal-*.png, diperiksa dengan mata.
+    /// Calendar tab in notch and island (this month, another month with the Today button, Sunday week start,
+    /// leap February). PNGs in %TEMP%: wictop-cal-*.png, inspected by eye.
     #[test]
     #[ignore]
     fn render_calendar_tab() {
@@ -2236,8 +2236,8 @@ mod eq_tests {
             let mut cache = Cache::default();
             let file = format!("wictop-cal-{name}.png");
             crate::testutil::render_png(&file, w as u32, h as u32, |dc| {
-                // Latar abu-abu supaya tepi pill hitam terlihat.
-                // SAFETY: di antara BeginDraw dan EndDraw.
+                // Gray background so the black pill edge is visible.
+                // SAFETY: between BeginDraw and EndDraw.
                 unsafe {
                     dc.Clear(Some(
                         &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
@@ -2250,8 +2250,8 @@ mod eq_tests {
                 }
                 crate::render::prepare(dc, 1.0, Default::default());
                 let hits = paint(dc, &fonts, &scene, &mut cache).unwrap();
-                // Tab dan tombol tidak bertabrakan: tidak ada dua area klik yang saling menimpa
-                // (kecuali grid yang menaungi sel-selnya, yang tidak punya area klik sendiri).
+                // Tabs and buttons do not collide: no two clickable areas overlap
+                // (except the grid covering its cells, which have no clickable area of their own).
                 for (i, (ha, ra)) in hits.iter().enumerate() {
                     for (hb, rb) in &hits[i + 1..] {
                         let overlap = ra.left < rb.right
@@ -2265,8 +2265,8 @@ mod eq_tests {
         }
     }
 
-    /// Tampilan lirik split di notch dan pulau (tengah daftar, di antara dua baris saat bergulir, intro,
-    /// baris aktif panjang dan jeda instrumental). PNG di %TEMP%: wictop-lyr-*.png, diperiksa dengan mata.
+    /// Split lyrics view in notch and island (mid-list, between two lines while scrolling, intro, long active
+    /// line and instrumental break). PNGs in %TEMP%: wictop-lyr-*.png, inspected by eye.
     #[test]
     #[ignore]
     fn render_lyric_split() {
@@ -2420,7 +2420,7 @@ mod eq_tests {
             let mut cache = Cache::default();
             let file = format!("wictop-lyr-{name}.png");
             crate::testutil::render_png(&file, w as u32, h as u32, |dc| {
-                // SAFETY: di antara BeginDraw dan EndDraw.
+                // SAFETY: between BeginDraw and EndDraw.
                 unsafe {
                     dc.Clear(Some(
                         &windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
@@ -2436,7 +2436,7 @@ mod eq_tests {
                 let left_edge = area.x + SPLIT_LEFT_W;
                 for (hit, r) in &hits {
                     match hit {
-                        // Kolom lirik dan barisnya hanya di kanan garis pemisah.
+                        // The lyrics column and its lines are only right of the divider.
                         Hit::LyricCol | Hit::LyricLine(_) => {
                             assert!(
                                 r.left >= left_edge - 8.0,
@@ -2451,13 +2451,13 @@ mod eq_tests {
                                 "{name}: {hit:?} keluar tinggi panel"
                             );
                         }
-                        // Selain itu semuanya (tab, tombol, seek) tetap di kiri, kecuali Gear di kanan.
+                        // Everything else (tabs, buttons, seek) stays left, except the Gear on the right.
                         Hit::Gear => {}
                         Hit::Tab(_) => {}
                         _ => assert!(r.right <= left_edge, "{name}: {hit:?} melewati pemisah"),
                     }
                 }
-                // Tombol transport tidak saling menimpa.
+                // Transport buttons do not overlap.
                 let buttons: Vec<_> = hits
                     .iter()
                     .filter(|(h, _)| {
@@ -2482,13 +2482,13 @@ mod eq_tests {
                         assert!(!overlap, "{name}: {ha:?} menimpa {hb:?}");
                     }
                 }
-                // Kolom lirik menyerap klik di semua tempat kosong.
+                // The lyrics column swallows clicks everywhere empty.
                 assert!(hits.iter().any(|(h, _)| *h == Hit::LyricCol), "{name}");
             });
         }
     }
 
-    /// Biaya perekaman perintah (CPU, WARP) gambar penuh vs jalur cepat equalizer.
+    /// Command recording cost (CPU, WARP) of a full draw vs the equalizer fast path.
     #[test]
     #[ignore]
     fn equalizer_paint_cost() {

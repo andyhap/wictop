@@ -1,12 +1,12 @@
-//! Tab Timer independen di pill.
-//! Logika murni (waktu diberikan pemanggil); tidak ada timer Win32 saat berhenti/dijeda.
+//! The pill's standalone Timer tab.
+//! Pure logic (the caller supplies the time); no Win32 timer runs while stopped or paused.
 
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::UI::WindowsAndMessaging::MB_OK;
 
 use crate::bar::clock;
 
-/// Pilihan menit cepat (kisi 3x2).
+/// Quick minute choices (3x2 grid).
 pub const PRESETS: [u32; 6] = [1, 3, 5, 10, 15, 30];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -86,7 +86,7 @@ impl Timer {
         }
     }
 
-    /// Sisa 0..1 untuk cincin progres.
+    /// Remaining fraction 0..1 for the progress ring.
     pub fn progress(&self, now_ms: u64) -> f32 {
         let total = self.total_ms();
         if total == 0 {
@@ -95,7 +95,7 @@ impl Timer {
         (self.remaining_ms(now_ms) as f32 / total as f32).clamp(0.0, 1.0)
     }
 
-    /// Tombol "-1 min" nonaktif bila sisa di bawah 61 detik.
+    /// The "-1 min" button is disabled when less than 61 seconds remain.
     pub fn can_sub_minute(&self, now_ms: u64) -> bool {
         self.remaining_ms(now_ms) >= 61_000
     }
@@ -147,7 +147,7 @@ impl Timer {
         }
     }
 
-    /// Periksa apakah hitungan selesai; true tepat sekali saat selesai (dan berpindah ke Stopped).
+    /// Checks whether the countdown finished; true exactly once on completion (and moves to Stopped).
     pub fn tick(&mut self, now_ms: u64) -> bool {
         if let Phase::Running { end_ms, .. } = self.phase {
             if now_ms >= end_ms {
@@ -159,7 +159,7 @@ impl Timer {
     }
 }
 
-/// Format sisa waktu ke "MM:SS" (atau "H:MM:SS"), dibulatkan ke atas ke detik penuh.
+/// Formats the remaining time as "MM:SS" (or "H:MM:SS"), rounded up to a whole second.
 pub fn format_remaining(ms: u64) -> String {
     let secs = ms.div_ceil(1000);
     let h = secs / 3600;
@@ -172,7 +172,7 @@ pub fn format_remaining(ms: u64) -> String {
     }
 }
 
-/// "Ends at HH:MM" dari jam lokal sekarang + sisa milidetik.
+/// "Ends at HH:MM" from the current local time plus the remaining milliseconds.
 pub fn ends_at_label(remaining_ms: u64) -> String {
     let (now, _) = clock::now();
     let total_mins = (now.hour as u64) * 60
@@ -183,9 +183,9 @@ pub fn ends_at_label(remaining_ms: u64) -> String {
     format!("Ends at {h:02}:{m:02}")
 }
 
-/// Bunyi singkat saat timer selesai.
+/// Short sound when the timer finishes.
 pub fn chime() {
-    // SAFETY: panggilan Win32 standar tanpa pointer.
+    // SAFETY: standard Win32 call with no pointers.
     unsafe {
         let _ = MessageBeep(MB_OK);
     }

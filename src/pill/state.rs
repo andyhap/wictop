@@ -1,8 +1,8 @@
-//! Keadaan pill: event masuk, keadaan dan timer keluar. Logika murni (waktu diberikan pemanggil).
+//! Pill state: events in, state and timers out. Pure logic (the caller supplies the time).
 
 use crate::bar::battery::Status;
 
-/// Tab di panel pill terbuka.
+/// Tab in the open pill panel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Tab {
     #[default]
@@ -44,12 +44,12 @@ impl Mode {
         Mode::Open,
     ];
 
-    /// Panel besar (jadi notch pada gaya "auto").
+    /// Large panel (becomes a notch in the "auto" look).
     pub fn big(self) -> bool {
         matches!(self, Mode::Notice | Mode::Open)
     }
 
-    /// Pill tertutup yang membesar sedikit saat disorot.
+    /// Closed pill that grows slightly on hover.
     pub fn closed(self) -> bool {
         matches!(
             self,
@@ -65,7 +65,7 @@ impl Mode {
     }
 }
 
-/// Timer sekali jalan milik mesin keadaan.
+/// One-shot timers owned by the state machine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Timer {
     HoverOpen,
@@ -87,7 +87,7 @@ impl Timer {
 pub enum Event {
     Enter,
     Leave,
-    /// Klik kiri pada bentuk; `empty` = bukan pada tombol/slider.
+    /// Left click on the shape; `empty` = not on a button or slider.
     Click {
         empty: bool,
     },
@@ -96,7 +96,7 @@ pub enum Event {
     DragStart,
     DragEnd,
     Notice,
-    /// Peek dengan durasi khusus (mis. "Timer done" 6 dtk).
+    /// Peek with a custom duration (e.g. "Timer done", 6 s).
     NoticeFor(u32),
     Volume,
     Battery,
@@ -104,9 +104,9 @@ pub enum Event {
     CapsLock,
     Copied,
     Fullscreen(bool),
-    /// Musik ditampilkan atau tidak (sudah lewat `MediaHold`).
+    /// Whether music is shown (already passed through `MediaHold`).
     Media(bool),
-    /// Timer sedang berjalan (tampil saat pill tertutup).
+    /// A timer is running (shown while the pill is closed).
     Timer(bool),
     Elapsed(Timer),
 }
@@ -119,7 +119,7 @@ pub enum Effect {
 
 pub const HOVER_OPEN_MS: u32 = 200;
 pub const HOVER_CLOSE_MS: u32 = 250;
-/// Panel yang dibuka dengan klik tetap terbuka selama ini setelah kursor pergi.
+/// A panel opened by click stays open this long after the cursor leaves.
 pub const STICKY_CLOSE_MS: u32 = 3500;
 pub const NOTICE_MS: u32 = 4500;
 pub const NOTICE_LEAVE_MS: u32 = 1500;
@@ -130,7 +130,7 @@ pub const CAPS_MS: u32 = 1300;
 pub const COPIED_MS: u32 = 1300;
 pub const COPIED_BURST_MS: u64 = 700;
 
-/// Abaikan salinan beruntun dalam 700 ms.
+/// Ignores repeat copies within 700 ms.
 pub fn copied_allowed(last_ms: Option<u64>, now_ms: u64) -> bool {
     last_ms.is_none_or(|t| now_ms.saturating_sub(t) >= COPIED_BURST_MS)
 }
@@ -152,7 +152,7 @@ pub struct Machine {
     fullscreen: bool,
     notice: bool,
     open: bool,
-    /// Dibuka dengan klik: menutup 3,5 detik setelah kursor pergi, bukan 250 ms.
+    /// Opened by click: closes 3.5 s after the cursor leaves instead of 250 ms.
     sticky: bool,
     hud: Option<Hud>,
     media: bool,
@@ -167,7 +167,7 @@ impl Machine {
         }
     }
 
-    /// Prioritas: fullscreen > notifikasi > panel > HUD > musik > diam.
+    /// Priority: fullscreen > notification > panel > HUD > music > idle.
     pub fn mode(&self) -> Mode {
         if self.fullscreen {
             Mode::Hidden
@@ -219,7 +219,7 @@ impl Machine {
                 self.hover = true;
                 fx.push(Stop(Timer::LeaveClose));
                 if self.notice {
-                    fx.push(Stop(Timer::NoticeEnd)); // tetap tampil selama disorot
+                    fx.push(Stop(Timer::NoticeEnd)); // stays visible while hovered
                 } else if !self.open && self.open_on_hover {
                     fx.push(Start(Timer::HoverOpen, HOVER_OPEN_MS));
                 }
@@ -242,7 +242,7 @@ impl Machine {
                     fx.push(Stop(Timer::HoverOpen));
                     fx.push(Stop(Timer::LeaveClose));
                 } else if !self.sticky {
-                    // Klik pada panel yang terbuka karena sorotan: tahan, jangan tutup.
+                    // Click on a panel opened by hover: keep it, do not close.
                     self.sticky = true;
                 } else if empty {
                     self.close(&mut fx);
@@ -274,7 +274,7 @@ impl Machine {
                 fx.push(Start(Timer::NoticeEnd, ms));
             }
             Event::Volume => {
-                // Panel terbuka sudah menampilkan slider volume.
+                // An open panel already shows the volume slider.
                 if !self.open {
                     self.hud = Some(Hud::Volume);
                     fx.push(Start(Timer::HudEnd, VOLUME_MS));
@@ -327,8 +327,8 @@ impl Machine {
     }
 }
 
-/// Musik tetap tampil 5 detik setelah dijeda; sesi yang hilang baru dipercaya setelah 1,5 detik
-/// (antarlagu sesi sering hilang sebentar).
+/// Music stays visible for 5 s after pausing; a vanished session is only trusted after 1.5 s
+/// (sessions often disappear briefly between tracks).
 pub const PAUSE_HOLD_MS: u64 = 5000;
 pub const GONE_HOLD_MS: u64 = 1500;
 
@@ -339,7 +339,7 @@ pub struct MediaHold {
 }
 
 impl MediaHold {
-    /// (tampil, periksa lagi setelah ms)
+    /// (visible, check again after ms)
     pub fn update(&mut self, now: u64, present: bool, playing: bool) -> (bool, Option<u64>) {
         if present && playing {
             (self.shown, self.since) = (true, None);
@@ -360,7 +360,7 @@ impl MediaHold {
     }
 }
 
-/// HUD baterai: charger dicolok/dicabut, atau baterai turun melewati 20/10/5% tanpa charger.
+/// Battery HUD: charger plugged or unplugged, or charge dropping past 20/10/5% without a charger.
 pub fn battery_alert(before: Option<Status>, now: Option<Status>) -> bool {
     let (Some(b), Some(n)) = (before, now) else {
         return false;
@@ -369,7 +369,7 @@ pub fn battery_alert(before: Option<Status>, now: Option<Status>) -> bool {
         || (!n.plugged && [20, 10, 5].iter().any(|&t| b.percent > t && n.percent <= t))
 }
 
-/// (response, damping) pegas. Animasi Windows dimatikan: cepat dan tanpa pantulan.
+/// Spring (response, damping). With Windows animations off: fast and without bounce.
 pub fn motion(from: Mode, to: Mode, reduced: bool) -> (f32, f32) {
     if reduced {
         return (0.2, 1.0);
@@ -381,7 +381,7 @@ pub fn motion(from: Mode, to: Mode, reduced: bool) -> (f32, f32) {
     }
 }
 
-/// Peralihan isi: yang lama memudar cepat, yang baru muncul ease-out setelah jeda.
+/// Content transition: the old fades out quickly, the new eases out after a delay.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Fade {
     pub from: Mode,
@@ -415,7 +415,7 @@ impl Fade {
         }
     }
 
-    /// Mulai menuju `to`. Isi yang paling terlihat saat ini menjadi isi lama, jadi menyela tidak meloncat.
+    /// Starts toward `to`. The most visible content becomes the old one, so an interruption does not jump.
     pub fn begin(&self, now: u64, to: Mode, reduced: bool) -> Self {
         let (out, inn) = self.alphas(now);
         let (from, from_alpha) = if inn >= out {
@@ -440,7 +440,7 @@ impl Fade {
         }
     }
 
-    /// (keburaman isi lama, keburaman isi baru)
+    /// (old content opacity, new content opacity)
     pub fn alphas(&self, now: u64) -> (f32, f32) {
         let (out_ms, in_ms) = self.durations();
         let t = now.saturating_sub(self.start) as f32;
@@ -455,11 +455,11 @@ impl Fade {
     }
 }
 
-/// Batang equalizer saat diam.
+/// Equalizer bar at rest.
 pub const EQ_REST: f32 = 0.18;
 
-/// Satu langkah equalizer: `level` = puncak keluaran yang dihaluskan (~70 ms), tiap batang
-/// dimodulasi sinus lambatnya sendiri. `t` detik, `dt` milidetik.
+/// One equalizer step: `level` = smoothed output peak (~70 ms), each bar modulated by its own slow
+/// sine. `t` in seconds, `dt` in milliseconds.
 pub fn equalize(bars: &mut [f32; 4], level: &mut f32, peak: f32, t: f32, dt: f32) {
     let k = 1.0 - (-dt.max(0.0) / 70.0).exp();
     *level += (peak.clamp(0.0, 1.0) - *level) * k;
@@ -515,15 +515,15 @@ mod tests {
         assert_eq!(m.mode(), Mode::Idle);
     }
 
-    /// Lompat lagu + HUD saat tersembunyi, lalu fullscreen berakhir: mode akhir benar dan tidak
-    /// ada keadaan tersangkut (HUD tetap berakhir lewat timernya).
+    /// Track change + HUD while hidden, then fullscreen ends: the final mode is correct and no state is
+    /// left stuck (the HUD still ends through its timer).
     #[test]
     fn events_while_fullscreen_resolve_after_exit() {
         let mut m = Machine::default();
         m.handle(Event::Media(true));
         m.handle(Event::Fullscreen(true));
         assert_eq!(m.mode(), Mode::Hidden);
-        m.handle(Event::Media(true)); // ganti lagu
+        m.handle(Event::Media(true)); // track change
         m.handle(Event::Volume);
         m.handle(Event::Media(true));
         assert_eq!(m.mode(), Mode::Hidden);
@@ -544,7 +544,7 @@ mod tests {
         assert_eq!(m.mode(), Mode::Open);
         let fx = run(&mut m, &[Event::Leave]);
         assert!(fx.contains(&Effect::Start(Timer::LeaveClose, STICKY_CLOSE_MS)));
-        // Kembali sebelum waktunya: tetap terbuka.
+        // Back in time: stays open.
         let fx = run(&mut m, &[Event::Enter]);
         assert!(fx.contains(&Effect::Stop(Timer::LeaveClose)));
         run(&mut m, &[Event::Leave, Event::Elapsed(Timer::LeaveClose)]);
@@ -599,12 +599,12 @@ mod tests {
         assert!(fx.contains(&Effect::Start(Timer::LeaveClose, HOVER_CLOSE_MS)));
         run(&mut m, &[Event::Elapsed(Timer::LeaveClose)]);
         assert_eq!(m.mode(), Mode::Idle);
-        // Lewat sebentar: timer dibatalkan, dan kalau tetap menyala pun diabaikan.
+        // Brief pass: the timer is cancelled, and ignored even if it still fires.
         let fx = run(&mut m, &[Event::Enter, Event::Leave]);
         assert!(fx.contains(&Effect::Stop(Timer::HoverOpen)));
         run(&mut m, &[Event::Elapsed(Timer::HoverOpen)]);
         assert_eq!(m.mode(), Mode::Idle);
-        // Klik pada panel yang terbuka karena sorotan menahannya terbuka.
+        // A click on a panel opened by hover keeps it open.
         run(&mut m, &[Event::Enter, Event::Elapsed(Timer::HoverOpen)]);
         run(&mut m, &[Event::Click { empty: true }]);
         assert_eq!(m.mode(), Mode::Open);
@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(h.update(1000, true, false), (true, Some(5000)));
         assert_eq!(h.update(5999, true, false), (true, Some(1)));
         assert_eq!(h.update(6000, true, false), (false, None));
-        // Antarlagu: sesi hilang sebentar lalu kembali.
+        // Between tracks: the session vanishes briefly, then returns.
         h.update(7000, true, true);
         assert_eq!(h.update(8000, false, false), (true, Some(1500)));
         assert_eq!(h.update(8400, true, true), (true, None));
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(back.alphas(5000).0, 1.0);
         assert_eq!(back.alphas(5109).1, 0.0, "dari panel besar: jeda 110 ms");
 
-        // Disela: yang lebih terlihat menjadi isi lama, tanpa meloncat ke 1.
+        // Interrupted: the more visible content becomes the old one, without jumping to 1.
         let g = f.begin(1100, Mode::Open, false);
         assert_eq!(g.from, Mode::Media);
         assert!((g.alphas(1100).0 - f.alphas(1100).1).abs() < 1e-6);

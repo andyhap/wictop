@@ -1,4 +1,4 @@
-//! Musik yang sedang diputar, dari kontrol media Windows. Thread sendiri, digerakkan event.
+//! Now playing, from the Windows media controls. Own thread, event driven.
 
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -26,7 +26,7 @@ use windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
 
 use crate::config::Rgb;
 
-/// Sisi sampul album yang disimpan (piksel).
+/// Side of the stored album art (pixels).
 pub const ART: u32 = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -70,9 +70,9 @@ pub struct Track {
     pub title: String,
     pub artist: String,
     pub playing: bool,
-    /// BGRA premultiplied ART×ART.
+    /// Premultiplied BGRA, ART×ART.
     pub art: Option<Arc<Vec<u8>>>,
-    /// Durasi & posisi (ms), serta stempel GetTickCount64 saat dibaca untuk interpolasi halus.
+    /// Duration and position (ms), plus the GetTickCount64 stamp of the read for smooth interpolation.
     pub duration_ms: u64,
     pub position_ms: u64,
     pub updated_ms: u64,
@@ -84,7 +84,7 @@ pub struct Track {
 }
 
 impl Track {
-    /// Posisi saat ini (ms), diinterpolasi hanya bila sedang diputar.
+    /// Current position (ms), interpolated only while playing.
     pub fn position_at(&self, now_ms: u64) -> u64 {
         let pos = if self.playing {
             self.position_ms
@@ -100,14 +100,14 @@ impl Track {
     }
 }
 
-/// Waktu sekarang dalam satuan `Windows.Foundation.DateTime` (100 ns sejak 1601).
+/// Now in `Windows.Foundation.DateTime` units (100 ns since 1601).
 fn filetime_now() -> i64 {
     const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
     let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     UNIX_EPOCH_TICKS + unix.map_or(0, |d| (d.as_nanos() / 100) as i64)
 }
 
-/// Format milidetik ke "m:ss" (atau "h:mm:ss" bila >= 1 jam).
+/// Formats milliseconds as "m:ss" (or "h:mm:ss" from 1 hour).
 pub fn format_time(ms: u64) -> String {
     let total = ms / 1000;
     let h = total / 3600;
@@ -123,7 +123,7 @@ pub fn format_time(ms: u64) -> String {
 #[derive(Clone, Copy)]
 pub enum Command {
     Previous,
-    /// Putar/jeda eksplisit (bukan toggle): `true` = putar.
+    /// Explicit play/pause (not a toggle): `true` = play.
     SetPlaying(bool),
     Next,
     Seek(u64),
@@ -133,12 +133,12 @@ pub enum Command {
 
 enum Message {
     Changed,
-    /// Hanya posisi/durasi berubah: jalur ringan (tanpa baca properti, decode sampul, atau langganan ulang).
+    /// Only position/duration changed: light path (no property read, art decode or resubscription).
     Timeline,
     Command(Command),
 }
 
-/// Identitas lagu untuk cache sampul.
+/// Song identity for the art cache.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct ArtKey {
     artist: String,
@@ -146,21 +146,21 @@ struct ArtKey {
     album: String,
 }
 
-/// Sampul terakhir yang sudah di-decode.
+/// Last decoded album art.
 #[derive(Default)]
 struct ArtCache {
     key: Option<ArtKey>,
     art: Option<Arc<Vec<u8>>>,
-    /// Berapa kali lagu yang sama dicoba dan sampulnya tetap kosong.
+    /// How many times the same song was tried and its art stayed empty.
     misses: u8,
 }
 
-/// Coba ulang sampul kosong untuk lagu yang sama paling banyak segini kali (thumbnail sering datang
-/// terlambat), setelah itu dianggap memang tak ada.
+/// Retry empty art for the same song at most this many times (thumbnails often arrive late), after that
+/// it is considered absent.
 const ART_RETRIES: u8 = 3;
 
-/// Perlu decode sampul lagi? Tidak bila lagunya sama dan sampulnya sudah ada (atau sudah dicoba
-/// cukup sering).
+/// Whether the art needs decoding again. Not if the song is the same and the art exists (or was tried
+/// often enough).
 fn needs_art_decode(cache: &ArtCache, key: &ArtKey) -> bool {
     if cache.key.as_ref() != Some(key) {
         return true;
@@ -168,7 +168,7 @@ fn needs_art_decode(cache: &ArtCache, key: &ArtKey) -> bool {
     cache.art.is_none() && cache.misses < ART_RETRIES
 }
 
-/// Daftar sesi berubah (perlu langganan ulang)?
+/// Whether the session list changed (need to resubscribe).
 fn sessions_changed(watched: &[String], now: &[String]) -> bool {
     watched != now
 }
@@ -179,13 +179,13 @@ pub struct Media {
 }
 
 impl Media {
-    /// `changed` dipanggil dari thread pekerja setiap kali `track` diperbarui.
+    /// `changed` is called from the worker thread every time `track` is updated.
     pub fn start(changed: impl Fn() + Send + 'static) -> Self {
         let (sender, receiver) = channel::<Message>();
         let track = Arc::new(Mutex::new(None));
         let (shared, events) = (track.clone(), sender.clone());
         std::thread::spawn(move || {
-            // SAFETY: inisialisasi COM untuk thread ini.
+            // SAFETY: COM initialization for this thread.
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             }
@@ -208,7 +208,7 @@ impl Media {
             let mut art = ArtCache::default();
             let _ = events.send(Message::Changed);
             while let Ok(first) = receiver.recv() {
-                // Satu jeda pendek menggabungkan rentetan event jadi satu pembacaan.
+                // One short pause merges a burst of events into a single read.
                 let mut pending = vec![first];
                 std::thread::sleep(Duration::from_millis(50));
                 pending.extend(receiver.try_iter());
@@ -255,7 +255,7 @@ impl Media {
     }
 }
 
-/// Langganan event satu sesi; dilepas saat di-drop.
+/// Event subscriptions of one session; released on drop.
 struct Watch {
     session: Session,
     playback: i64,
@@ -320,7 +320,7 @@ fn status(session: &Session) -> Option<Status> {
         .ok()
 }
 
-/// Yang sedang diputar; kalau tidak ada, sesi "aktif" versi Windows.
+/// The playing session; if none, the one Windows considers "current".
 fn pick(manager: &Manager, sessions: &[Session]) -> Option<Session> {
     sessions
         .iter()
@@ -336,7 +336,7 @@ fn send(session: &Session, command: Command) {
         } else {
             session.TryPauseAsync()
         };
-        // Cadangan: sesi yang tak mendukung perintah eksplisit dan masih di keadaan sebaliknya.
+        // Fallback: sessions that ignore the explicit command and are still in the opposite state.
         if !explicit.and_then(|op| op.get()).unwrap_or(false)
             && (status(session) == Some(Status::Playing)) != want
         {
@@ -378,7 +378,7 @@ fn send(session: &Session, command: Command) {
     .and_then(|op| op.get());
 }
 
-/// (durasi, posisi) dalam ms dari timeline sesi.
+/// (duration, position) in ms from the session timeline.
 fn timeline(session: &Session, playing: bool) -> (u64, u64) {
     session
         .GetTimelineProperties()
@@ -389,8 +389,8 @@ fn timeline(session: &Session, playing: bool) -> (u64, u64) {
             let pos = tl.Position().map(|t| t.Duration).unwrap_or(start);
             let dur = (end - start).max(0) as u64 / 10_000;
             let mut cur = (pos - start).max(0) as u64 / 10_000;
-            // Posisi berlaku pada LastUpdatedTime, bukan saat dibaca; banyak pemutar jarang
-            // memperbaruinya, jadi tambahkan umurnya selama diputar.
+            // The position is valid at LastUpdatedTime, not at read time; many players rarely refresh it,
+            // so add its age while playing.
             let at = tl.LastUpdatedTime().map(|t| t.UniversalTime).unwrap_or(0);
             if playing && at > 0 {
                 let age = (filetime_now() - at).max(0) as u64 / 10_000;
@@ -403,20 +403,20 @@ fn timeline(session: &Session, playing: bool) -> (u64, u64) {
         .unwrap_or((0, 0))
 }
 
-/// Jalur ringan event timeline: hanya posisi/durasi/status putar yang diperbarui.
+/// Light path for timeline events: only position/duration/play state are updated.
 fn with_timeline(session: &Session, mut track: Track) -> Track {
     track.playing = status(session) == Some(Status::Playing);
     let (duration_ms, position_ms) = timeline(session, track.playing);
     track.duration_ms = duration_ms;
     track.position_ms = position_ms;
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     track.updated_ms = unsafe { GetTickCount64() };
     track
 }
 
-/// Lama jendela penyelesaian setelah perintah pengguna.
+/// Length of the settle window after a user command.
 pub const SETTLE_MS: u64 = 1500;
-/// Selisih posisi (ms) yang masih dianggap cocok dengan hasil seek.
+/// Position difference (ms) still considered a match for a seek result.
 const SEEK_TOLERANCE_MS: u64 = 2500;
 
 enum Intent {
@@ -430,17 +430,17 @@ struct Window {
     title: String,
 }
 
-/// Jendela penyelesaian: sesaat setelah pengguna memutar/menjeda/seek, laporan SMTC yang
-/// bertentangan dengan niat (pemutar remote sering melapor status/posisi lama bergantian)
-/// diabaikan sampai ada laporan yang cocok atau 1,5 detik habis. Di luar jendela tampilan
-/// mengikuti laporan sepenuhnya. Logika murni: waktu diberikan pemanggil.
+/// Settle window: right after the user plays, pauses or seeks, SMTC reports that contradict the intent
+/// (remote players often alternate stale state/position) are ignored until a matching report arrives or
+/// 1.5 s pass. Outside the window the display follows reports fully. Pure logic: the caller supplies the
+/// time.
 #[derive(Default)]
 pub struct Settle {
     window: Option<Window>,
 }
 
 impl Settle {
-    /// Pengguna meminta putar/jeda.
+    /// The user asked to play or pause.
     pub fn play(&mut self, want: bool, title: &str, now: u64) {
         self.window = Some(Window {
             intent: Intent::Play(want),
@@ -449,7 +449,7 @@ impl Settle {
         });
     }
 
-    /// Pengguna meminta posisi `target` (ms).
+    /// The user asked for position `target` (ms).
     pub fn seek(&mut self, target: u64, title: &str, now: u64) {
         self.window = Some(Window {
             intent: Intent::Seek { target, at: now },
@@ -458,12 +458,12 @@ impl Settle {
         });
     }
 
-    /// Lagu berganti / perintah tanpa jendela.
+    /// Song changed / command without a window.
     pub fn clear(&mut self) {
         self.window = None;
     }
 
-    /// Track yang ditampilkan untuk laporan `report` pada waktu `now`.
+    /// Track to display for report `report` at time `now`.
     pub fn apply(&mut self, mut report: Track, now: u64) -> Track {
         let Some(w) = &self.window else {
             return report;
@@ -521,7 +521,7 @@ fn read(session: &Session, cache: &mut ArtCache) -> Result<Track> {
         cache.art = decoded;
         cache.key = Some(key);
     }
-    // Arc yang sama dipakai ulang: kunci brush bitmap dan tint di pill tidak berubah.
+    // Reusing the same Arc keeps the pill's bitmap brush and tint keys unchanged.
     let art = cache.art.clone();
     let info = session.GetPlaybackInfo().ok();
     let playing = info
@@ -554,7 +554,7 @@ fn read(session: &Session, cache: &mut ArtCache) -> Result<Track> {
             .as_ref()
             .and_then(|c| c.IsPlaybackPositionEnabled().ok())
             .unwrap_or(false);
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     let updated_ms = unsafe { GetTickCount64() };
     Ok(Track {
         title: properties.Title()?.to_string(),
@@ -573,7 +573,7 @@ fn read(session: &Session, cache: &mut ArtCache) -> Result<Track> {
 }
 
 fn decode(stream: &IRandomAccessStream) -> Result<Vec<u8>> {
-    // SAFETY: objek WIC dipakai hanya di thread ini; buffer seukuran ART×ART×4.
+    // SAFETY: WIC objects are used only on this thread; the buffer is ART×ART×4.
     unsafe {
         let stream: IStream = CreateStreamOverRandomAccessStream(stream)?;
         let wic: IWICImagingFactory =
@@ -602,8 +602,8 @@ fn decode(stream: &IRandomAccessStream) -> Result<Vec<u8>> {
     }
 }
 
-/// Warna equalizer dari sampul: rata-rata yang condong ke piksel berwarna, dicerahkan, lalu dicampur
-/// sedikit putih supaya tetap terbaca di atas hitam. Tanpa piksel yang terlihat: putih.
+/// Equalizer color from the album art: an average biased toward colorful pixels, brightened, then mixed
+/// with a little white so it stays readable on black. No visible pixels: white.
 pub fn tint(bgra: &[u8]) -> Rgb {
     let (mut sum, mut weight) = ([0.0f32; 3], 0.0f32);
     for &[b, g, r, a] in bgra.as_chunks::<4>().0.iter().step_by(3) {
@@ -650,7 +650,7 @@ mod tests {
             !s.apply(trk("a", false, 5000, 1500), 1500).playing,
             "cocok, jendela tutup"
         );
-        // Setelah ditutup, flapping mengikuti laporan.
+        // Once closed, flapping follows the reports.
         assert!(s.apply(trk("a", true, 5000, 1600), 1600).playing);
     }
 
@@ -719,7 +719,7 @@ mod tests {
         s.play(false, "a", 0);
         s.play(true, "a", 400);
         assert!(s.apply(trk("a", false, 0, 500), 500).playing);
-        // Jendela pertama sudah habis pada 1500, yang kedua masih berlaku sampai 1900.
+        // The first window expired at 1500, the second still holds until 1900.
         assert!(s.apply(trk("a", false, 0, 1600), 1600).playing);
         assert!(!s.apply(trk("a", false, 0, 2000), 2000).playing);
     }
@@ -742,7 +742,7 @@ mod tests {
 
     #[test]
     fn tint_prefers_colour_over_grey() {
-        // Setengah abu-abu, setengah biru: hasilnya tetap kebiruan.
+        // Half gray, half blue: the result stays bluish.
         let mut px = image(128, 128, 128);
         px.extend(image(200, 40, 0));
         let Rgb(r, _, b) = tint(&px);
@@ -810,7 +810,7 @@ mod art_tests {
         assert!(needs_art_decode(&cache, &key("lagu")));
         cache.misses = ART_RETRIES;
         assert!(!needs_art_decode(&cache, &key("lagu")));
-        // Lagu baru selalu dicoba.
+        // A new song is always tried.
         assert!(needs_art_decode(&cache, &key("baru")));
     }
 

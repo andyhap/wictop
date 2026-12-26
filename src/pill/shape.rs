@@ -1,29 +1,29 @@
-//! Geometri pulau dan notch. Logika murni, piksel logis; y = 0 tepi atas layar.
+//! Island and notch geometry. Pure logic, logical pixels; y = 0 is the top edge of the screen.
 //!
-//! Tiap gaya punya bentuknya sendiri di semua keadaan: pulau (semua sudut cembung, mengambang di
-//! tengah bar) atau notch (menempel di tepi atas, "telinga" cekung di sudut atas). Antarkeadaan
-//! dalam satu gaya, ukuran dan radiusnya dipegaskan; gaya tidak pernah berubah jadi gaya lain.
+//! Each look has its own shape in every state: island (all corners convex, floating in the middle of the
+//! bar) or notch (attached to the top edge, concave "ears" at the top corners). Between states of one look
+//! the size and radius are sprung; one look never turns into the other.
 
 use super::spring::Spring;
 use super::state::Mode;
 use crate::config::{self, Eared, PillStyle, Rounded};
 
-/// Bentuk di satu saat. Lebar notch termasuk kedua telinga. Pulau: `ear` = 0; notch: `radius` = 0.
+/// The shape at one moment. Notch width includes both ears. Island: `ear` = 0; notch: `radius` = 0.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Shape {
     pub top: f32,
     pub width: f32,
     pub height: f32,
-    /// Lebar telinga cekung di sudut atas (notch).
+    /// Width of the concave ear at the top corners (notch).
     pub ear: f32,
-    /// Radius sudut atas cembung (pulau).
+    /// Radius of the convex top corners (island).
     pub radius: f32,
     pub bottom: f32,
-    /// Keburaman bentuk dan isinya 0..1.
+    /// Opacity of the shape and its content, 0..1.
     pub alpha: f32,
 }
 
-/// Posisi bar di dalam jendela pill: jarak dari tepi atas layar dan tingginya.
+/// The bar's place inside the pill window: distance from the top of the screen and its height.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bar {
     pub top: f32,
@@ -31,13 +31,13 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// Tinggi notch tertutup: dari tepi layar sampai bawah bar.
+    /// Closed notch height: from the screen edge to the bottom of the bar.
     pub fn strip(self) -> f32 {
         self.top + self.height
     }
 }
 
-/// Bentuk yang sudah dijepit supaya selalu bisa digambar.
+/// Shape clamped so it can always be drawn.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Resolved {
     pub left: f32,
@@ -50,13 +50,13 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    /// Tepi kiri dan kanan badan (di antara telinga).
+    /// Left and right edges of the body (between the ears).
     pub fn body(&self) -> (f32, f32) {
         (self.left + self.ear, self.right - self.ear)
     }
 }
 
-/// Kotak isi satu keadaan.
+/// Content box of one state.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Area {
     pub x: f32,
@@ -66,7 +66,7 @@ pub struct Area {
 }
 
 impl Shape {
-    /// Jepit: telinga <= W/4, radius bawah <= min(H - telinga, badan/2), sudut atas <= H/2.
+    /// Clamp: ear <= W/4, bottom radius <= min(H - ear, body/2), top corner <= H/2.
     pub fn resolve(&self, cx: f32) -> Resolved {
         let w = self.width.max(2.0);
         let h = self.height.max(1.0);
@@ -94,7 +94,7 @@ impl Shape {
         }
     }
 
-    /// Lebih besar/kecil `d` ke segala arah, kecuali tepi atas yang menempel layar.
+    /// Grows or shrinks by `d` in every direction, except the top edge attached to the screen.
     pub fn grown(&self, d: f32) -> Shape {
         let attached = self.top <= 0.01;
         Shape {
@@ -112,8 +112,8 @@ impl Shape {
         }
     }
 
-    /// Titik keliling. Mulai dari sisi kiri tepat di bawah sudut atas, turun, lewat bawah, naik di
-    /// kanan; `split` titik pertama itu bagian yang selalu bergaris tepi. Sisanya sudut atas dan tepi atas.
+    /// Perimeter points. Starts on the left side below the top corner, goes down, along the bottom and up
+    /// the right; `split` points of that first run are always stroked. The rest is top corners and top edge.
     pub fn outline(&self, cx: f32) -> (Vec<(f32, f32)>, usize) {
         let o = self.resolve(cx);
         let (l, r, t) = (o.left, o.right, o.top);
@@ -138,7 +138,7 @@ impl Shape {
             p.push((l + o.round, t));
             arc(&mut p, (l + o.round, t + o.round), o.round, -90.0, -180.0);
         }
-        // Titik terakhir sama dengan yang pertama.
+        // The last point equals the first.
         if p.len() > split && near(p[p.len() - 1], p[0]) {
             p.pop();
         }
@@ -150,11 +150,11 @@ fn near(a: (f32, f32), b: (f32, f32)) -> bool {
     (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
 }
 
-/// Ruas per seperempat lingkaran. Tetap (tidak bergantung radius) supaya bentuk tidak meloncat saat
-/// radius berubah; pada r = 24 penyimpangannya ~0,1 px.
+/// Segments per quarter circle. Fixed (independent of radius) so the shape does not jump as the radius
+/// changes; at r = 24 the deviation is ~0.1 px.
 const ARC_STEPS: usize = 8;
 
-/// Busur lingkaran dari sudut `from` ke `to` (derajat, y ke bawah); titik awal tidak ditambahkan.
+/// Circle arc from angle `from` to `to` (degrees, y down); the start point is not added.
 fn arc(points: &mut Vec<(f32, f32)>, c: (f32, f32), r: f32, from: f32, to: f32) {
     for i in 1..=ARC_STEPS {
         let a = (from + (to - from) * i as f32 / ARC_STEPS as f32).to_radians();
@@ -162,36 +162,36 @@ fn arc(points: &mut Vec<(f32, f32)>, c: (f32, f32), r: f32, from: f32, to: f32) 
     }
 }
 
-/// Tinggi header tab di dalam kartu pulau (28 pt teratas area Open; lihat `draw.rs`).
+/// Height of the tab header inside the island card (top 28 pt of the Open area; see `draw.rs`).
 pub const ISLAND_HEADER: f32 = 28.0;
-/// Tinggi isi minimum panel terbuka (di bawah header): pemutar musik butuh jarak antar elemen yang lega.
-/// Nilai config yang lebih kecil dinaikkan ke sini.
+/// Minimum content height of the open panel (below the header): the music player needs generous spacing.
+/// Smaller config values are raised to this.
 pub const OPEN_BODY_MIN: f32 = 122.0;
 
-/// Lebar badan panel terbuka untuk tampilan lirik split (kiri pemutar 300 pt, kanan kolom lirik) dan
-/// tinggi isinya (di bawah header). Notch menambah dua telinga di luar lebar ini.
+/// Body width of the open panel in the split lyrics view (300 pt player left, lyrics column right) and its
+/// content height (below the header). The notch adds two ears outside this width.
 pub const SPLIT_W: f32 = 560.0;
 pub const SPLIT_H: f32 = 118.0;
 
-/// Angka dari config yang sudah dijepit ke rentang yang aman.
+/// Config numbers already clamped to safe ranges.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sizes {
     pub style: PillStyle,
     island: config::Island,
     notch: config::Notch,
-    /// Selama sapaan awal: (lebar, tinggi di bawah bar) notch yang pas dengan tulisan.
+    /// During the first greeting: (width, height below the bar) of the notch that fits the text.
     pub hello: Option<(f32, f32)>,
-    /// Tab Calendar aktif: panel terbuka cukup tinggi untuk grid 6 pekan (tab lain memakai ukuran config).
+    /// Calendar tab active: the open panel is tall enough for the 6-week grid (other tabs use config sizes).
     pub tall_open: bool,
-    /// Tampilan lirik split aktif (tab Home + lirik termuat): panel terbuka melebar dan sedikit
-    /// lebih tinggi. Nilai config yang lebih besar tetap dipakai.
+    /// Split lyrics view active (Home tab + lyrics loaded): the open panel widens and gets slightly taller.
+    /// Larger config values still apply.
     pub wide_open: bool,
-    /// Tab Calendar diizinkan config: jendela disiapkan untuk panel setinggi itu.
+    /// The config allows the Calendar tab: the window is sized for a panel that tall.
     calendar: bool,
 }
 
 fn limit(v: f32, lo: f32, hi: f32) -> f32 {
-    v.max(lo).min(hi) // NaN menjadi `lo`
+    v.max(lo).min(hi) // NaN becomes `lo`
 }
 
 fn rounded(r: Rounded) -> Rounded {
@@ -256,14 +256,14 @@ impl Sizes {
         self.style == PillStyle::Notch
     }
 
-    /// Bentuk tujuan satu keadaan (tanpa titik privasi).
+    /// Target shape of one state (without the privacy dot).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn target(&self, mode: Mode, hover: bool, bar: Bar) -> Shape {
         self.target_with_privacy(mode, hover, false, bar)
     }
 
-    /// Bentuk tujuan satu keadaan. Bila `privacy` aktif: lebar tertutup +16 pt dan gaya
-    /// `Notification` tetap muncul saat diam.
+    /// Target shape of one state. With `privacy` active: closed width +16 pt and the `Notification` look
+    /// still appears while idle.
     pub fn target_with_privacy(&self, mode: Mode, hover: bool, privacy: bool, bar: Bar) -> Shape {
         let grow = hover && mode.closed();
         let priv_w = if privacy && mode.closed() { 16.0 } else { 0.0 };
@@ -330,7 +330,7 @@ impl Sizes {
                     radius: h / 2.0,
                 }
             };
-            // Gaya "notification" tidak terlihat saat diam kecuali ada titik privasi.
+            // The "notification" look is invisible while idle unless there is a privacy dot.
             let quiet = mode == Mode::Idle && self.style == PillStyle::Notification && !privacy;
             let r = match mode {
                 Mode::Hidden => seed(),
@@ -371,7 +371,7 @@ impl Sizes {
                 r.width + gw + if quiet { 0.0 } else { priv_w },
                 r.height + gh,
             );
-            // Panel besar tumbuh ke bawah dari posisi pulau diam.
+            // Large panels grow downward from the idle island's position.
             let centred = if mode.big() { i.idle.height } else { h };
             Shape {
                 top: bar.top + ((bar.height - centred) / 2.0).max(0.0),
@@ -384,15 +384,15 @@ impl Sizes {
             }
         };
         if mode == Mode::Hidden {
-            // Aplikasi fullscreen: naik keluar layar sambil memudar.
+            // Fullscreen app: slide off screen while fading out.
             s.top = -(s.height + 2.0);
             s.alpha = 0.0;
         }
         s
     }
 
-    /// Kotak isi satu keadaan, dari bentuk akhirnya (tanpa sorotan), supaya isi tidak ikut bergeser
-    /// selama animasi. Notch besar: isi di bawah strip setinggi bar.
+    /// Content box of one state, from the final shape (without hover) so content does not shift during the
+    /// animation. Large notch: content below the bar-height strip.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn area(&self, mode: Mode, bar: Bar, cx: f32) -> Area {
         self.area_with_privacy(mode, false, bar, cx)
@@ -416,8 +416,8 @@ impl Sizes {
         }
     }
 
-    /// Lebar tertutup terbesar (termasuk sorotan): ruang tengah bar yang tidak boleh terisi item lain.
-    /// Gaya "notification" memesan ruang yang sama dengan pulau.
+    /// Largest closed width (hover included): the middle of the bar that no other item may occupy.
+    /// The "notification" look reserves the same space as the island.
     pub fn closed_width(&self) -> f32 {
         let (i, n) = (&self.island, &self.notch);
         if self.notched() {
@@ -427,11 +427,11 @@ impl Sizes {
         }
     }
 
-    /// Ukuran jendela (tetap selama animasi): keadaan terbesar plus ruang pantulan pegas.
+    /// Window size (fixed during animation): the largest state plus room for spring overshoot.
     pub fn window(&self, bar: Bar) -> (f32, f32) {
         let (mut w, mut b) = (0.0f32, 0.0f32);
-        // Jendela selalu cukup lebar untuk tampilan lirik split (dipotong region, jadi ruang kosong
-        // tidak terlihat); itu menghindari ukuran ulang jendela saat tombol lirik ditekan.
+        // The window is always wide enough for the split lyrics view (clipped by the region, so the empty
+        // space is invisible); this avoids resizing the window when the lyrics button is pressed.
         let tallest = Sizes {
             tall_open: self.calendar,
             ..*self
@@ -454,7 +454,7 @@ impl Sizes {
     }
 }
 
-/// Ukuran, radius, posisi atas, dan keburaman, masing-masing satu pegas dengan parameter yang sama.
+/// Size, radius, top position and opacity, one spring each with the same parameters.
 #[derive(Clone, Copy, Default)]
 pub struct Morph {
     top: Spring,
@@ -479,7 +479,7 @@ impl Morph {
         }
     }
 
-    /// Ganti tujuan; posisi dan kecepatan sekarang dipertahankan (bisa disela kapan saja).
+    /// Changes the target; current position and velocity are kept (can be interrupted at any time).
     pub fn retarget(&mut self, s: Shape) {
         self.top.target = s.top;
         self.width.target = s.width;
@@ -490,7 +490,7 @@ impl Morph {
         self.alpha.target = s.alpha;
     }
 
-    /// Maju `dt` milidetik; false kalau semuanya sudah diam.
+    /// Advances by `dt` milliseconds; false once everything is at rest.
     pub fn step(&mut self, dt: f32, (response, damping): (f32, f32)) -> bool {
         let mut moving = false;
         for s in [
@@ -507,10 +507,9 @@ impl Morph {
         moving
     }
 
-    /// Bentuk sekarang. Bentuk yang menempel (tujuan top == 0, notch) tidak pernah meninggalkan tepi
-    /// layar: `top` paling besar 0, jadi pantulan ke bawah tidak membuat celah (meluncur masuk dari
-    /// atas tetap boleh). Bentuk melayang (top > 0) boleh memantul tetapi tidak negatif. Tujuan di
-    /// atas layar (Hidden) bebas meluncur.
+    /// Current shape. An attached shape (target top == 0, notch) never leaves the screen edge: `top` is at
+    /// most 0, so a downward bounce leaves no gap (sliding in from above is still allowed). A floating shape
+    /// (top > 0) may bounce but not go negative. A target above the screen (Hidden) moves freely.
     pub fn now(&self) -> Shape {
         let top = if self.top.target == 0.0 {
             self.top.x.min(0.0)
@@ -611,7 +610,7 @@ mod tests {
                 (tall.width, tall.ear, tall.bottom),
                 (normal.width, normal.ear, normal.bottom)
             );
-            // Tinggi isi (di bawah header) pas untuk grid.
+            // Content height (below the header) fits the grid.
             let body = z.area(Mode::Open, BAR, 200.0).h;
             let header = if style == PillStyle::Island {
                 ISLAND_HEADER
@@ -619,7 +618,7 @@ mod tests {
                 0.0
             };
             assert_eq!(body - header, BODY_H, "{style:?}");
-            // Keadaan lain tidak ikut berubah.
+            // Other states are unaffected.
             z.tall_open = false;
             for mode in [Mode::Idle, Mode::Media, Mode::Notice] {
                 let a = z.target(mode, false, BAR);
@@ -647,7 +646,7 @@ mod tests {
                 (normal.ear, normal.bottom),
                 "{style:?}"
             );
-            // Badan (di antara telinga) selalu SPLIT_W; pemutar kiri 300 + kolom lirik di kanan.
+            // Body (between the ears) is always SPLIT_W; 300 player on the left, lyrics column on the right.
             let body = z.area(Mode::Open, BAR, CX);
             assert_eq!(body.w, SPLIT_W, "{style:?}");
             assert!(
@@ -659,17 +658,17 @@ mod tests {
                     }
                     >= SPLIT_H
             );
-            // Tetap terpusat pada cx.
+            // Stays centered on cx.
             let r = wide.resolve(CX);
             assert!(((r.left + r.right) / 2.0 - CX).abs() < 1e-3, "{style:?}");
-            // Keadaan lain tidak ikut berubah.
+            // Other states are unaffected.
             for mode in [Mode::Idle, Mode::Media, Mode::Notice, Mode::Volume] {
                 z.wide_open = false;
                 let a = z.target(mode, false, BAR);
                 z.wide_open = true;
                 assert_eq!(a, z.target(mode, false, BAR), "{mode:?}");
             }
-            // Jendela selalu cukup lebar dan tinggi untuk panel split, tanpa menunggu config.
+            // The window is always wide and tall enough for the split panel, without waiting for the config.
             let (w, h) = z.window(BAR);
             assert!(w >= wide.width && h >= wide.top + wide.height, "{style:?}");
         }
@@ -731,8 +730,8 @@ mod tests {
         assert!(with >= tall.top + tall.height);
     }
 
-    /// Tiap gaya mempertahankan bentuknya di semua keadaan: notch selalu menempel dengan telinga,
-    /// pulau tidak pernah punya telinga.
+    /// Each look keeps its shape in every state: the notch is always attached with ears, the island never
+    /// has ears.
     #[test]
     fn each_style_keeps_its_shape() {
         for m in Mode::ALL.into_iter().filter(|m| *m != Mode::Hidden) {
@@ -753,7 +752,7 @@ mod tests {
         let (i, n) = (sizes(PillStyle::Island), sizes(PillStyle::Notification));
         let quiet = n.target(Mode::Idle, true, BAR);
         assert_eq!(quiet.alpha, 0.0);
-        // Dengan titik privasi, gaya Notification tetap muncul saat diam dan +16 lebar.
+        // With a privacy dot, the Notification look still appears while idle and is 16 wider.
         let with_priv = n.target_with_privacy(Mode::Idle, false, true, BAR);
         assert_eq!(with_priv.alpha, 1.0);
         assert_eq!(
@@ -824,7 +823,7 @@ mod tests {
         let o = pill.resolve(0.0);
         assert_eq!((o.round, o.bottom), (10.0, 10.0));
 
-        // Config yang aneh tidak boleh menghasilkan ukuran nol, negatif, atau raksasa.
+        // Odd config must not produce zero, negative or giant sizes.
         let mut bad = config::Pill::default();
         bad.island.idle = Rounded {
             width: -5.0,
@@ -876,7 +875,7 @@ mod tests {
                 );
             }
         }
-        // Notch: titik teratas selebar seluruh bentuk (telinga), badannya lebih sempit.
+        // Notch: the top is as wide as the whole shape (ears), the body narrower.
         let (p, _) = sizes(PillStyle::Notch)
             .target(Mode::Open, false, BAR)
             .outline(CX);
@@ -886,7 +885,7 @@ mod tests {
         assert!(p.iter().any(|q| q.0 == CX - 150.0 && q.1 > 19.0));
     }
 
-    /// Notch tertutup → terbuka → tertutup dengan pegas sungguhan: kontinu, tanpa celah di atas.
+    /// Closed notch → open → closed with real springs: continuous, no gap at the top.
     #[test]
     fn notch_opens_and_closes_without_gap() {
         let a = sizes(PillStyle::Notch);
@@ -911,7 +910,7 @@ mod tests {
         assert!(overshoot, "membuka harus memantul");
         assert_eq!(m.now(), open);
 
-        // Disela di tengah jalan: berbalik tanpa lompatan.
+        // Interrupted midway: turns back without a jump.
         m.retarget(idle);
         for _ in 0..5 {
             m.step(16.0, (0.42, 0.86));
@@ -924,8 +923,8 @@ mod tests {
         assert_eq!(m.now(), open);
     }
 
-    /// Lintasan pegas sungguhan: setiap peralihan (kedua gaya, dt 1/180 dan 1/60 dtk). Mengembalikan
-    /// (top terbesar, top terkecil) yang teramati selama bentuk menempel (target top 0).
+    /// Real spring trajectory: every transition (both looks, dt 1/180 and 1/60 s). Returns the (largest,
+    /// smallest) top observed while the shape was attached (target top 0).
     fn sweep(style: PillStyle, from: (Mode, bool), to: (Mode, bool), dt: f32) -> (f32, f32) {
         use crate::pill::state::motion;
         let a = sizes(style);
@@ -952,8 +951,8 @@ mod tests {
         (hi, lo)
     }
 
-    /// Notch menempel di tepi layar: tidak boleh ada celah (top > 0) di seluruh lintasan, juga saat
-    /// meluncur masuk dari keadaan Hidden atau dari seed startup.
+    /// The notch is attached to the screen edge: no gap (top > 0) along the whole trajectory, also when
+    /// sliding in from Hidden or from the startup seed.
     #[test]
     fn notch_never_leaves_the_screen_edge() {
         let modes = [
@@ -979,7 +978,7 @@ mod tests {
         assert!(worst <= 0.0, "celah maksimum di atas notch: {worst} px");
     }
 
-    /// Island melayang boleh memantul tetapi tidak pernah menembus tepi atas layar.
+    /// A floating island may bounce but never crosses the top of the screen.
     #[test]
     fn island_bounce_stays_on_screen() {
         for dt in [1.0 / 180.0, 1.0 / 60.0] {
@@ -1000,7 +999,7 @@ mod tests {
         }
     }
 
-    /// Hidden lalu kembali ke mode lain: target baru tercapai penuh (tidak tersangkut di atas layar).
+    /// Hidden and then back to another mode: the new target is fully reached (not stuck above the screen).
     #[test]
     fn leaving_hidden_reaches_visible_target() {
         for style in [PillStyle::Notch, PillStyle::Island] {

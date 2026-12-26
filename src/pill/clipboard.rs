@@ -1,5 +1,5 @@
-//! Tab Clipboard di pill: riwayat hanya di RAM (tidak pernah ditulis ke disk
-//! atau dicatat ke log), menghormati format pengecualian password manager, maks 20 entri.
+//! The pill's Clipboard tab: history lives in RAM only (never written to disk or logged),
+//! honors password managers' exclusion formats, and keeps at most 20 entries.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -13,8 +13,8 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::{DragQueryFileW, DROPFILES, HDROP};
 
-/// Jumlah entri maksimum dan batas ukuran per entri (RAM tetap kecil, paling buruk ~5 MB).
-/// Yang melebihi batas TIDAK disimpan: entri terpotong akan menempel sebagai data rusak.
+/// Maximum entry count and per-entry size limit (RAM stays small, about 5 MB at worst).
+/// Anything over the limit is NOT stored: a truncated entry would paste as corrupt data.
 pub const MAX_ENTRIES: usize = 20;
 pub const MAX_TEXT_CHARS: usize = 131_072;
 pub const MAX_FILES: u32 = 256;
@@ -32,7 +32,7 @@ pub enum Payload {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
-    /// Teks satu baris (baris baru diratakan) atau nama file untuk tampilan.
+    /// Single-line text (newlines flattened) or file name for display.
     pub preview: String,
     pub payload: Payload,
 }
@@ -41,9 +41,9 @@ pub struct Entry {
 pub struct History {
     pub entries: Vec<Entry>,
     pub scroll: usize,
-    /// Baris yang baru diklik: (indeks entri, waktu berakhir flash "Copied" ms).
+    /// Row just clicked: (entry index, end time of the "Copied" flash in ms).
     pub flash: Option<(usize, u64)>,
-    /// Abaikan satu WM_CLIPBOARDUPDATE berikutnya yang berasal dari klik kita sendiri.
+    /// Ignore the next WM_CLIPBOARDUPDATE, the one caused by our own click.
     pub ignore_next: bool,
 }
 
@@ -75,8 +75,8 @@ impl History {
         self.scroll = next;
     }
 
-    /// Baca clipboard saat ini (hanya dipanggil bila config `clipboard = true`), hormati format
-    /// pengecualian (ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory=0).
+    /// Reads the current clipboard (called only when config `clipboard = true`), honoring the exclusion
+    /// formats (ExcludeClipboardContentFromMonitorProcessing, CanIncludeInClipboardHistory=0).
     pub fn capture(&mut self, hwnd: HWND) {
         if self.ignore_next {
             self.ignore_next = false;
@@ -87,7 +87,7 @@ impl History {
         }
     }
 
-    /// Salin ulang entri ke clipboard dan mulai flash "Copied" 1,2 dtk.
+    /// Copies an entry back to the clipboard and starts the 1.2 s "Copied" flash.
     pub fn copy(&mut self, index: usize, hwnd: HWND, now_ms: u64) -> bool {
         let Some(entry) = self.entries.get(index) else {
             return false;
@@ -101,7 +101,7 @@ impl History {
         }
     }
 
-    /// True bila flash masih aktif pada `now_ms`.
+    /// True while the flash is still active at `now_ms`.
     pub fn is_flashing(&self, index: usize, now_ms: u64) -> bool {
         self.flash
             .is_some_and(|(i, until)| i == index && now_ms < until)
@@ -116,7 +116,7 @@ impl History {
     }
 }
 
-/// Ratakan baris baru dan spasi beruntun untuk pratinjau satu baris.
+/// Flattens newlines and runs of spaces for a single-line preview.
 pub fn flatten_preview(text: &str) -> String {
     let mut out = String::new();
     let mut space = false;
@@ -152,9 +152,9 @@ pub fn files_preview(paths: &[PathBuf]) -> String {
 }
 
 fn read_clipboard(hwnd: HWND) -> Option<Entry> {
-    // SAFETY: OpenClipboard selalu dipasangkan dengan CloseClipboard; GlobalLock dengan GlobalUnlock.
+    // SAFETY: OpenClipboard is always paired with CloseClipboard, GlobalLock with GlobalUnlock.
     unsafe {
-        // Cek format pengecualian SEBELUM membaca isi clipboard.
+        // Check the exclusion formats BEFORE reading the clipboard contents.
         let fmt_exclude =
             RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
         if fmt_exclude != 0 && IsClipboardFormatAvailable(fmt_exclude).is_ok() {
@@ -166,7 +166,7 @@ fn read_clipboard(hwnd: HWND) -> Option<Entry> {
         }
         let fmt_history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
 
-        // Pendengar lain (mis. riwayat Windows) bisa sedang memegang clipboard.
+        // Another listener (e.g. Windows clipboard history) may be holding the clipboard.
         if !(0..4).any(|attempt| {
             if attempt > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(8));
@@ -252,7 +252,7 @@ fn read_clipboard(hwnd: HWND) -> Option<Entry> {
 }
 
 fn write_clipboard(hwnd: HWND, payload: &Payload) -> bool {
-    // SAFETY: OpenClipboard selalu ditutup; memori GMEM_MOVEABLE diserahkan ke clipboard bila berhasil.
+    // SAFETY: OpenClipboard is always closed; the GMEM_MOVEABLE memory is handed to the clipboard on success.
     unsafe {
         if OpenClipboard(Some(hwnd)).is_err() {
             return false;
@@ -345,7 +345,7 @@ mod tests {
         }
         assert_eq!(h.entries.len(), MAX_ENTRIES);
         assert_eq!(h.entries[0].preview, "item 24");
-        // Duplikat naik ke paling atas tanpa menambah jumlah.
+        // A duplicate moves to the top without increasing the count.
         h.push(Entry {
             preview: "item 10".into(),
             payload: Payload::Text("item 10".into()),

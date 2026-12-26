@@ -1,6 +1,7 @@
-//! Pill (notch/island): jendela sendiri (dimiliki bar, jadi selalu di atasnya), animasi pegas
-//! antarkeadaan dalam satu gaya (notch / pulau / notification), dan input. Logika keadaan ada di `state`, geometri di `shape`; di sini hanya Win32.
-//! Timer hanya hidup selama ada yang bergerak atau terlihat berubah; diam berarti nol kerja.
+//! Pill (notch/island): its own window (not Win32-owned by the bar, kept above it), spring animation
+//! between states within one look (notch / island / notification), and input. State logic lives in `state`,
+//! geometry in `shape`; only Win32 here.
+//! Timers live only while something moves or visibly changes; idle means zero work.
 
 mod calendar;
 mod clipboard;
@@ -66,16 +67,16 @@ use crate::render::{Canvas, Gpu};
 use crate::system;
 use crate::system::audio::Volume;
 
-/// Pesan dari pill ke bar: baris lirik aktif berubah.
+/// Pill to bar: the active lyric line changed.
 pub const WM_LYRICS_CHANGED: u32 = WM_APP + 47;
-/// Pesan dari pill ke bar: buka jendela Settings (dari tombol gear di header pill).
+/// Pill to bar: open the Settings window (from the gear button in the pill header).
 pub const WM_OPEN_SETTINGS: u32 = WM_APP + 48;
-/// Pill -> bar: jam di notch diklik, buka Notification Center.
+/// Pill -> bar: the notch clock was clicked, open the Notification Center.
 pub const WM_OPEN_NC: u32 = WM_APP + 49;
 
-/// Pill -> bar: sapaan "hello" selesai, bar boleh muncul.
+/// Pill -> bar: the "hello" greeting finished, the bar may appear.
 pub const WM_HELLO_DONE: u32 = WM_APP + 60;
-/// Bar -> pill: mulai sapaan (wparam = durasi ms, lparam = 1 bila animasi dimatikan).
+/// Bar -> pill: start the greeting (wparam = duration in ms, lparam = 1 when animations are off).
 const WM_HELLO: u32 = WM_APP + 21;
 const WM_MEDIA: u32 = WM_APP + 10;
 const WM_VOLUME: u32 = WM_APP + 11;
@@ -91,23 +92,22 @@ const WM_FOCUS: u32 = WM_APP + 20;
 const WM_PAUSED: u32 = WM_APP + 22;
 
 const TIMER_EQUALIZER: usize = 2;
-/// Akhir sapaan "hello".
 const TIMER_HELLO: usize = 60;
-/// Klik di luar panel: cek tombol mouse dan jendela di bawah kursor, hanya selama panel terbuka.
+/// Click outside the panel: checks the mouse button and the window under the cursor, only while open.
 const TIMER_OUTSIDE: usize = 3;
 const TIMER_CLOCK: usize = 4;
 const TIMER_MEDIA: usize = 5;
-/// Cek status Caps Lock 15 ms setelah tombol ditekan (tunggu toggle Windows).
+/// Checks Caps Lock state 15 ms after the key press (waits for Windows to toggle).
 const TIMER_CAPS: usize = 6;
-/// Detak hitungan mundur Timer (250 ms, hanya saat berjalan).
+/// Timer countdown tick (250 ms, only while running).
 const TIMER_COUNTDOWN: usize = 7;
-/// Sampel CPU/RAM/jaringan (1 dtk, hanya saat tab System terbuka).
+/// CPU/RAM/network sample (1 s, only while the System tab is open).
 const TIMER_SYSMON: usize = 8;
-/// Akhir flash "Copied" pada baris Clipboard (1,2 dtk).
+/// End of the "Copied" flash on a Clipboard row (1.2 s).
 const TIMER_FLASH: usize = 9;
-/// Pergantian hari di tab Calendar: sekali, tepat lewat tengah malam (hanya saat tab terlihat).
+/// Day change on the Calendar tab: once, just past midnight (only while the tab is visible).
 const TIMER_CALENDAR: usize = 40;
-/// Timer milik `state::Machine` mulai dari id ini.
+/// `state::Machine` timers start at this id.
 const TIMER_MACHINE: usize = 10;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -118,11 +118,11 @@ enum Drag {
 }
 
 const EQUALIZER_MS: u32 = 33;
-/// Pegas gulir lirik: periode (detik) dan rasio redaman (1 = kritis, tiba tanpa melewati target).
+/// Lyric scroll spring: period (seconds) and damping ratio (1 = critical, arrives without overshoot).
 const LYRIC_SCROLL_PERIOD: f32 = 0.34;
 const LYRIC_SCROLL_DAMPING: f32 = 1.0;
 
-/// Bentuk region jendela dalam piksel (poligon + strip tepi atas); sama = tak perlu SetWindowRgn.
+/// Window region shape in pixels (polygon + top edge strip); unchanged means no SetWindowRgn needed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RegionKey {
     points: Vec<(i32, i32)>,
@@ -130,13 +130,13 @@ struct RegionKey {
 }
 const OUTSIDE_MS: u32 = 50;
 
-/// Cara thread lain membangunkan pill.
+/// How other threads wake the pill.
 #[derive(Clone, Copy)]
 struct Notify(isize);
 
 impl Notify {
     fn post(self, message: u32) {
-        // SAFETY: PostMessageW aman dari thread mana pun; jendela yang sudah hilang hanya gagal.
+        // SAFETY: PostMessageW is safe from any thread; a window that is gone just fails.
         unsafe {
             let _ = PostMessageW(Some(HWND(self.0 as *mut _)), message, WPARAM(0), LPARAM(0));
         }
@@ -153,28 +153,28 @@ struct Pill {
     settings: config::Pill,
     sizes: Sizes,
     media: Option<Media>,
-    /// Jendela penyelesaian setelah perintah putar/jeda/seek pengguna.
+    /// Settle window after a user play/pause/seek command.
     settle: media::Settle,
     volume: Option<Rc<Volume>>,
     notices: Option<Notices>,
 
     machine: Machine,
-    /// Keadaan yang sedang dituju.
+    /// State being moved toward.
     mode: Mode,
     morph: Morph,
     target: Shape,
     motion: (f32, f32),
     fade: Fade,
-    /// Posisi bar dan ukuran jendela (piksel logis).
+    /// Bar position and window size (logical pixels).
     bar: Bar,
     window: (f32, f32),
     placed: bool,
     region: Option<Shape>,
-    /// Region piksel yang terakhir diterapkan ke jendela.
+    /// Pixel region last applied to the window.
     region_key: Option<RegionKey>,
 
     hold: MediaHold,
-    /// Lagu terakhir yang diketahui; tetap ada selama masa tahan musik.
+    /// Last known song; kept through the music hold period.
     track: Option<Track>,
     live: bool,
     media_shown: bool,
@@ -192,10 +192,10 @@ struct Pill {
     clipboard_on: bool,
     drop_on: bool,
     notice: Notice,
-    /// Sapaan awal yang sedang berjalan (sumber dayanya dilepas begitu selesai).
+    /// The running first greeting (its resources are released when done).
     hello: Option<HelloRun>,
     clock: (String, String),
-    /// Jam bar yang ditampilkan di notch (None = jam tetap di bar).
+    /// Bar clock shown in the notch (None = the clock stays on the bar).
     bar_clock: Option<String>,
     tab: Tab,
     countdown: Countdown,
@@ -215,9 +215,9 @@ struct Pill {
     lyric_lines: Vec<lyrics::LyricLine>,
     lyric_load: lyrics::Load,
     last_bar_lyric: String,
-    /// Posisi gulir kolom lirik split (satuan indeks baris di tengah kolom), satu pegas.
+    /// Split lyrics column scroll position (line index at the column center), one spring.
     lyric_scroll: spring::Spring,
-    /// Tampilan split sedang menggambar (untuk melompat ke posisi benar saat baru aktif).
+    /// The split view is drawing (to jump to the right position when it has just become active).
     lyric_split_drawn: bool,
 
     hits: Vec<(Hit, D2D_RECT_F)>,
@@ -231,17 +231,17 @@ struct Pill {
     buttons_down: bool,
 }
 
-/// Keadaan sapaan awal: huruf (dibangun saat mulai), waktu mulai, dan garis waktunya.
+/// First greeting state: letters (built at start), start time and timeline.
 struct HelloRun {
     script: hello::Script,
     start_ms: f64,
     timeline: hello::Timeline,
 }
 
-/// Mulai sapaan "hello" di pill (dari bar). Bar menunggu `WM_HELLO_DONE` sebagai tanda selesai.
+/// Starts the "hello" greeting on the pill (from the bar). The bar waits for `WM_HELLO_DONE`.
 pub fn start_hello(pill: HWND, duration_ms: u32, reduced: bool) {
     if !pill.is_invalid() {
-        // SAFETY: pesan tanpa pointer.
+        // SAFETY: message without pointers.
         unsafe {
             let _ = PostMessageW(
                 Some(pill),
@@ -258,14 +258,15 @@ thread_local! {
 }
 
 fn now() -> u64 {
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     unsafe { GetTickCount64() }
 }
 
-/// Membuat jendela pill di atas bar `owner` (bukan owner Win32: pill harus tetap tampil saat bar disembunyikan). Dipanggil sekali dari thread UI (COM sudah siap).
-/// Volume dipakai bersama bar; bar meneruskan event-nya lewat `volume_changed`.
+/// Creates the pill window above bar `owner` (not as Win32 owner: the pill must stay visible when the
+/// bar is hidden). Called once from the UI thread (COM ready). Volume is shared with the bar, which
+/// forwards its events through `volume_changed`.
 pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>>) -> Result<HWND> {
-    // SAFETY: pendaftaran kelas dan jendela biasa.
+    // SAFETY: ordinary class registration and window creation.
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
@@ -285,7 +286,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
             0,
             0,
             0,
-            None, // tanpa owner: owned window ikut hilang saat bar di-SW_HIDE (auto_hide); urutan dijaga ensure_above
+            None, // no owner: owned windows hide with the bar (SW_HIDE, auto_hide); ensure_above keeps order
             None,
             Some(instance),
             None,
@@ -380,7 +381,7 @@ pub fn create(owner: HWND, gpu: &Gpu, config: &Config, volume: Option<Rc<Volume>
 
 fn post(hwnd: HWND, message: u32, value: usize) {
     if !hwnd.is_invalid() {
-        // SAFETY: pesan tanpa pointer.
+        // SAFETY: message without pointers.
         unsafe {
             let _ = PostMessageW(Some(hwnd), message, WPARAM(value), LPARAM(0));
         }
@@ -391,7 +392,7 @@ pub fn bar_moved(pill: HWND) {
     post(pill, WM_LAYOUT, 0);
 }
 
-/// Jeda (`true`) atau lanjutkan animasi pill saat sesi terkunci/layar mati.
+/// Pauses (`true`) or resumes pill animation when the session is locked or the screen is off.
 pub fn set_paused(pill: HWND, paused: bool) {
     post(pill, WM_PAUSED, paused as usize);
 }
@@ -400,19 +401,19 @@ pub fn fullscreen(pill: HWND, on: bool) {
     post(pill, WM_FULLSCREEN, on as usize);
 }
 
-/// Samakan urutan tumpukan pill dengan bar, dipanggil setiap bar pindah urutan: di atas bar,
-/// atau turun bersamanya (aplikasi fullscreen).
+/// Aligns the pill's z-order with the bar, on every bar reorder: above the bar, or lowered with it
+/// (fullscreen app).
 pub fn follow(pill: HWND, topmost: bool) {
     thread_local! { static BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
     if pill.is_invalid() || BUSY.replace(true) {
         return;
     }
-    // SAFETY: hwnd milik kita; hanya membaca/mengubah urutan tumpukan.
+    // SAFETY: our own hwnd; only reads and changes z-order.
     unsafe {
-        // Sudah benar: jangan memanggil SetWindowPos (tiap panggilan memicu WM_WINDOWPOSCHANGED di
-        // pill dan bar yang bisa memanggil `follow` lagi).
+        // Already right: do not call SetWindowPos (each call fires WM_WINDOWPOSCHANGED on the pill and
+        // bar, which may call `follow` again).
         let is_topmost = GetWindowLongW(pill, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-        // Bar (pemilik logis) dari state pill; tak terbaca (sedang dipinjam) = anggap belum benar.
+        // The bar (logical owner) from pill state; unreadable (borrowed) = assume not right yet.
         let bar = PILL.with(|slot| {
             slot.try_borrow()
                 .ok()
@@ -440,47 +441,47 @@ pub fn follow(pill: HWND, topmost: bool) {
 
 static PILL_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// Pill ada di atas `owner` di urutan tumpukan (tanpa owner dianggap benar).
+/// Whether the pill is above `owner` in the z-order (no owner counts as yes).
 fn above_owner(pill: HWND, owner: HWND) -> bool {
     if owner.is_invalid() {
         return true;
     }
-    // SAFETY: hanya membaca urutan tumpukan.
+    // SAFETY: only reads the z-order.
     let above = std::iter::successors(unsafe { GetWindow(owner, GW_HWNDPREV).ok() }, |&h| unsafe {
         GetWindow(h, GW_HWNDPREV).ok()
     });
     sits_above(above, pill)
 }
 
-/// Apakah `pill` ada di antara jendela di atas bar? `above` = jendela dari tepat di atas bar naik ke
-/// puncak (urutan `GW_HWNDPREV`). Murni, supaya bisa diuji tanpa desktop.
+/// Whether `pill` is among the windows above the bar. `above` = windows from just above the bar up to the
+/// top (`GW_HWNDPREV` order). Pure, so it can be tested without a desktop.
 pub fn sits_above(above: impl IntoIterator<Item = HWND>, pill: HWND) -> bool {
     above.into_iter().any(|h| h == pill)
 }
 
-/// Pastikan pill benar-benar di atas bar. Bar acrylic mengaburkan semua yang ada di bawahnya, jadi
-/// kalau pill sempat turun di bawah bar (urutan tumpukan berubah tanpa pesan z-order yang sampai ke
-/// `follow`), notch hitam ikut dikaburkan menjadi halo gelap melebar di sekitarnya.
+/// Makes sure the pill is really above the bar. The bar's acrylic blurs everything below it, so if the
+/// pill drops under it (z-order change with no z-order message reaching `follow`), the black notch
+/// gets blurred into a wide dark halo around it.
 pub fn ensure_above(pill: HWND, bar: HWND) {
     if pill.is_invalid() || bar.is_invalid() {
         return;
     }
-    // SAFETY: hanya membaca style jendela.
+    // SAFETY: only reads window style.
     let bar_topmost = unsafe { GetWindowLongW(bar, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 };
     if should_raise(bar_topmost, above_owner(pill, bar)) {
         follow_force(pill);
     }
 }
 
-/// Pill dinaikkan hanya bila bar ada di band topmost (saat bar turun untuk fullscreen, pill ikut turun
-/// dan tidak boleh dilawan) dan pill ternyata di bawah bar.
+/// Raise the pill only when the bar is in the topmost band (when the bar drops for fullscreen, the pill
+/// drops too and must not fight it) and the pill is actually below the bar.
 fn should_raise(bar_topmost: bool, pill_above_bar: bool) -> bool {
     bar_topmost && !pill_above_bar
 }
 
-/// Naikkan pill tanpa memeriksa dulu (dipakai setelah `above_owner` menyatakan salah).
+/// Raises the pill without checking first (used after `above_owner` returned false).
 fn follow_force(pill: HWND) {
-    // SAFETY: hwnd milik kita.
+    // SAFETY: our own hwnd.
     unsafe {
         let _ = SetWindowPos(
             pill,
@@ -494,11 +495,11 @@ fn follow_force(pill: HWND) {
     }
 }
 
-/// Jendela pill tidak ikut hancur sendiri bersama bar.
+/// The pill window is not destroyed along with the bar on its own.
 pub fn destroy(pill: HWND) {
     PILL_HWND.store(0, std::sync::atomic::Ordering::Relaxed);
     if !pill.is_invalid() {
-        // SAFETY: hwnd milik kita, di thread yang sama.
+        // SAFETY: our own hwnd, on the same thread.
         let _ = unsafe { DestroyWindow(pill) };
     }
 }
@@ -511,28 +512,28 @@ pub fn audio_device_changed(pill: HWND) {
     post(pill, WM_AUDIO_DEVICE, 0);
 }
 
-/// Status daya berubah (dari WM_POWERBROADCAST bar).
+/// Power status changed (from the bar's WM_POWERBROADCAST).
 pub fn battery_changed(pill: HWND) {
     post(pill, WM_BATTERY, 0);
 }
 
-/// Kecerahan layar berubah (persen 0..=100, dari WM_POWERBROADCAST bar).
+/// Screen brightness changed (percent 0..=100, from the bar's WM_POWERBROADCAST).
 pub fn brightness_changed(pill: HWND, percent: u8) {
     post(pill, WM_BRIGHTNESS, percent as usize);
 }
 
-/// Status privasi kamera/mikrofon berubah (dari bar).
+/// Camera/microphone privacy status changed (from the bar).
 pub fn privacy_changed(pill: HWND, privacy: Privacy) {
     post(pill, WM_PRIVACY, privacy.encode());
 }
 
-/// Status Focus / Do Not Disturb berubah (dari bar). Saat aktif, notifikasi pill diredam.
+/// Focus / Do Not Disturb changed (from the bar). While active, pill notifications are muted.
 pub fn set_focus_active(pill: HWND, active: bool) {
     post(pill, WM_FOCUS, active as usize);
 }
 
-/// Jam bar dipindah ke notch (`Some(teks lengkap)`) atau dikembalikan ke bar (`None`).
-/// Dipanggil bar utama setiap jam berganti; pill menggambar ulang hanya bila berubah.
+/// Moves the bar clock into the notch (`Some(full text)`) or returns it to the bar (`None`).
+/// The main bar calls this on every clock change; the pill repaints only when it differs.
 pub fn set_bar_clock(text: Option<String>) {
     let value = text;
     PILL.with(|slot| {
@@ -549,7 +550,7 @@ pub fn set_bar_clock(text: Option<String>) {
     });
 }
 
-/// Baris lirik aktif saat ini untuk ditampilkan di bar.
+/// Current active lyric line, for display on the bar.
 pub fn current_lyric() -> String {
     PILL.with(|slot| {
         slot.try_borrow()
@@ -559,7 +560,7 @@ pub fn current_lyric() -> String {
     })
 }
 
-/// Nyalakan/matikan lirik (dari klik baris lirik di bar); sama dengan tombol lirik di pemutar notch.
+/// Toggles lyrics (from clicking the lyric line on the bar); same as the lyrics button in the notch player.
 pub fn toggle_lyrics() {
     PILL.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
@@ -570,18 +571,18 @@ pub fn toggle_lyrics() {
     });
 }
 
-/// Ringkasan lagu yang sedang diputar untuk ubin Now Playing di Pusat Kontrol.
+/// Now playing summary for the Now Playing tile in the Control Center.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaSummary {
     pub title: String,
     pub artist: String,
     pub playing: bool,
     pub tint: Option<Rgb>,
-    /// Piksel sampul (BGRA premultiplied, sisi persegi) yang sama dengan milik pill; tidak didekode ulang.
+    /// The same art pixels (premultiplied BGRA, square) as the pill's; not decoded again.
     pub art: Option<std::sync::Arc<Vec<u8>>>,
 }
 
-/// Baca ringkasan media saat ini dari pill (thread UI sama).
+/// Current media summary from the pill (same UI thread).
 pub fn media_snapshot() -> Option<MediaSummary> {
     PILL.with(|slot| {
         let slot = slot.try_borrow().ok()?;
@@ -600,7 +601,6 @@ pub fn media_snapshot() -> Option<MediaSummary> {
     })
 }
 
-/// Kirim perintah putar/jeda ke sesi media aktif.
 pub fn media_play_pause() {
     PILL.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut() {
@@ -614,7 +614,6 @@ pub fn media_play_pause() {
     });
 }
 
-/// Kirim perintah lagu sebelumnya ke sesi media aktif.
 pub fn media_previous() {
     PILL.with(|slot| {
         if let Ok(slot) = slot.try_borrow() {
@@ -625,7 +624,6 @@ pub fn media_previous() {
     });
 }
 
-/// Kirim perintah lagu berikutnya ke sesi media aktif.
 pub fn media_next() {
     PILL.with(|slot| {
         if let Ok(slot) = slot.try_borrow() {
@@ -636,7 +634,7 @@ pub fn media_next() {
     });
 }
 
-/// Ruang tengah bar yang tidak boleh terisi item lain: pill/notch tertutup terlebar, termasuk sorotan.
+/// Middle of the bar that other items must not occupy: the widest closed pill/notch, hover included.
 pub fn center_width(settings: &config::Pill) -> f32 {
     Sizes::new(settings).closed_width()
 }
@@ -645,13 +643,13 @@ pub fn reconfigure(pill: HWND, config: &Config) {
     PILL.with_borrow_mut(|slot| {
         if let Some(p) = slot {
             if p.settings.style != config.pill.style {
-                // Ganti gaya: langsung ke bentuk baru, tanpa peralihan antargaya.
+                // Look change: jump to the new shape, no transition between looks.
                 p.placed = false;
                 p.fade = Fade::settled(p.mode);
             }
             p.settings = config.pill;
             p.privacy_enabled = config.items.privacy;
-            // Config adalah sumber kebenaran: tombol lirik, Settings, dan config selalu searah.
+            // The config is the source of truth: lyrics button, Settings and config always agree.
             p.lyrics_online = config.lyrics.online;
             p.bar_lyrics = config.items.lyrics;
             p.lyrics_on = config.pill.lyrics;
@@ -677,7 +675,7 @@ pub fn reconfigure(pill: HWND, config: &Config) {
 
 impl Pill {
     fn scale(&self) -> f32 {
-        // SAFETY: hwnd hidup.
+        // SAFETY: live hwnd.
         unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
     }
 
@@ -685,8 +683,8 @@ impl Pill {
         self.window.0 / 2.0
     }
 
-    /// Nyalakan atau matikan sumber data sesuai config, lalu letakkan jendela: tepi atas layar,
-    /// di tengah bar, cukup besar untuk keadaan terbesar plus pantulan (tidak diubah selama animasi).
+    /// Enables or disables data sources per the config, then places the window: top of the screen, centered
+    /// on the bar, big enough for the largest state plus overshoot (not resized during animation).
     fn layout(&mut self) {
         let notify = Notify(self.hwnd.0 as isize);
         let on = self.settings;
@@ -707,7 +705,7 @@ impl Pill {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
         };
-        // SAFETY: owner dan hwnd milik kita; struct keluaran lengkap.
+        // SAFETY: owner and hwnd are ours; the output struct is complete.
         unsafe {
             if GetWindowRect(self.owner, &mut bar).is_err()
                 || !GetMonitorInfoW(
@@ -730,7 +728,7 @@ impl Pill {
             (self.window.1 * scale).round() as i32,
         );
         let x = (bar.left + bar.right - w) / 2;
-        // SAFETY: hwnd milik kita.
+        // SAFETY: our own hwnd.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -753,20 +751,20 @@ impl Pill {
         self.region = None;
         self.media_changed();
         if !self.placed {
-            // Posisi pertama: langsung di tempat, tanpa animasi dari tebakan awal.
+            // First position: placed directly, no animation from the initial guess.
             self.placed = true;
             self.morph = Morph::at(self.target);
         }
         self.paint();
     }
 
-    /// Kirim event ke mesin keadaan, jalankan timer yang dimintanya, lalu sesuaikan bentuk.
+    /// Sends an event to the state machine, runs the timers it asks for, then updates the shape.
     fn send(&mut self, event: Event) {
         for effect in self.machine.handle(event) {
             let id = |t: MachineTimer| {
                 TIMER_MACHINE + MachineTimer::ALL.iter().position(|x| *x == t).unwrap_or(0)
             };
-            // SAFETY: timer pada jendela sendiri.
+            // SAFETY: timer on our own window.
             unsafe {
                 match effect {
                     Effect::Start(t, ms) => {
@@ -781,8 +779,8 @@ impl Pill {
         self.refresh();
     }
 
-    /// Aktifkan/matikan listener event-driven untuk Caps Lock (Raw Input asinkron, tanpa hook)
-    /// dan Copied (AddClipboardFormatListener, tanpa pernah membaca isi clipboard).
+    /// Enables or disables the event-driven listeners for Caps Lock (asynchronous Raw Input, no hook) and
+    /// Copied (AddClipboardFormatListener, never reading the clipboard contents).
     fn sync_listeners(&mut self) {
         let want_caps = self.settings.enabled && self.settings.caps_lock;
         if want_caps != self.raw_input_on {
@@ -800,7 +798,7 @@ impl Pill {
                     HWND::default()
                 },
             };
-            // SAFETY: struct RAWINPUTDEVICE lengkap dan hwnd milik kita.
+            // SAFETY: complete RAWINPUTDEVICE struct and our own hwnd.
             let ok = unsafe { RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32) }
                 .is_ok();
             if ok || !want_caps {
@@ -809,7 +807,7 @@ impl Pill {
         }
         let want_clip = self.settings.enabled && (self.settings.copied || self.settings.clipboard);
         if want_clip != self.clipboard_on {
-            // SAFETY: hwnd milik kita.
+            // SAFETY: our own hwnd.
             let ok = unsafe {
                 if want_clip {
                     AddClipboardFormatListener(self.hwnd).is_ok()
@@ -824,7 +822,7 @@ impl Pill {
         }
         let want_drop = self.settings.enabled && self.settings.shelf;
         if want_drop != self.drop_on {
-            // SAFETY: hwnd milik kita.
+            // SAFETY: our own hwnd.
             unsafe {
                 DragAcceptFiles(self.hwnd, want_drop);
             }
@@ -865,11 +863,11 @@ impl Pill {
         }
     }
 
-    /// Tujuan baru dari keadaan sekarang; animasi dimulai kalau ada yang berubah.
+    /// New target from the current state; animation starts if anything changed.
     fn refresh(&mut self) {
         let next = self.machine.mode();
         if self.mode != Mode::Open && next == Mode::Open {
-            // Membuka dari timer yang berjalan langsung mendarat di tab Timer.
+            // Opening from a running timer lands directly on the Timer tab.
             if self.countdown.is_running() && self.settings.timer {
                 self.tab = Tab::Timer;
             }
@@ -897,10 +895,10 @@ impl Pill {
         self.schedule();
     }
 
-    /// Timer yang hanya hidup selama dibutuhkan: equalizer, klik di luar, jam panel.
+    /// Timers that live only while needed: equalizer, outside click, panel clock.
     fn schedule(&mut self) {
         let hwnd = Some(self.hwnd);
-        // Efek gerak dimatikan di Windows: equalizer diam (tanpa timer 30 Hz).
+        // Windows motion effects off: the equalizer stays still (no 30 Hz timer).
         let paused = crate::activity::paused();
         let equalize = self.playing()
             && !paused
@@ -912,7 +910,7 @@ impl Pill {
         let countdown = self.countdown.is_running();
         let sysmon = self.mode == Mode::Open && self.tab == Tab::System && !paused;
         let calendar = self.mode == Mode::Open && self.tab == Tab::Calendar;
-        // SAFETY: timer pada jendela sendiri; SetTimer dengan id yang sama hanya mengganti jadwal.
+        // SAFETY: timer on our own window; SetTimer with the same id just reschedules.
         unsafe {
             if equalize {
                 if self.last_equalize == 0 {
@@ -927,7 +925,7 @@ impl Pill {
             if outside != self.outside_running {
                 self.outside_running = outside;
                 if outside {
-                    // Tombol yang masih ditekan dari klik pembuka tidak dihitung.
+                    // A button still held from the opening click does not count.
                     self.buttons_down = buttons_down();
                     SetTimer(hwnd, TIMER_OUTSIDE, OUTSIDE_MS, None);
                 } else {
@@ -954,7 +952,7 @@ impl Pill {
             if calendar != self.calendar_running {
                 self.calendar_running = calendar;
                 if calendar {
-                    // Tiap kali tab muncul: bulan sekarang, hari ini, dan awal pekan yang terbaru.
+                    // Every time the tab appears: the latest month, today and week start.
                     self.calendar = Calendar::new(calendar::today(), calendar::system_week_start());
                     self.load_calendar_labels();
                     SetTimer(hwnd, TIMER_CALENDAR, calendar::ms_until_midnight(), None);
@@ -976,16 +974,16 @@ impl Pill {
 
     fn start_hello(&mut self, duration_ms: u32, reduced: bool) {
         let timeline = hello::Timeline::new(duration_ms, reduced);
-        // SAFETY: perangkat hidup; hanya membuat pabrik/geometri di thread UI.
+        // SAFETY: live device; only creates the factory/geometry on the UI thread.
         let script = unsafe { self.gpu.d2d().GetFactory() }
             .ok()
             .and_then(|f| hello::Script::build(&f).ok());
         let Some(script) = script else {
-            // Font/geometri tidak tersedia: lewati sapaan, bar langsung muncul.
+            // Font/geometry unavailable: skip the greeting, the bar appears right away.
             post(self.owner, WM_HELLO_DONE, 0);
             return;
         };
-        // Notch pas dengan tulisan: lebar = tinta + margin, tinggi = tinta + ruang atas/bawah.
+        // Notch fits the text: width = ink + margin, height = ink + top and bottom space.
         let text_w = script.ink_width(hello::INK_HEIGHT);
         let width = (text_w + hello::SIDE_PAD * 2.0).clamp(200.0, 330.0);
         let strip = self.bar.strip();
@@ -1002,7 +1000,7 @@ impl Pill {
         });
         self.notice = Notice::default();
         self.send(Event::NoticeFor(timeline.duration_ms));
-        // SAFETY: timer pada jendela sendiri. Selesai setelah notch kembali menciut.
+        // SAFETY: timer on our own window. Ends after the notch shrinks back.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_HELLO, timeline.total_ms(), None);
         }
@@ -1010,9 +1008,9 @@ impl Pill {
         self.paint();
     }
 
-    /// Sapaan selesai: lepas huruf, beri tahu bar, tutup banner kalau belum menutup sendiri.
+    /// Greeting done: release the letters, tell the bar, close the banner if it has not closed itself.
     fn finish_hello(&mut self) {
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_HELLO);
         }
@@ -1027,7 +1025,7 @@ impl Pill {
         if !self.animating {
             self.animating = true;
             self.last_frame = frame::now_ms();
-            // Detak per vblank layar (180/165 Hz), bukan timer 15 ms; pill dibatasi 90 fps.
+            // One tick per display vblank (180/165 Hz), not a 15 ms timer; the pill is capped at 90 fps.
             frame::start_at(self.hwnd, frame::PILL_FPS);
         }
     }
@@ -1036,7 +1034,7 @@ impl Pill {
         let t = now();
         let dt = frame::step(&mut self.last_frame);
         let moving = self.morph.step(dt, self.motion);
-        // Gulir lirik split: pegas kritis (tanpa pantulan); frame berhenti begitu diam.
+        // Split lyrics scroll: critically damped spring (no bounce); frames stop once at rest.
         let scrolling = self.lyric_split_drawn
             && self
                 .lyric_scroll
@@ -1048,7 +1046,7 @@ impl Pill {
         self.paint();
     }
 
-    /// Tampilan lirik split dipakai: tab Home, lirik dinyalakan, ada lagu, dan lirik termuat.
+    /// Split lyrics view in use: Home tab, lyrics on, a song and lyrics loaded.
     fn split_on(&self) -> bool {
         lyrics::split_active(
             self.tab == Tab::Home,
@@ -1058,15 +1056,15 @@ impl Pill {
         )
     }
 
-    /// Lebar panel mengikuti `split_on`; hitung ulang bentuk hanya bila keputusan berubah.
+    /// Panel width follows `split_on`; recompute the shape only when the decision changes.
     fn sync_split(&mut self) {
         if self.split_on() != self.sizes.wide_open {
             self.refresh();
         }
     }
 
-    /// Posisi gulir menurut posisi putar: jepit saat split baru aktif, lalu animasikan tiap ganti
-    /// baris aktif. Dipanggil dari `paint_with`; frame hanya berjalan selama pegas bergerak.
+    /// Scroll position from the playback position: snap when split just became active, then animate every
+    /// active line change. Called from `paint_with`; frames run only while the spring moves.
     fn sync_scroll(&mut self, position_ms: u64) {
         if !self.split_on() {
             self.lyric_split_drawn = false;
@@ -1074,7 +1072,7 @@ impl Pill {
         }
         let target = lyrics::scroll_target(lyrics::active_index(&self.lyric_lines, position_ms));
         if !self.lyric_split_drawn || crate::motion::reduced() {
-            // Baru muncul (atau efek gerak dimatikan): langsung di posisi benar, tanpa gulir.
+            // Just appeared (or motion effects off): go straight to the right position, no scrolling.
             self.lyric_scroll = spring::Spring::at(target);
             self.lyric_split_drawn = true;
         } else if target != self.lyric_scroll.target {
@@ -1084,7 +1082,7 @@ impl Pill {
         }
     }
 
-    /// Lompat ke waktu `ms` lewat SMTC (seperti melepas seret seek bar).
+    /// Seeks to `ms` through SMTC (like releasing a seek bar drag).
     fn seek_to(&mut self, ms: u64) {
         if let Some(t) = self.track.as_mut() {
             t.position_ms = ms;
@@ -1096,7 +1094,7 @@ impl Pill {
         }
     }
 
-    /// Lagu yang ditampilkan: sesi yang ada sekarang, atau yang terakhir selama masa tahan.
+    /// Displayed song: the current session's, or the last one during the hold period.
     fn track(&self) -> Option<&Track> {
         self.track
             .as_ref()
@@ -1130,7 +1128,7 @@ impl Pill {
             let tint = art.map_or(Rgb(255, 255, 255), |a| media::tint(&a));
             self.tint = (key, tint);
         }
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             match recheck {
                 Some(ms) => {
@@ -1144,8 +1142,8 @@ impl Pill {
         self.send(Event::Media(shown));
     }
 
-    /// Tombol lirik: menyalakan = `[pill] lyrics` dan `[lyrics] online` menyala; mematikan = hanya
-    /// `[pill] lyrics`. Disimpan ke config, lalu bar memuat ulang (Settings ikut tersinkron).
+    /// Lyrics button: turning on enables `[pill] lyrics` and `[lyrics] online`; turning off only `[pill]
+    /// lyrics`. Saved to the config, then the bar reloads it (Settings stays in sync).
     fn switch_lyrics(&mut self) {
         let on = !self.lyrics_on;
         self.lyrics_on = on;
@@ -1226,7 +1224,7 @@ impl Pill {
             self.sync_lyrics(t);
         }
         if !self.animating {
-            // Media diam: hanya batang equalizer yang berubah, jadi hanya area itu digambar ulang.
+            // Idle media: only the equalizer bars change, so only that area is repainted.
             let steady = self.mode == Mode::Media && self.fade.done(t) && self.hello.is_none();
             self.paint_with(steady);
         }
@@ -1236,18 +1234,18 @@ impl Pill {
         self.cal_labels = Labels::load(self.calendar.view, self.calendar.week_start);
     }
 
-    /// Pindah bulan (negatif = mundur) dan muat ulang judulnya.
+    /// Changes month (negative = back) and reloads its title.
     fn calendar_step(&mut self, delta: i32) {
         if self.calendar.step(delta) {
             self.load_calendar_labels();
         }
     }
 
-    /// Lewat tengah malam: hari ini berganti. Tampilan ikut pindah bulan hanya bila sedang melihat
-    /// bulan hari lama; timer dipasang lagi untuk tengah malam berikutnya.
+    /// Past midnight: today changes. The view follows to the new month only if it was on the old day's month;
+    /// the timer is rearmed for the next midnight.
     fn tick_calendar(&mut self) {
         if !(self.mode == Mode::Open && self.tab == Tab::Calendar) {
-            // SAFETY: timer pada jendela sendiri.
+            // SAFETY: timer on our own window.
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), TIMER_CALENDAR);
             }
@@ -1255,7 +1253,7 @@ impl Pill {
         }
         self.calendar.roll(calendar::today());
         self.load_calendar_labels();
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             SetTimer(
                 Some(self.hwnd),
@@ -1270,13 +1268,13 @@ impl Pill {
     fn tick_clock(&mut self) {
         self.clock = (clock::text("%H:%M"), clock::text("%A, %e %B"));
         let delay = clock::until_next(&clock::now().0, false);
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_CLOCK, delay, None);
         }
     }
 
-    /// Klik di mana pun selain pill menutup panel. Hanya tepi naik tombol yang dihitung.
+    /// A click anywhere but the pill closes the panel. Only a button's press edge counts.
     fn poll_outside(&mut self) {
         let down = buttons_down();
         let pressed = down && !self.buttons_down;
@@ -1285,7 +1283,7 @@ impl Pill {
             return;
         }
         let mut at = POINT::default();
-        // SAFETY: struct keluaran.
+        // SAFETY: output struct.
         let under = unsafe { GetCursorPos(&mut at).ok().map(|_| WindowFromPoint(at)) };
         if under != Some(self.hwnd) {
             self.send(Event::OutsideClick);
@@ -1296,8 +1294,8 @@ impl Pill {
         self.paint_with(false);
     }
 
-    /// `eq_only`: hanya perbarui batang equalizer (jalur cepat Media diam); kalau tak memungkinkan
-    /// (belum ada gambar penuh / ukuran berubah) jatuh ke gambar penuh.
+    /// `eq_only`: update only the equalizer bars (idle Media fast path); if that is not possible (no full
+    /// draw yet / size changed) fall back to a full draw.
     fn paint_with(&mut self, eq_only: bool) {
         let t = now();
         let position_ms = match self.drag {
@@ -1447,12 +1445,12 @@ impl Pill {
         });
         match painted {
             Ok(()) => self.hits = hits,
-            Err(_) => self.canvas = None, // dibuat ulang pada gambar berikutnya
+            Err(_) => self.canvas = None, // recreated on the next paint
         }
     }
 
-    /// Hanya area bentuk (plus 1 px untuk tepi halus) yang menerima klik; sisanya tembus ke jendela
-    /// di belakang, termasuk bar. Region hanya dibuat ulang kalau bentuknya berubah.
+    /// Only the shape area (plus 1 px for the smooth edge) takes clicks; the rest passes to the windows
+    /// behind, including the bar. The region is rebuilt only when its shape changes.
     fn clip(&mut self, shape: Shape, scale: f32) {
         if self.region == Some(shape) {
             return;
@@ -1470,14 +1468,14 @@ impl Pill {
                 .map(|&(x, y)| POINT { x: px(x), y: px(y) })
                 .collect()
         };
-        // Ujung telinga di baris piksel teratas lebih tipis dari setengah piksel, jadi tidak
-        // masuk poligon; tanpa strip ini tepi halusnya terpotong.
+        // Ear tips in the top pixel row are thinner than half a pixel, so they miss the polygon;
+        // without this strip their smooth edge is clipped.
         let strip = (points.len() >= 3 && shape.top <= 0.01).then(|| {
             let o = grown.resolve(self.cx());
             (px(o.left), px(o.right), px(1.0).max(1))
         });
-        // Bentuk pegas merayap di bawah 1 piksel; region dalam piksel yang sama tidak perlu
-        // diterapkan ulang (SetWindowRgn memaksa DWM menyusun ulang jendela).
+        // The spring shape creeps below 1 pixel; a region in the same pixels need not be reapplied
+        // (SetWindowRgn forces DWM to recompose the window).
         let key = RegionKey {
             points: points.iter().map(|p| (p.x, p.y)).collect(),
             strip,
@@ -1486,7 +1484,7 @@ impl Pill {
             return;
         }
         self.region_key = Some(key);
-        // SAFETY: region diserahkan ke sistem setelah SetWindowRgn; region bantu dihapus sendiri.
+        // SAFETY: the region is handed to the system after SetWindowRgn; the helper region is deleted here.
         unsafe {
             let region = if points.len() >= 3 {
                 CreatePolygonRgn(&points, WINDING)
@@ -1498,7 +1496,7 @@ impl Pill {
                 CombineRgn(Some(region), Some(region), Some(strip), RGN_OR);
                 let _ = DeleteObject(strip.into());
             }
-            // Berhasil: region milik sistem. Gagal (0): region tetap milik kita dan harus dibebaskan.
+            // Success: the system owns the region. Failure (0): it is still ours and must be freed.
             if SetWindowRgn(self.hwnd, Some(region), false) == 0 {
                 let _ = DeleteObject(region.into());
             }
@@ -1520,7 +1518,7 @@ impl Pill {
                 hwndTrack: self.hwnd,
                 dwHoverTime: 0,
             };
-            // SAFETY: struct lengkap.
+            // SAFETY: complete struct.
             self.tracking_mouse = unsafe { TrackMouseEvent(&mut track) }.is_ok();
             if !self.machine.hover {
                 self.send(Event::Enter);
@@ -1538,7 +1536,7 @@ impl Pill {
             Some(Drag::Shelf(idx, sx, sy)) => {
                 if (x - sx).hypot(y - sy) >= 6.0 {
                     self.drag = None;
-                    // SAFETY: lepas capture sebelum DoDragDrop (COPY/LINK saja).
+                    // SAFETY: capture is released before DoDragDrop (COPY/LINK only).
                     unsafe {
                         let _ = ReleaseCapture();
                     }
@@ -1561,7 +1559,7 @@ impl Pill {
         }
     }
 
-    /// Klik pada jam notch saat tertutup (Idle: seluruh lebar isi; Media: di antara sampul dan equalizer).
+    /// Click on the closed notch clock (Idle: the whole content width; Media: between art and equalizer).
     fn on_closed_clock(&self, x: f32) -> bool {
         if self.bar_clock.is_none() || !matches!(self.mode, Mode::Idle | Mode::Media) {
             return false;
@@ -1610,7 +1608,7 @@ impl Pill {
                     self.tab = tab;
                     self.hover_hit = None;
                     self.seek_hover = false;
-                    // Ukuran panel bisa berbeda per tab (Calendar lebih tinggi).
+                    // The panel size can differ per tab (Calendar is taller).
                     self.refresh();
                     self.paint();
                 }
@@ -1650,7 +1648,7 @@ impl Pill {
                 return self.send(Event::Click { empty: false })
             }
             Some(Hit::LyricLine(idx)) => {
-                // Klik baris lirik = lompat ke waktunya (hanya bila sumber mendukung seek).
+                // Clicking a lyric line seeks to its time (only when the source supports seeking).
                 let ms = self.lyric_lines.get(idx).map(|l| l.time_ms);
                 if let (Some(ms), true) = (ms, self.track().is_some_and(|t| t.can_seek)) {
                     self.seek_to(ms);
@@ -1691,7 +1689,7 @@ impl Pill {
             }
             Some(Hit::ClipRow(idx)) => {
                 if self.clipboard.copy(idx, self.hwnd, now()) {
-                    // SAFETY: timer pada jendela sendiri.
+                    // SAFETY: timer on our own window.
                     unsafe {
                         SetTimer(Some(self.hwnd), TIMER_FLASH, FLASH_MS as u32, None);
                     }
@@ -1700,7 +1698,7 @@ impl Pill {
                 return self.send(Event::Click { empty: false });
             }
             Some(Hit::ShelfItem(idx)) => {
-                // SAFETY: capture dilepas saat tombol dilepas atau saat drag_out dimulai.
+                // SAFETY: capture is released on button release or when drag_out starts.
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -1725,7 +1723,7 @@ impl Pill {
             Some(Hit::Repeat) => Command::CycleRepeat,
             Some(Hit::Seek) => {
                 if let Some(ms) = self.seek_ms(x) {
-                    // SAFETY: capture dilepas saat tombol dilepas.
+                    // SAFETY: capture is released on button release.
                     unsafe {
                         SetCapture(self.hwnd);
                     }
@@ -1736,7 +1734,7 @@ impl Pill {
                 return;
             }
             Some(Hit::Slider) => {
-                // SAFETY: capture dilepas saat tombol dilepas.
+                // SAFETY: capture is released on button release.
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -1752,12 +1750,12 @@ impl Pill {
         self.send(Event::Click { empty: false });
     }
 
-    /// Putar/jeda dari tampilan sekarang: tampilan langsung berubah (optimistis) dan jendela
-    /// penyelesaian dibuka. Mengembalikan keadaan yang diminta.
+    /// Play/pause from the current view: the display changes at once (optimistic) and the settle window
+    /// opens. Returns the requested state.
     fn begin_play_pause(&mut self) -> bool {
         let want = !self.track.as_ref().is_some_and(|t| t.playing);
         if let Some(t) = self.track.as_mut() {
-            // Titik interpolasi dipindah ke sekarang agar posisi tidak melompat saat status berubah.
+            // Move the interpolation point to now so the position does not jump when the status changes.
             t.position_ms = t.position_at(now());
             t.updated_ms = now();
             t.playing = want;
@@ -1773,7 +1771,7 @@ impl Pill {
         match self.drag.take() {
             Some(Drag::Seek(ms)) => self.seek_to(ms),
             Some(Drag::Shelf(idx, _, _)) => {
-                // Klik tanpa menyeret: buka file (tidak memindah/mengubah file).
+                // Click without drag: open the file (never moves or modifies it).
                 if let Some(path) = self.shelf.items.get(idx).map(|it| it.path.clone()) {
                     system::open(&path.display().to_string(), None);
                 }
@@ -1781,7 +1779,7 @@ impl Pill {
             _ => {}
         }
         self.drag = None;
-        // SAFETY: melepas capture milik sendiri.
+        // SAFETY: releases our own capture.
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -1806,7 +1804,7 @@ impl Pill {
 
     fn cursor_inside(&self) -> bool {
         let mut at = POINT::default();
-        // SAFETY: struct keluaran.
+        // SAFETY: output struct.
         unsafe { GetCursorPos(&mut at).is_ok() && WindowFromPoint(at) == self.hwnd }
     }
 
@@ -1831,7 +1829,7 @@ impl Pill {
             TIMER_CALENDAR => self.tick_calendar(),
             TIMER_MEDIA => self.media_changed(),
             TIMER_CAPS => {
-                // SAFETY: timer pada jendela sendiri; GetKeyState tanpa prasyarat.
+                // SAFETY: timer on our own window; GetKeyState has no preconditions.
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_CAPS);
                     self.caps_on = (GetKeyState(VK_CAPITAL.0 as i32) & 1) != 0;
@@ -1868,7 +1866,7 @@ impl Pill {
                 }
             }
             TIMER_FLASH => {
-                // SAFETY: timer pada jendela sendiri.
+                // SAFETY: timer on our own window.
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd), TIMER_FLASH);
                 }
@@ -1878,7 +1876,7 @@ impl Pill {
             }
             _ => {
                 if let Some(&t) = MachineTimer::ALL.get(id.wrapping_sub(TIMER_MACHINE)) {
-                    // SAFETY: timer sekali pakai.
+                    // SAFETY: one-shot timer.
                     unsafe {
                         let _ = KillTimer(Some(self.hwnd), id);
                     }
@@ -1934,8 +1932,8 @@ impl Pill {
             }
             WM_INPUT => {
                 if self.settings.caps_lock && is_caps_keydown(lparam) {
-                    // Tunggu 15 ms supaya status toggle Caps Lock di Windows sudah diperbarui.
-                    // SAFETY: timer pada jendela sendiri.
+                    // Wait 15 ms so Windows has updated the Caps Lock toggle state.
+                    // SAFETY: timer on our own window.
                     unsafe {
                         SetTimer(Some(self.hwnd), TIMER_CAPS, 15, None);
                     }
@@ -1944,12 +1942,12 @@ impl Pill {
             WM_CLIPBOARDUPDATE => {
                 let self_copy = self.clipboard.ignore_next;
                 if self.settings.clipboard {
-                    // Riwayat aktif: baca setiap perubahan (menghormati format pengecualian).
+                    // History on: read every change (honoring the exclusion formats).
                     self.clipboard.capture(self.hwnd);
                 } else {
                     self.clipboard.ignore_next = false;
                 }
-                // HUD "Copied" tetap jalan saat clipboard=false tanpa pernah membuka clipboard.
+                // The "Copied" HUD still works with clipboard=false, without ever opening the clipboard.
                 let t = now();
                 if !self_copy && self.settings.copied && state::copied_allowed(self.last_copied, t)
                 {
@@ -1973,7 +1971,7 @@ impl Pill {
             }
             WM_MOUSEWHEEL => {
                 if self.mode == Mode::Open && self.tab == Tab::Calendar {
-                    // Roda ke atas = bulan sebelumnya.
+                    // Wheel up = previous month.
                     let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as isize;
                     let notches = (delta / 120) as i32;
                     if notches != 0 {
@@ -2007,7 +2005,7 @@ impl Pill {
             }
             WM_HELLO => self.start_hello(wparam.0 as u32, lparam.0 != 0),
             WM_LYRICS_READY => {
-                // Hasil lagu lain (sudah berganti) diabaikan; entri lagu ini mengakhiri "mencari".
+                // Results for an earlier song are ignored; an entry for this one ends "searching".
                 if let Some((lines, online)) = lyrics::entry(&self.lyric_key) {
                     self.lyric_lines = lines;
                     self.lyric_load = lyrics::Load::Done { online };
@@ -2018,7 +2016,7 @@ impl Pill {
             }
             WM_FULLSCREEN => self.send(Event::Fullscreen(wparam.0 != 0)),
             WM_PAUSED => {
-                // Terkunci/layar mati: timer dijeda di schedule(); saat lanjut gambar ulang penuh sekali.
+                // Locked/screen off: timers are paused in schedule(); on resume, one full repaint.
                 self.schedule();
                 if wparam.0 == 0 {
                     self.paint();
@@ -2032,7 +2030,7 @@ impl Pill {
                     self.hover_hit = None;
                     self.paint();
                 }
-                // Saat menggeser slider kursor boleh keluar; Leave dikirim waktu tombol dilepas.
+                // While dragging a slider the cursor may leave; Leave is sent when the button is released.
                 if !self.machine.dragging {
                     self.send(Event::Leave);
                 }
@@ -2053,7 +2051,7 @@ impl Pill {
             }
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_PAINT => {
-                // SAFETY: isi sudah dipegang compositor.
+                // SAFETY: the compositor already holds the content.
                 unsafe {
                     let _ = ValidateRect(Some(self.hwnd), None);
                 }
@@ -2064,11 +2062,11 @@ impl Pill {
     }
 }
 
-/// True bila pesan WM_INPUT adalah penekanan tombol Caps Lock (bukan lepas).
+/// True when the WM_INPUT message is a Caps Lock key press (not release).
 fn is_caps_keydown(lparam: LPARAM) -> bool {
     let mut raw = RAWINPUT::default();
     let mut size = size_of::<RAWINPUT>() as u32;
-    // SAFETY: buffer RAWINPUT lokal dengan ukuran yang benar.
+    // SAFETY: local RAWINPUT buffer of the correct size.
     let read = unsafe {
         GetRawInputData(
             HRAWINPUT(lparam.0 as *mut _),
@@ -2081,14 +2079,14 @@ fn is_caps_keydown(lparam: LPARAM) -> bool {
     if read == u32::MAX || raw.header.dwType != RIM_TYPEKEYBOARD.0 {
         return false;
     }
-    // SAFETY: dwType sudah diperiksa == RIM_TYPEKEYBOARD.
+    // SAFETY: dwType was checked == RIM_TYPEKEYBOARD.
     let kb = unsafe { raw.data.keyboard };
     const RI_KEY_BREAK: u16 = 1;
     kb.VKey == VK_CAPITAL.0 && (kb.Flags & RI_KEY_BREAK) == 0
 }
 
 fn buttons_down() -> bool {
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     unsafe {
         GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0
     }
@@ -2096,14 +2094,14 @@ fn buttons_down() -> bool {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == frame::message() {
-        // Sebelum borrow: frame berikutnya boleh dikirim walau pesan ini tidak tertangani.
+        // Before borrowing: the next frame may be posted even if this message goes unhandled.
         frame::ack(hwnd);
     }
     if msg == WM_WINDOWPOSCHANGED {
-        // SAFETY: lparam pesan ini selalu menunjuk WINDOWPOS.
+        // SAFETY: lparam of this message always points to a WINDOWPOS.
         let pos = &*(lparam.0 as *const WINDOWPOS);
         if !pos.flags.contains(SWP_NOZORDER) {
-            // Pill sendiri dipindah urutannya (jendela sistem/overlay): pastikan masih di atas bar.
+            // The pill itself was reordered (system window/overlay): make sure it is still above the bar.
             let bar = PILL.with(|slot| {
                 slot.try_borrow()
                     .ok()
@@ -2114,7 +2112,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
         }
     }
-    // Pesan yang datang bersarang (dari SetWindowPos, ReleaseCapture, dll.) diteruskan ke bawaan.
+    // Nested messages (from SetWindowPos, ReleaseCapture, etc.) go to the default handler.
     let handled = PILL.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
         match msg {
@@ -2122,7 +2120,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 frame::stop(hwnd);
                 if let Some(p) = slot.as_mut() {
                     if p.clipboard_on {
-                        // SAFETY: hwnd milik kita.
+                        // SAFETY: our own hwnd.
                         unsafe {
                             let _ = RemoveClipboardFormatListener(p.hwnd);
                         }
@@ -2135,7 +2133,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                             dwFlags: RIDEV_REMOVE,
                             hwndTarget: HWND::default(),
                         };
-                        // SAFETY: melepas pendaftaran raw input sendiri.
+                        // SAFETY: removes our own raw input registration.
                         unsafe {
                             let _ =
                                 RegisterRawInputDevices(&[rid], size_of::<RAWINPUTDEVICE>() as u32);
@@ -2180,7 +2178,7 @@ mod z_tests {
 
     #[test]
     fn pill_above_bar_is_detected() {
-        // Urutan naik dari bar: menu (3), pill (2).
+        // Bottom-to-top order from the bar: menu (3), pill (2).
         assert!(sits_above([h(3), h(2)], h(2)));
     }
 
@@ -2189,13 +2187,13 @@ mod z_tests {
         use super::should_raise;
         assert!(should_raise(true, false));
         assert!(!should_raise(true, true));
-        // Bar turun (fullscreen) atau disembunyikan: pill tidak dilawan.
+        // Bar lowered (fullscreen) or hidden: the pill is not fought.
         assert!(!should_raise(false, false));
     }
 
     #[test]
     fn pill_below_bar_is_detected() {
-        // Di atas bar hanya menu; pill tidak ada, jadi ada di bawah bar dan harus dinaikkan.
+        // Only the menu is above the bar; the pill is not there, so it is below and must be raised.
         assert!(!sits_above([h(3)], h(2)));
         assert!(!sits_above(std::iter::empty(), h(2)));
     }

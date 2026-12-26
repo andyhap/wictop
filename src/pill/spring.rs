@@ -1,9 +1,9 @@
-//! Pegas teredam dengan solusi tertutup (analitik). Setiap langkah menghitung posisi dan kecepatan
-//! persis pada waktu `dt`, jadi hasilnya sama berapa pun laju frame-nya, dan target boleh berganti
-//! di tengah gerak (keadaan sekarang menjadi syarat awal yang baru).
+//! Damped spring with a closed-form (analytic) solution. Each step computes position and velocity exactly at
+//! time `dt`, so the result is the same at any frame rate, and the target may change mid-motion
+//! (the current state becomes the new initial condition).
 //!
-//! Parameter: `period` = periode getaran tanpa redaman (detik), `ratio` = rasio redaman
-//! (< 1 memantul, >= 1 diperlakukan sebagai redaman kritis: tiba tanpa melewati target).
+//! Parameters: `period` = undamped oscillation period (seconds), `ratio` = damping ratio
+//! (< 1 bounces, >= 1 is treated as critical damping: arrives without overshooting).
 
 #[derive(Clone, Copy, Default)]
 pub struct Spring {
@@ -12,7 +12,7 @@ pub struct Spring {
     pub target: f32,
 }
 
-/// Jarak dan kecepatan yang dianggap sudah diam.
+/// Distance and velocity considered at rest.
 const REST_X: f32 = 0.05;
 const REST_V: f32 = 0.5;
 
@@ -25,7 +25,7 @@ impl Spring {
         }
     }
 
-    /// Maju `dt_ms`; false kalau sudah diam (posisi lalu dikunci di target).
+    /// Advances by `dt_ms`; false once at rest (the position is then locked to the target).
     pub fn step(&mut self, dt_ms: f32, period: f32, ratio: f32) -> bool {
         let t = (dt_ms / 1000.0).max(0.0);
         let omega = std::f32::consts::TAU / period.max(1e-3);
@@ -40,7 +40,7 @@ impl Spring {
     }
 }
 
-/// Simpangan dan kecepatan setelah `t` detik dari simpangan `y0` dan kecepatan `v0`.
+/// Displacement and velocity `t` seconds after displacement `y0` and velocity `v0`.
 fn solve(y0: f32, v0: f32, omega: f32, ratio: f32, t: f32) -> (f32, f32) {
     let decay = (-ratio.min(1.0) * omega * t).exp();
     if ratio < 1.0 {

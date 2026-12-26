@@ -1,5 +1,5 @@
-//! Tab Shelf di pill: rak referensi file sementara.
-//! Hanya menyimpan path (referensi), tidak pernah memindah, mengubah, atau menghapus file pengguna.
+//! The pill's Shelf tab: a temporary shelf of file references.
+//! Only paths (references) are stored; user files are never moved, modified or deleted.
 
 use std::path::{Path, PathBuf};
 
@@ -53,9 +53,9 @@ impl Shelf {
         }
     }
 
-    /// Terima file dari pesan `WM_DROPFILES` (hanya menyimpan path-nya).
+    /// Accepts files from a `WM_DROPFILES` message (only their paths are stored).
     pub fn accept_drop(&mut self, hdrop: HDROP) -> usize {
-        // SAFETY: hdrop berasal dari WM_DROPFILES dan dibebaskan dengan DragFinish.
+        // SAFETY: hdrop comes from WM_DROPFILES and is released with DragFinish.
         unsafe {
             let count = DragQueryFileW(hdrop, u32::MAX, None);
             let mut added = 0usize;
@@ -72,7 +72,7 @@ impl Shelf {
         }
     }
 
-    /// Hapus referensi dari rak (tidak menyentuh file asli di disk).
+    /// Removes a reference from the shelf (the file on disk is untouched).
     pub fn remove(&mut self, index: usize) {
         if index < self.items.len() {
             self.items.remove(index);
@@ -96,7 +96,7 @@ impl IDropSource_Impl for DropSource_Impl {
         if escape_pressed.as_bool() {
             return DRAGDROP_S_CANCEL;
         }
-        // MK_LBUTTON = 0x0001: lepas tombol kiri = jatuhkan.
+        // MK_LBUTTON = 0x0001: releasing the left button drops.
         if key_state.0 & 0x0001 == 0 {
             return DRAGDROP_S_DROP;
         }
@@ -108,10 +108,10 @@ impl IDropSource_Impl for DropSource_Impl {
     }
 }
 
-/// Seret file keluar dari Shelf ke aplikasi lain (hanya COPY / LINK — tidak pernah MOVE).
+/// Drags a file out of the Shelf into another app (COPY / LINK only, never MOVE).
 pub fn drag_out(path: &Path) -> bool {
     let wide = HSTRING::from(path.as_os_str());
-    // SAFETY: PIDL dibebaskan dengan ILFree; COM/OLE sudah diinisialisasi di thread UI.
+    // SAFETY: the PIDL is freed with ILFree; COM/OLE is already initialized on the UI thread.
     unsafe {
         let pidl = ILCreateFromPathW(&wide);
         if pidl.is_null() {
@@ -154,7 +154,7 @@ mod tests {
         }
         assert_eq!(s.items.len(), MAX_ITEMS);
         assert_eq!(s.items[0].name, "file_24.txt");
-        // Duplikat naik ke depan.
+        // A duplicate moves to the front.
         s.add_path(PathBuf::from(r"C:\tmp\FILE_10.txt"));
         assert_eq!(s.items.len(), MAX_ITEMS);
         assert_eq!(s.items[0].name, "file_10.txt");

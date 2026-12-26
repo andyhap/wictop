@@ -1,6 +1,6 @@
-//! Ikon vektor header pill (tab dan gear): digambar dari garis dan bentuk dasar Direct2D dengan
-//! ketebalan seragam, ujung dan sambungan membulat, jadi tampil tebal dan rapi di ukuran kecil (font
-//! ikon Windows tipis dan tidak punya bobot tebal). Desain sendiri, kotak 24x24; clean-room.
+//! Vector icons for the pill header (tabs and gear): drawn from Direct2D lines and primitives with uniform
+//! thickness and round caps and joins, so they look bold and clean at small sizes (Windows icon fonts are
+//! thin and have no bold weight). Original design on a 24x24 box; clean-room.
 
 use std::f32::consts::{FRAC_PI_4, TAU};
 
@@ -36,14 +36,14 @@ pub enum Icon {
     Lyrics,
 }
 
-/// Garis ikon dalam satuan kotak 24 (dikali skala ukuran).
+/// Icon stroke width in 24-box units (multiplied by the size scale).
 const STROKE: f32 = 2.1;
 
 fn p(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-/// Titik-titik gigi roda gigi (8 gigi, kotak 24).
+/// Outline points of the gear (8 teeth, 24 box).
 fn gear_points() -> Vec<(f32, f32)> {
     let (cx, cy, root, tip) = (12.0f32, 12.0f32, 7.4f32, 9.9f32);
     let mut pts = Vec::with_capacity(32);
@@ -57,7 +57,7 @@ fn gear_points() -> Vec<(f32, f32)> {
     pts
 }
 
-/// Peralatan gambar: kuas dan gaya garis bulat dibuat sekali per penggunaan.
+/// Drawing kit: the brush and round stroke style are created once per use.
 pub struct Pen<'a> {
     dc: &'a ID2D1DeviceContext,
     brush: &'a ID2D1SolidColorBrush,
@@ -67,7 +67,7 @@ pub struct Pen<'a> {
 
 impl<'a> Pen<'a> {
     pub fn new(dc: &'a ID2D1DeviceContext, brush: &'a ID2D1SolidColorBrush) -> Result<Self> {
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             let factory = dc.GetFactory()?;
             let stroke = factory.CreateStrokeStyle(
@@ -89,10 +89,10 @@ impl<'a> Pen<'a> {
         }
     }
 
-    /// Gambar `icon` di pusat (`cx`, `cy`) dengan sisi `size`. Opasitas kuas dihormati lewat satu
-    /// lapisan (isi dan garis yang bertumpuk tidak menggelapkan hasil).
+    /// Draws `icon` centered at (`cx`, `cy`) with side `size`. Brush opacity is applied through one layer,
+    /// so overlapping fills and strokes do not darken the result.
     pub fn draw(&self, icon: Icon, cx: f32, cy: f32, size: f32) -> Result<()> {
-        // SAFETY: di antara BeginDraw dan EndDraw; lapisan dipasangkan dengan PopLayer.
+        // SAFETY: between BeginDraw and EndDraw; the layer is paired with PopLayer.
         unsafe {
             let mut c = self.brush.GetColor();
             let alpha = c.a;
@@ -126,7 +126,7 @@ impl<'a> Pen<'a> {
             .DrawLine(p(a.0, a.1), p(b.0, b.1), self.brush, w, &self.stroke);
     }
 
-    /// Poligon (titik dalam kotak 24): isi bila `fill`, garis bila `w > 0`; tertutup bila `closed`.
+    /// Polygon (points in the 24 box): filled when `fill`, stroked when `w > 0`, closed when `closed`.
     unsafe fn poly(
         &self,
         pts: &[(f32, f32)],
