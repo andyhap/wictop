@@ -1,11 +1,11 @@
-//! Ikon volume dan roda mouse. Logika murni; data dari `system::audio`.
+//! Volume icon and mouse wheel. Pure logic; data from `system::audio`.
 
-/// Ikon speaker di bar.
+/// Speaker icon in the bar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Speaker {
     #[default]
     Muted,
-    /// Jumlah gelombang 0..=3.
+    /// Number of waves, 0..=3.
     Waves(u8),
 }
 
@@ -21,7 +21,7 @@ pub fn speaker(level: f32, muted: bool) -> Speaker {
     })
 }
 
-/// Huruf Segoe Fluent Icons.
+/// Segoe Fluent Icons glyph.
 pub fn glyph(s: Speaker) -> &'static str {
     match s {
         Speaker::Muted => "\u{E74F}",
@@ -32,12 +32,12 @@ pub fn glyph(s: Speaker) -> &'static str {
     }
 }
 
-/// Satu takik roda = 120. Touchpad mengirim potongan kecil, jadi dikumpulkan dulu.
+/// One wheel notch = 120. Touchpads send small fractions, so they are accumulated first.
 #[derive(Default)]
 pub struct Wheel(i32);
 
 impl Wheel {
-    /// Jumlah takik penuh (bertanda) yang terkumpul.
+    /// Signed number of full notches accumulated.
     pub fn add(&mut self, delta: i32) -> i32 {
         self.0 += delta;
         let notches = self.0 / 120;
@@ -46,7 +46,7 @@ impl Wheel {
     }
 }
 
-/// Langkah volume per takik.
+/// Volume step per notch.
 pub fn step(fine: bool) -> f32 {
     if fine {
         0.01

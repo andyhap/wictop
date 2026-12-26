@@ -1,6 +1,6 @@
-//! Jendela bar: AppBar, backdrop, gambar, input, menu, dan semua sumber data bar.
-//! Semuanya digerakkan pesan/event; tidak ada timer selain jam (dan timer pendek selama sebuah
-//! aksi menu menunggu aplikasi kembali ke depan).
+//! Bar window: AppBar, backdrop, drawing, input, menus, and every data source of the bar.
+//! Everything is message/event driven; there are no timers besides the clock (and a short one while a
+//! menu action waits for the app to come back to the foreground).
 
 mod ai_panel;
 mod app;
@@ -69,65 +69,65 @@ const WM_FOREGROUND: u32 = WM_APP + 2;
 const WM_VOLUME: u32 = WM_APP + 3;
 const WM_AUDIO_DEVICE: u32 = WM_APP + 4;
 const WM_NETWORK: u32 = WM_APP + 5;
-/// Luminans wallpaper x 1000 (dari `wallpaper::measure`).
+/// Wallpaper luminance x 1000 (from `wallpaper::measure`).
 const WM_WALLPAPER: u32 = WM_APP + 6;
-/// Submenu Win32 asli siap dibaca. wparam = indeks judul di menu bar asli.
+/// Native Win32 submenu ready to read. wparam = title index in the real menu bar.
 const WM_MENU_READY: u32 = WM_APP + 7;
-/// Status privasi kamera/mikrofon berubah (dari `privacy::start`).
+/// Camera/microphone privacy state changed (from `privacy::start`).
 const WM_PRIVACY: u32 = WM_APP + 8;
-/// Perubahan radio/Wi-Fi asinkron selesai; wparam = tag panel.
+/// An asynchronous radio/Wi-Fi change finished; wparam = panel tag.
 const WM_RADIO_DONE: u32 = WM_APP + 10;
-/// Hasil probe kecerahan WMI/DDC selesai.
+/// WMI/DDC brightness probe finished.
 const WM_BRIGHTNESS_READY: u32 = WM_APP + 11;
-/// Data cuaca Open-Meteo terbaru siap.
+/// Fresh Open-Meteo weather data ready.
 const WM_WEATHER: u32 = WM_APP + 12;
-/// Muat ulang `config.toml` langsung (dikirim oleh jendela Settings).
+/// Reload `config.toml` right away (sent by the Settings window).
 pub(crate) const WM_RELOAD_CONFIG: u32 = WM_APP + 13;
-/// Susunan Pusat Kontrol baru saja disimpan: segarkan hanya `control_center` di config memori.
+/// The Control Center arrangement was just saved: refresh only `control_center` in the in-memory config.
 const WM_CC_SAVED: u32 = WM_APP + 14;
-/// Hasil pencarian kota (geocoding) siap; wparam = nomor pencarian.
+/// City search (geocoding) results ready; wparam = search number.
 const WM_GEOCODE: u32 = WM_APP + 15;
-/// Lokasi cuaca baru saja disimpan: segarkan hanya bagian `weather` di config memori dan ambil ulang.
+/// A weather location was just saved: refresh only the `weather` section in memory and fetch again.
 const WM_WEATHER_SAVED: u32 = WM_APP + 16;
-/// Snapshot pemakaian AI berubah: segarkan angka kecil di sebelah ikon AI.
+/// AI usage snapshot changed: refresh the small number next to the AI icon.
 const WM_AI_USAGE: u32 = WM_APP + 17;
-/// Terapkan edit `View` yang tertunda karena datang bersarang (lihat `reentry`).
+/// Apply `View` edits deferred because they arrived re-entrantly (see `reentry`).
 const WM_VIEW_DEFERRED: u32 = WM_APP + 18;
-/// Jendela fullscreen yang menyembunyikan sudut layar berubah posisi/ukuran (`wParam` = jendela).
+/// A fullscreen window hiding the screen corners changed position or size (`wParam` = window).
 const WM_CORNER_WINDOW: u32 = WM_APP + 19;
-/// Hasil satu sampel layar di belakang bar (`wallpaper::sample`).
+/// Result of one sample of the screen behind the bar (`wallpaper::sample`).
 const WM_WALL_SAMPLE: u32 = WM_APP + 20;
-/// wParam WM_WTSSESSION_CHANGE: sesi dibuka kuncinya.
+/// WM_WTSSESSION_CHANGE wParam: session unlocked.
 const WTS_SESSION_UNLOCK_EVENT: u32 = 8;
 const TIMER_CLOCK: usize = 1;
-/// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
+/// Safety limit for the startup greeting: the bar appears on its own if the pill never reports done.
 const TIMER_STARTUP: usize = 10;
-/// Rekonsiliasi fullscreen, hanya berjalan selama flag fullscreen menyala.
+/// Fullscreen reconciliation, runs only while the fullscreen flag is on.
 const TIMER_FULLSCREEN: usize = 11;
-/// Satu kali, 100 ms setelah pergantian fokus/gerak jendela: turunkan jendela dari balik bar.
+/// Once, 100 ms after a focus change or window move: push the window down from behind the bar.
 const TIMER_CLAMP: usize = 12;
-/// Cek ulang ABN(true) yang belum terkonfirmasi (sekali pakai, paling banyak 3 kali).
+/// Recheck of an unconfirmed ABN(true) (one-shot, at most 3 times).
 const TIMER_FS_PENDING: usize = 13;
 const CLAMP_MS: u32 = 100;
-/// Satu kali: panel Wi-Fi menutup sendiri sesaat setelah tersambung.
+/// Once: the Wi-Fi panel closes itself shortly after connecting.
 const TIMER_WIFI_CLOSE: usize = 14;
-/// Polling lambat selama flag fullscreen mati: pergantian fokus ke game kadang tidak mengirim
-/// event foreground sama sekali (terukur pada Silver Palace: fokus pindah tanpa event selama
-/// puluhan detik), sehingga event saja tidak cukup untuk masuk ke mode fullscreen.
+/// Slow polling while the fullscreen flag is off: focus changes to a game sometimes send no
+/// foreground event at all (measured on Silver Palace: focus moved without an event for
+/// tens of seconds), so events alone are not enough to enter fullscreen mode.
 const TIMER_FS_ENTRY: usize = 15;
 const FS_ENTRY_MS: u32 = 1000;
-/// Sekali pakai: sampel berikutnya dari rangkaian pembacaan warna di belakang bar.
+/// One-shot: the next sample in a series of color reads behind the bar.
 const TIMER_WALL: usize = 16;
-/// Satu rangkaian = 5 sampel berjarak 400 ms (± 2 dtk). Wallpaper baru: 10 sampel (± 4 dtk), karena
-/// Windows mengumumkannya sebelum gambar baru selesai diproses dan tampil.
+/// One series = 5 samples 400 ms apart (± 2 s). New wallpaper: 10 samples (± 4 s), because
+/// Windows announces it before the new image has finished processing and is shown.
 const WALL_SAMPLES: u8 = 5;
 const WALL_SAMPLES_NEW: u8 = 10;
 const WALL_GAP_MS: u32 = 400;
-/// Jeda sampel kedua (konfirmasi cepat setelah sampel pertama) dan jeda awal setelah wallpaper baru
-/// (terukur: gambar baru sudah tampil ±0,5 dtk setelah pengumuman, sering lebih cepat).
+/// Delay of the second sample (quick confirmation after the first) and initial delay after a new
+/// wallpaper (measured: the new image shows ±0.5 s after the announcement, often sooner).
 const WALL_CONFIRM_MS: u32 = 150;
 const WALL_NEW_DELAY_MS: u32 = 250;
-/// Durasi peralihan warna teks bar (putih <-> hitam) saat wallpaper berganti.
+/// Duration of the bar text color transition (white <-> black) when the wallpaper changes.
 const TEXT_FADE_MS: f64 = 300.0;
 const TIMER_INPUT: usize = 2;
 const TIMER_DELIVER: usize = 3;
@@ -135,23 +135,23 @@ const TIMER_STATS: usize = 4;
 const TIMER_REVEAL: usize = 5;
 const TIMER_HIDE_POLL: usize = 6;
 const TIMER_HIDE: usize = 7;
-/// Tunda cek "ada jendela maksimal" sampai jendela berhenti bergerak.
+/// Delay the "is a window maximized" check until the window stops moving.
 const TIMER_MAXIMIZED: usize = 8;
 const MAXIMIZED_MS: u32 = 150;
-/// Segarkan cuaca Open-Meteo tiap 15 menit (hanya saat `[items] weather = true`).
+/// Refresh Open-Meteo weather every 15 minutes (only when `[items] weather = true`).
 const TIMER_WEATHER: usize = 9;
 const WEATHER_MS: u32 = 15 * 60 * 1000;
-/// Jendela depan berpindah/berubah ukuran (hanya saat `hide_on_maximized`).
+/// The foreground window moved or resized (only with `hide_on_maximized`).
 const WM_MOVED: u32 = WM_APP + 9;
-/// Jeda tampil/sembunyi auto-hide.
+/// Auto-hide show/hide delay.
 const REVEAL_MS: u32 = 120;
 const HIDE_MS: u32 = 400;
-/// Kombinasi tombol menunggu aplikasi di depan dan tombol fisik dilepas: 40 x 25 ms.
+/// A key combination waits for the app to be in front and physical keys released: 40 x 25 ms.
 const DELIVER_MS: u32 = 25;
 const DELIVER_TRIES: u32 = 40;
-/// Tombol yang dipakai `system::press_windows`.
+/// Key used by `system::press_windows`.
 const KEY_NOTIFICATIONS: u16 = b'N' as u16;
-/// Tag zona menu (judul yang bisa disorot untuk berganti menu) dan panel status.
+/// Zone tags for menus (titles that can be hovered to switch menus) and status panels.
 const TAG_BRAND: usize = 1;
 const TAG_APP: usize = 2;
 const TAG_INPUT: usize = 3;
@@ -164,10 +164,10 @@ const TAG_FOCUS: usize = 9;
 const TAG_WEATHER: usize = 10;
 const TAG_NOTIFICATIONS: usize = 11;
 const TAG_TRAY: usize = 12;
-/// Jauh di atas `TAG_TITLE + indeks` supaya tidak bertabrakan dengan judul menu aplikasi.
+/// Far above `TAG_TITLE + index` so it does not collide with app menu titles.
 const TAG_AI: usize = 200;
 const TAG_TITLE: usize = 10;
-/// Jendela desktop/taskbar yang tidak boleh ditutup "Quit".
+/// Desktop and taskbar windows that "Quit" must not close.
 const SHELL_CLASSES: [&str; 4] = [
     "Progman",
     "WorkerW",
@@ -175,7 +175,7 @@ const SHELL_CLASSES: [&str; 4] = [
     "Shell_SecondaryTrayWnd",
 ];
 
-/// Aksi yang menunggu aplikasi sasaran kembali ke depan.
+/// An action waiting for the target app to return to the foreground.
 struct Delivery {
     chord: keys::Chord,
     window: HWND,
@@ -183,15 +183,15 @@ struct Delivery {
     tries: u32,
 }
 
-/// Alasan `place()` yang merupakan transisi nyata (bar perlu klaim puncak topmost lagi).
+/// A `place()` reason that is a real transition (the bar needs to claim the top of topmost again).
 fn place_is_transition(reason: &str) -> bool {
     matches!(reason, "show" | "reveal" | "resume" | "taskbar_created")
 }
 
-/// Keputusan SetWindowPos di `place()`: `None` = lewati; `Some(flags)` = panggil dengan HWND_TOPMOST.
-/// Bar yang sudah tampak dan topmost tidak dinaikkan lagi di luar transisi nyata: tanpa SWP_NOZORDER,
-/// SetWindowPos(HWND_TOPMOST) pada jendela yang sudah topmost memindahkannya ke puncak band (di atas
-/// pill); blur acrylic bar lalu bisa menangkap pill hitam (halo gelap).
+/// SetWindowPos decision in `place()`: `None` = skip; `Some(flags)` = call with HWND_TOPMOST.
+/// A bar that is already visible and topmost is not raised again outside real transitions: without
+/// SWP_NOZORDER, SetWindowPos(HWND_TOPMOST) on an already topmost window moves it to the top of the band
+/// (above the pill); the bar's acrylic blur can then capture the black pill (dark halo).
 fn place_flags(
     visible: bool,
     topmost: bool,
@@ -212,76 +212,76 @@ struct Bar {
     canvas: RefCell<Option<Canvas>>,
     fonts: RefCell<Option<Fonts>>,
     pill: Cell<HWND>,
-    /// Pesan broadcast saat Explorer (re)start.
+    /// Broadcast message when Explorer (re)starts.
     taskbar_created: u32,
-    /// Pesan shell hook (bahasa input berganti).
+    /// Shell hook message (input language changed).
     shell_hook: u32,
-    /// Mencegah pemosisian berulang dari pesan yang datang saat SetWindowPos/ABM_SETPOS berjalan.
+    /// Prevents repeated positioning from messages arriving while SetWindowPos/ABM_SETPOS runs.
     placing: Cell<bool>,
 
     theme: Cell<Theme>,
     look: Cell<BarLook>,
-    /// Luminans wallpaper di bawah bar (hanya diukur untuk latar "none").
+    /// Wallpaper luminance under the bar (measured only for the "none" background).
     wallpaper: Cell<Option<f32>>,
-    /// Sisa sampel rangkaian yang sedang berjalan (0 = tidak ada).
+    /// Samples left in the running series (0 = none).
     wall_left: Cell<u8>,
-    /// Keputusan sampel sebelumnya dalam rangkaian (None = belum ada).
+    /// Decision of the previous sample in the series (None = none yet).
     wall_prev: Cell<Option<bool>>,
-    /// Rangkaian setelah wallpaper baru: tanpa histeresis (gambar baru dinilai apa adanya).
+    /// Series after a new wallpaper: no hysteresis (the new image is judged as is).
     wall_fresh: Cell<bool>,
-    /// Pembacaan tertunda karena fullscreen/terkunci; dijalankan saat keluar fullscreen.
+    /// Read deferred because of fullscreen or lock; runs on leaving fullscreen.
     wall_pending: Cell<bool>,
-    /// Peralihan warna teks: (mulai, warna asal). Hanya hidup ±300 ms setelah keputusan berubah.
+    /// Text color transition: (start, source color). Alive only ±300 ms after the decision changes.
     text_fade: Cell<Option<(f64, (crate::config::Rgb, f32))>>,
 
     view: RefCell<View>,
-    /// Edit `View` yang datang saat `view` sedang dipinjam (pesan bersarang); diterapkan lewat `WM_VIEW_DEFERRED`.
+    /// `View` edits arriving while `view` is borrowed (nested message); applied via `WM_VIEW_DEFERRED`.
     view_edits: crate::reentry::EditQueue<View>,
     view_posted: Cell<bool>,
     monitors_busy: Cell<bool>,
     monitors_again: Cell<bool>,
-    /// Sudut layar membulat (kosong saat `[corners] enabled = false`).
+    /// Rounded screen corners (empty when `[corners] enabled = false`).
     corners: RefCell<crate::corners::Corners>,
-    /// Langganan perubahan posisi per jendela fullscreen yang sedang menyembunyikan sudut.
+    /// Position change subscription per fullscreen window that is currently hiding the corners.
     corner_watch: RefCell<Vec<(HWND, app::Hooks)>>,
     slots: RefCell<Vec<Slot>>,
-    /// Urutan item status yang bisa dipindah (Ctrl+drag).
+    /// Order of the movable status items (Ctrl+drag).
     order: RefCell<Vec<Item>>,
-    /// Sedang menyeret item dengan Ctrl+drag: (item, di luar bar = hapus).
+    /// An item is being dragged with Ctrl+drag: (item, outside the bar = remove).
     reorder: Cell<Option<(Item, bool)>>,
     stats_sampler: RefCell<stats::Sampler>,
     stats_running: Cell<bool>,
     edge: Option<secondary::EdgeTrigger>,
     secondaries: RefCell<Vec<secondary::SecondaryBar>>,
-    /// Bar utama sedang dalam mode sembunyi (auto_hide atau hide_on_maximized).
+    /// The main bar is in hidden mode (auto_hide or hide_on_maximized).
     hidden_mode: Cell<bool>,
-    /// Bar menganggap ada aplikasi fullscreen (notch disembunyikan, bar diturunkan).
+    /// The bar considers a fullscreen app present (notch hidden, bar lowered).
     fullscreen: Cell<bool>,
-    /// Jendela fullscreen yang dilacak (monitor utama); None = Presentation / tak diketahui.
+    /// Tracked fullscreen window (primary monitor); None = Presentation / unknown.
     fs_window: Cell<Option<HWND>>,
-    /// Saat fullscreen: bar dan notch dimunculkan sementara karena menu Start/Search terbuka.
+    /// During fullscreen: bar and notch are shown temporarily because the Start/Search menu is open.
     peek: Cell<bool>,
-    /// Jendela terakhir yang diturunkan dari balik bar (hwnd, tick).
+    /// Last window pushed down from behind the bar (hwnd, tick).
     last_clamp: Cell<Option<(isize, u64)>>,
     fullscreen_votes: RefCell<fullscreen::Votes>,
     fullscreen_gate: RefCell<fullscreen::Gate>,
-    /// Bar utama sedang ditampilkan sementara karena kursor di tepi atas.
+    /// The main bar is temporarily shown because the cursor is at the top edge.
     revealed: Cell<bool>,
-    /// Sapaan awal berjalan: isi bar disembunyikan (opasitas 0) sampai pill melapor selesai.
+    /// Startup greeting running: the bar contents are hidden (opacity 0) until the pill reports done.
     startup: Cell<bool>,
-    /// Waktu mulai (frame::now_ms) dan mode gerak animasi muncul bar; None = tidak sedang berjalan.
+    /// Start time (frame::now_ms) and motion mode of the bar appear animation; None = not running.
     reveal_start: Cell<Option<f64>>,
     reveal_reduced: Cell<bool>,
     hide_pending: Cell<bool>,
-    /// Jendela bar asal klik (utama atau sekunder) untuk menambatkan menu/panel.
+    /// Bar window the click came from (main or secondary), to anchor menus and panels.
     anchor_hwnd: Cell<HWND>,
     apps: RefCell<Apps>,
-    /// Judul menu aplikasi aktif dan sumbernya, plus jendela pemilik menu Win32 asli.
+    /// Active app menu titles and their source, plus the window owning the native Win32 menu.
     app_menus: RefCell<AppMenus>,
     menu_window: Cell<HWND>,
     volume: Option<Rc<Volume>>,
     wheel: RefCell<volume::Wheel>,
-    /// Keadaan panel Suara selama terbuka (untuk pembaruan langsung dari WM_VOLUME/WM_AUDIO_DEVICE).
+    /// Sound panel state while open (for live updates from WM_VOLUME/WM_AUDIO_DEVICE).
     sound_panel: RefCell<Option<Rc<RefCell<panels::SoundState>>>>,
     wifi_panel: RefCell<Option<Rc<RefCell<panels::WifiPanel>>>>,
     weather_panel: RefCell<Option<Rc<RefCell<panels::WeatherPanel>>>>,
@@ -291,31 +291,31 @@ struct Bar {
     focus_state: Cell<panels::FocusState>,
     ai: RefCell<crate::ai::Service>,
     weather_running: Cell<bool>,
-    /// Item yang menunya sedang terbuka (disorot).
+    /// Item whose menu is currently open (highlighted).
     open: Cell<Option<Item>>,
-    /// Aksi baris menu yang terbuka (id baris = posisi + 1).
+    /// Actions of the open menu's rows (row id = position + 1).
     actions: RefCell<Builder>,
-    /// Sasaran menu yang terbuka (aplikasi aktif saat menu dibuka).
+    /// Target of the open menu (the app active when the menu opened).
     target: RefCell<Target>,
-    /// Judul menu asli yang sedang disiapkan: (judul, indeks asli, dari keyboard).
+    /// Native menu title being prepared: (title, real index, from keyboard).
     pending_real: Cell<Option<(u8, usize, bool)>>,
-    /// Jendela yang diminimalkan Hide / Hide Others (dipulihkan Show All).
+    /// Windows minimized by Hide / Hide Others (restored by Show All).
     hidden: RefCell<Vec<HWND>>,
     delivery: RefCell<Option<Delivery>>,
-    /// Item tanpa menu yang ditekan; aksinya saat tombol dilepas di atasnya.
+    /// Pressed item without a menu; its action runs when the button is released over it.
     pressed: Cell<Option<Item>>,
-    /// Keluar untuk dijalankan ulang (Restart wictop).
+    /// Exiting to be started again (Restart wictop).
     restart: Cell<bool>,
-    /// Kecerahan terakhir yang diterima (pemberitahuan pertama saat daftar tidak memicu HUD).
+    /// Last brightness received (the first notification at registration does not trigger the HUD).
     brightness: Cell<Option<u8>>,
     _hooks: app::Hooks,
     move_hooks: RefCell<Option<app::Hooks>>,
     _power: battery::Watch,
 }
 
-/// Jalankan bar sampai ditutup. Ok(true) = minta dijalankan ulang.
+/// Runs the bar until it closes. Ok(true) = asks to be restarted.
 pub fn run(config: Config) -> Result<bool> {
-    // SAFETY: pendaftaran kelas dan message loop standar di satu thread.
+    // SAFETY: standard class registration and message loop on one thread.
     unsafe {
         let _ = OleInitialize(None);
         logo::sync(&config.bar.logo_path);
@@ -430,15 +430,15 @@ pub fn run(config: Config) -> Result<bool> {
             _hooks: app::hook(hwnd, WM_FOREGROUND),
             move_hooks: RefCell::new(None),
             _power: {
-                // Kunci/putus sesi (WM_WTSSESSION_CHANGE) untuk menjeda animasi; dilepas di WM_DESTROY.
+                // Session lock/disconnect (WM_WTSSESSION_CHANGE) pauses animations; unhooked in WM_DESTROY.
                 let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
                 battery::Watch::new(hwnd)
             },
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &*bar as *const Bar as isize);
 
-        // Sapaan awal: sembunyikan isi bar sebelum tampil pertama kali (AppBar tetap terdaftar
-        // seperti biasa, jadi area kerja tidak melompat saat bar muncul).
+        // Startup greeting: hide the bar contents before the first show (the AppBar is still registered
+        // as usual, so the work area does not jump when the bar appears).
         let hello_on = {
             let c = bar.config.borrow();
             c.startup.hello && c.pill.enabled && !c.bar.auto_hide && !c.bar.hide_on_maximized
@@ -472,7 +472,7 @@ pub fn run(config: Config) -> Result<bool> {
                 let ms = bar.config.borrow().startup.hello_duration_ms;
                 let reduced = crate::motion::reduced();
                 pill::start_hello(bar.pill.get(), ms, reduced);
-                // Jaring pengaman bila pill tidak pernah melapor selesai.
+                // Safety net in case the pill never reports done.
                 SetTimer(
                     Some(hwnd),
                     TIMER_STARTUP,
@@ -481,7 +481,7 @@ pub fn run(config: Config) -> Result<bool> {
                 );
             }
         }
-        // Jam di notch: pill baru ada setelah apply(), kirim teks jam pertama sekarang.
+        // Clock in the notch: the pill only exists after apply(), so send the first clock text now.
         bar.tick_clock();
 
         let mut msg = MSG::default();
@@ -496,7 +496,7 @@ pub fn run(config: Config) -> Result<bool> {
 }
 
 impl Bar {
-    /// Terapkan seluruh konfigurasi: warna dan efek latar, huruf, posisi, sumber data, gambar.
+    /// Applies the whole configuration: colors and background effect, fonts, position, data sources, drawing.
     fn apply(&self) {
         let config = self.config.borrow();
         match Fonts::new(&config) {
@@ -511,7 +511,7 @@ impl Bar {
         }
         drop(config);
         if !self.reads_wallpaper() {
-            // Nilai lama bisa basi saat kembali ke otomatis (wallpaper berganti tanpa dibaca).
+            // The old value may be stale when returning to automatic (wallpaper changed without being read).
             self.wallpaper.set(None);
             self.wall_left.set(0);
         } else if self.wallpaper.get().is_none() && self.wall_left.get() == 0 {
@@ -525,9 +525,9 @@ impl Bar {
         *self.move_hooks.borrow_mut() = hooks;
         self.sync_visibility();
         if !self.hidden_mode.get() {
-            // Bukan transisi: `apply` juga jalan pada tiap muat-ulang konfigurasi (mis. Settings menyimpan);
-            // saat bar sudah tampil ia tidak boleh naik lagi di atas pill. Saat startup bar belum tampil,
-            // jadi `place_flags` tetap memakai HWND_TOPMOST biasa.
+            // Not a transition: `apply` also runs on every config reload (e.g. Settings saving);
+            // a visible bar must not rise above the pill again. At startup the bar is not
+            // visible yet, so `place_flags` still uses plain HWND_TOPMOST.
             self.place("apply");
         }
         self.sync_monitors();
@@ -537,7 +537,7 @@ impl Bar {
         self.sync_ai();
     }
 
-    /// Nyalakan/matikan pembaca log AI sesuai `[ai]` dan segarkan angka di bar.
+    /// Turns the AI log reader on or off per `[ai]` and refreshes the number in the bar.
     fn sync_ai(&self) {
         let cfg = self.config.borrow().ai.clone();
         self.ai
@@ -556,13 +556,13 @@ impl Bar {
         self.change(|v| v.ai_bar = text);
     }
 
-    /// Baca ulang tema Windows (gelap/terang, transparansi, kontras tinggi, aksen) dan warnai bar.
+    /// Re-reads the Windows theme (dark/light, transparency, high contrast, accent) and colors the bar.
     fn restyle(&self) {
         self.restyle_with(true);
     }
 
-    /// Hanya warna di belakang bar yang berubah (wallpaper): latar DWM tidak dipasang ulang selama
-    /// materialnya sama. Memasang ulang (accent, frame, atribut gelap) membuat bar berkedip sesaat.
+    /// Only the color behind the bar changed (wallpaper): the DWM background is not reinstalled while the
+    /// material is the same. Reinstalling (accent, frame, dark attribute) makes the bar flicker briefly.
     fn recolor(&self) {
         self.restyle_with(false);
     }
@@ -580,8 +580,8 @@ impl Bar {
             self.saver(),
             wallpaper,
         );
-        // Start/Search dibuka di atas fullscreen: yang di belakang bar adalah game, bukan wallpaper,
-        // jadi bar tanpa latar memakai kaca sementara (hanya bar utama yang muncul).
+        // Start/Search opened over fullscreen: what is behind the bar is the game, not the wallpaper,
+        // so a bar without background uses temporary glass (only the main bar is shown).
         let look = if self.peek.get() && config.appearance.effective_backdrop() == Backdrop::None {
             let mut glass = config.appearance.clone();
             glass.backdrop = Backdrop::Acrylic;
@@ -589,7 +589,7 @@ impl Bar {
         } else {
             base
         };
-        // Selama sapaan latar belum dipasang; `finish_startup` memasangnya penuh sekali.
+        // During the greeting the background is not installed yet; `finish_startup` installs it fully once.
         let reapply = reapply || self.look.get().material != look.material;
         if !self.startup.get() && reapply {
             backdrop::apply(self.hwnd, &look, config.bar.rounded);
@@ -603,13 +603,13 @@ impl Bar {
         self.draw();
     }
 
-    /// Penghemat energi aktif (transparansi dimatikan seperti Windows).
+    /// Energy saver active (transparency is turned off, as Windows does).
     fn saver(&self) -> bool {
         self.view.borrow().battery.is_some_and(|b| b.saver)
     }
 
     fn scale(&self) -> f32 {
-        // SAFETY: hwnd masih hidup.
+        // SAFETY: the hwnd is still alive.
         unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
     }
 
@@ -628,13 +628,13 @@ impl Bar {
             )
         };
         let r = if self.hidden_mode.get() {
-            // Mode sembunyi / tampil sementara: jangan memesan ruang AppBar.
+            // Hidden mode or temporary show: do not reserve AppBar space.
             let mon = appbar::primary_monitor();
             appbar::inset(appbar::strip(mon, height + top), top, side)
         } else {
             appbar::inset(self.appbar.reserve(height + top), top, side)
         };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let visible = IsWindowVisible(self.hwnd).as_bool();
             let topmost = GetWindowLongW(self.hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
@@ -663,22 +663,22 @@ impl Bar {
         pill::bar_moved(self.pill.get());
     }
 
-    /// Sapaan awal selesai (atau gagal): pasang latar, buat bar sekunder, lalu munculkan isi bar
-    /// sekaligus dengan fade + geser pendek mengikuti frame clock.
+    /// Startup greeting done (or failed): install the background, create the secondary bars, then bring in
+    /// the bar contents all at once with a short fade + slide following the frame clock.
     fn finish_startup(&self) {
         if !self.startup.replace(false) {
             return;
         }
         self.kill(TIMER_STARTUP);
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_FS_ENTRY, FS_ENTRY_MS, None);
         }
-        // Isi ulang semua keadaan awal sebelum bar terlihat (jendela depan/desktop, volume,
-        // baterai, jam, stats, cuaca dari cache), supaya tidak ada item yang menunggu event.
+        // Refills all initial state before the bar is visible (foreground window or desktop, volume,
+        // battery, clock, stats, cached weather), so no item waits for an event.
         self.prime();
-        // Latar dipasang penuh sekali selagi isi masih opasitas 0 (tanpa kedip); setelah itu hanya
-        // isi yang fade + geser.
+        // The background is installed fully once while contents are still at opacity 0 (no flicker); after
+        // that only the contents fade + slide.
         self.reveal_reduced.set(crate::motion::reduced());
         self.reveal_start.set(Some(frame::now_ms()));
         self.restyle();
@@ -687,7 +687,7 @@ impl Bar {
         self.reveal_tick();
     }
 
-    /// Baca keadaan awal semua item dan susun ulang bar.
+    /// Reads the initial state of every item and lays out the bar again.
     fn prime(&self) {
         self.refresh_app();
         self.refresh_volume();
@@ -727,12 +727,12 @@ impl Bar {
             if self.text_fade.get().is_none() {
                 frame::stop(self.hwnd);
             }
-            // Satu gambar ulang penuh setelah reveal: tak ada item yang menunggu event.
+            // One full redraw after the reveal: no item waits for an event.
             self.draw();
         }
     }
 
-    /// Satu frame peralihan warna teks; selesai = berhenti menerima frame (kecuali reveal berjalan).
+    /// One frame of the text color transition; when done, stop receiving frames (unless a reveal is running).
     fn fade_tick(&self) {
         let Some((t0, _)) = self.text_fade.get() else {
             return;
@@ -746,7 +746,7 @@ impl Bar {
         self.draw();
     }
 
-    /// Warna teks yang digambar: selama peralihan, campuran warna asal -> tujuan (ease-out).
+    /// Text color to draw: during a transition, a mix from source to target color (ease-out).
     fn fading_text(&self, to: (crate::config::Rgb, f32)) -> (crate::config::Rgb, f32) {
         let Some((t0, from)) = self.text_fade.get() else {
             return to;
@@ -764,7 +764,7 @@ impl Bar {
         )
     }
 
-    /// Selaraskan mode sembunyi (auto_hide / hide_on_maximized) dengan AppBar dan EdgeTrigger.
+    /// Syncs hidden mode (auto_hide / hide_on_maximized) with the AppBar and EdgeTrigger.
     fn sync_visibility(&self) {
         let (auto_hide, hide_max) = {
             let c = self.config.borrow();
@@ -776,7 +776,7 @@ impl Bar {
             return;
         }
         if want_hide {
-            // Jangan menyembunyikan selagi menu/panel/drag terbuka.
+            // Do not hide while a menu, panel, or drag is open.
             if menu::is_open() || menu::panel::is_open() || self.reorder.get().is_some() {
                 return;
             }
@@ -787,9 +787,9 @@ impl Bar {
             self.kill(TIMER_HIDE_POLL);
             self.kill(TIMER_HIDE);
             self.appbar.remove();
-            // Tetap terdaftar tanpa memesan ruang, supaya pemberitahuan fullscreen masih datang.
+            // Stays registered without reserving space, so fullscreen notifications still arrive.
             self.appbar.register(WM_APPBAR);
-            // SAFETY: hwnd milik kita.
+            // SAFETY: the hwnd is ours.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -808,7 +808,7 @@ impl Bar {
             }
             self.appbar.register(WM_APPBAR);
             self.place("show");
-            // SAFETY: hwnd milik kita.
+            // SAFETY: the hwnd is ours.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
@@ -818,7 +818,7 @@ impl Bar {
         self.sync_suppress();
     }
 
-    /// Tampilkan bar sementara saat kursor diam 120 ms di tepi atas (tanpa reservasi AppBar).
+    /// Shows the bar temporarily when the cursor rests 120 ms at the top edge (no AppBar reservation).
     fn reveal_now(&self) {
         self.kill(TIMER_REVEAL);
         if !self.hidden_mode.get() || self.revealed.get() {
@@ -830,7 +830,7 @@ impl Bar {
             edge.hide();
         }
         self.place("reveal");
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             SetTimer(Some(self.hwnd), TIMER_HIDE_POLL, 100, None);
@@ -841,7 +841,7 @@ impl Bar {
         self.sync_suppress();
     }
 
-    /// Cek apakah kursor sudah pergi di bawah bar + 12 pt (hanya berjalan saat bar tampil sementara).
+    /// Checks whether the cursor has gone below the bar + 12 pt (runs only while temporarily shown).
     fn poll_hide(&self) {
         if !self.hidden_mode.get() || !self.revealed.get() {
             self.kill(TIMER_HIDE_POLL);
@@ -856,13 +856,13 @@ impl Bar {
         let mut cur = POINT::default();
         let outside = !busy
             && self.bar_rect().is_some_and(|r| {
-                // SAFETY: struct keluaran lokal.
+                // SAFETY: local output struct.
                 unsafe { GetCursorPos(&mut cur) }.is_ok()
                     && cur.y > r.bottom + (12.0 * self.scale()).round() as i32
             });
         if outside {
             if !self.hide_pending.replace(true) {
-                // SAFETY: timer pada jendela sendiri.
+                // SAFETY: timer on our own window.
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_HIDE, HIDE_MS, None);
                 }
@@ -883,7 +883,7 @@ impl Bar {
         }
         self.revealed.set(false);
         self.kill(TIMER_HIDE_POLL);
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
@@ -895,12 +895,12 @@ impl Bar {
         self.sync_suppress();
     }
 
-    /// Selaraskan bar sekunder dengan monitor yang terpasang saat ini.
+    /// Syncs the secondary bars with the currently attached monitors.
     fn sync_monitors(&self) {
         if self.startup.get() {
-            return; // bar sekunder dibuat setelah sapaan selesai
+            return; // secondary bars are created after the greeting finishes
         }
-        // Bersarang (pesan tampilan/AppBar saat SHAppBarMessage menunggu): jalankan ulang sesudahnya.
+        // Re-entrant (display/AppBar message while SHAppBarMessage waits): run again afterwards.
         if self.monitors_busy.replace(true) {
             self.monitors_again.set(true);
             return;
@@ -916,7 +916,7 @@ impl Bar {
         self.sync_corners();
     }
 
-    /// Samakan jendela sudut layar dengan config dan monitor, lalu terapkan status fullscreen.
+    /// Matches the screen corner windows to config and monitors, then applies the fullscreen state.
     fn sync_corners(&self) {
         let cfg = self.config.borrow().corners;
         let monitors = if cfg.enabled {
@@ -931,8 +931,8 @@ impl Bar {
         self.raise_corners();
     }
 
-    /// Sudut per monitor: lacak aplikasi fullscreen di monitor itu (aturan sama dengan bar sekunder)
-    /// dan sembunyikan sudutnya bila `[corners] fullscreen = "hide"`. Monitor lain tidak terpengaruh.
+    /// Corners per monitor: track the fullscreen app on that monitor (same rule as the secondary bar)
+    /// and hide its corners if `[corners] fullscreen = "hide"`. Other monitors are unaffected.
     fn sync_corner_fullscreen(&self) {
         let tracked = match self.corners.try_borrow() {
             Ok(c) if !c.is_empty() => c.tracked(),
@@ -968,8 +968,8 @@ impl Bar {
         self.watch_corner_windows(&watched);
     }
 
-    /// Pasang langganan hanya untuk jendela di `windows`, lepas sisanya. Tanpa jendela fullscreen
-    /// tidak ada langganan sama sekali.
+    /// Subscribes only for the windows in `windows`, drops the rest. Without fullscreen windows there
+    /// are no subscriptions at all.
     fn watch_corner_windows(&self, windows: &[HWND]) {
         let Ok(mut watch) = self.corner_watch.try_borrow_mut() else {
             return;
@@ -982,7 +982,7 @@ impl Bar {
         }
     }
 
-    /// Sudut kembali ke puncak lapisan topmost (setelah bar/taskbar naik).
+    /// Corners go back to the top of the topmost layer (after the bar or taskbar rises).
     fn raise_corners(&self) {
         if let Ok(c) = self.corners.try_borrow() {
             c.raise();
@@ -1019,16 +1019,16 @@ impl Bar {
                 {
                     let mut sec = sec;
                     if self.reveal_start.get().is_some() {
-                        // Isi transparan sampai `reveal_tick` menaikkannya bersama bar utama.
+                        // Contents stay transparent until `reveal_tick` raises them along with the main bar.
                         sec.reveal(&self.gpu, 0.0, 0.0);
                     }
                     guard.push(sec);
                 }
             }
         }
-        // `place` memanggil SHAppBarMessage, yang memproses pesan kiriman explorer (WM_APPBAR, daya, tampilan)
-        // selagi menunggu: daftar dikeluarkan dari RefCell dan `view`/`order`/`fonts` tidak dipinjam
-        // selama itu, supaya handler bersarang tidak menabrak pinjaman ("RefCell already borrowed").
+        // `place` calls SHAppBarMessage, which handles posted Explorer messages (WM_APPBAR, power, display)
+        // while waiting: the list is taken out of the RefCell and `view`/`order`/`fonts` are not borrowed
+        // during that time, so nested handlers do not hit a borrow ("RefCell already borrowed").
         let mut list = std::mem::take(&mut *guard);
         drop(guard);
         let look = self.look.get();
@@ -1054,7 +1054,8 @@ impl Bar {
             }
         }
         let mut cell = self.secondaries.borrow_mut();
-        // Pemanggilan bersarang sudah dicegah (`monitors_busy`), jadi isi sel kosong; bila tidak, yang lama dipakai.
+        // Re-entrant calls are already blocked (`monitors_busy`), so the cell is empty; otherwise the old one
+        // is used.
         if cell.is_empty() {
             *cell = list;
         }
@@ -1078,7 +1079,7 @@ impl Bar {
         if want {
             self.stats_sampler.borrow_mut().reset();
             self.tick_stats();
-            // SAFETY: timer 1 Hz pada jendela sendiri (hanya saat stats aktif & bar terlihat).
+            // SAFETY: 1 Hz timer on our own window (only while stats are on and the bar is visible).
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_STATS, 1000, None);
             }
@@ -1109,7 +1110,7 @@ impl Bar {
         self.weather_running.set(want);
         if want {
             self.fetch_weather();
-            // SAFETY: timer 15 menit pada jendela sendiri (hanya saat weather=true).
+            // SAFETY: 15 minute timer on our own window (only when weather=true).
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_WEATHER, WEATHER_MS, None);
             }
@@ -1157,7 +1158,7 @@ impl Bar {
             self.sync_weather_timer();
             return;
         }
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         let now_ms = unsafe { GetTickCount64() };
         let snap = self
             .stats_sampler
@@ -1168,7 +1169,7 @@ impl Bar {
 
     fn draw(&self) {
         let mut rect = RECT::default();
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         if unsafe { GetClientRect(self.hwnd, &mut rect) }.is_err()
             || rect.right <= 0
             || rect.bottom <= 0
@@ -1213,7 +1214,7 @@ impl Bar {
             scale,
             clock_in_notch: config.pill.clock_in_notch(),
         };
-        // Permukaan bisa hilang (update driver, sleep): buat ulang sekali.
+        // The surface can be lost (driver update, sleep): recreate it once.
         for _ in 0..2 {
             if slot.is_none() {
                 *slot = Canvas::new(&self.gpu, self.hwnd).ok();
@@ -1235,16 +1236,16 @@ impl Bar {
         }
     }
 
-    /// Ubah yang ditampilkan; gambar ulang hanya kalau ada yang berbeda.
-    /// Bila `view` sedang dipinjam (pesan kiriman masuk bersarang, mis. selama `SHAppBarMessage`), edit
-    /// ditunda dan diterapkan lewat `WM_VIEW_DEFERRED`, tidak panic.
+    /// Changes what is displayed; redraws only if something differs.
+    /// If `view` is borrowed (a posted message arrived nested, e.g. during `SHAppBarMessage`), the edit
+    /// is deferred and applied via `WM_VIEW_DEFERRED` instead of panicking.
     fn change(&self, edit: impl FnOnce(&mut View) + 'static) {
         match self.view_edits.apply(&self.view, Box::new(edit)) {
             crate::reentry::Applied::Changed => self.draw(),
             crate::reentry::Applied::Unchanged => {}
             crate::reentry::Applied::Deferred => {
                 if !self.view_posted.replace(true) {
-                    // SAFETY: pesan ke jendela sendiri.
+                    // SAFETY: message to our own window.
                     unsafe {
                         let _ =
                             PostMessageW(Some(self.hwnd), WM_VIEW_DEFERRED, WPARAM(0), LPARAM(0));
@@ -1267,7 +1268,7 @@ impl Bar {
             apps.update_or_desktop();
             (apps.name.clone(), apps.window, apps.exe(), apps.shell)
         };
-        // Judul tidak berganti selagi menu terbuka (zona sorot menu masih memakai yang lama).
+        // The titles do not change while a menu is open (the menu hover zones still use the old ones).
         if !menu::is_open() && self.pending_real.get().is_none() {
             let menus = if self.config.borrow().items.app_menus && !name.is_empty() {
                 appmenu::detect(window, &exe, shell)
@@ -1316,10 +1317,10 @@ impl Bar {
         }
     }
 
-    /// Perbarui jam lalu jadwalkan tepat di pergantian menit/detik berikutnya.
+    /// Updates the clock, then schedules exactly at the next minute or second change.
     fn tick_clock(&self) {
-        // Matikan otomatis Focus berbatas waktu tanpa timer tambahan.
-        // SAFETY: tanpa prasyarat.
+        // Turns off a time-limited Focus without an extra timer.
+        // SAFETY: no preconditions.
         let now_tick = unsafe { GetTickCount64() };
         if self.focus_state.get().expired(now_tick) {
             self.sync_focus(panels::FocusState::default());
@@ -1337,15 +1338,15 @@ impl Bar {
             v.date = date;
         });
         let delay = clock::until_next(&clock::now().0, clock::shows_seconds(&pattern));
-        // SAFETY: timer pada jendela sendiri; id yang sama menggantikan jadwal lama.
+        // SAFETY: timer on our own window; the same id replaces the old schedule.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_CLOCK, delay, None);
         }
     }
 
-    /// Bangun dari tidur: semua bisa sudah berubah.
-    /// Sesi terkunci/terputus atau layar mati/menyala: jeda atau lanjutkan timer, frame clock dan
-    /// animasi pill; saat lanjut, gambar ulang penuh sekali.
+    /// Waking from sleep: anything may have changed.
+    /// Session locked/disconnected or display off/on: pause or resume timers, the frame clock, and the
+    /// pill animation; on resume, redraw fully once.
     fn activity_changed(&self) {
         let paused = crate::activity::paused();
         frame::set_paused(paused);
@@ -1364,7 +1365,7 @@ impl Bar {
         self.refresh_app();
         self.tick_clock();
         self.place("resume");
-        // Slideshow/Spotlight bisa mengganti wallpaper selama tidur. Masih terkunci: ditunda.
+        // Slideshow/Spotlight can change the wallpaper during sleep. Still locked: deferred.
         self.sample_wallpaper_after(1500);
     }
 
@@ -1378,19 +1379,19 @@ impl Bar {
                 *self.config.borrow_mut() = config;
                 self.apply();
                 if style_changed {
-                    // Look, skala, dan font panel/About ditetapkan saat dibuka: tutup, jangan bangun ulang.
+                    // Panel and About look, scale, and fonts are set when opened: close them, do not rebuild.
                     menu::panel::close();
                     crate::about::close();
                 }
                 pill::reconfigure(self.pill.get(), &self.config.borrow());
-                // Perubahan dari luar Settings (mis. tombol lirik) ikut tampil di jendela Settings.
+                // Changes made outside Settings (e.g. the lyrics button) also show in the Settings window.
                 crate::settings::sync_config();
             }
             Err(e) => error_box(&e),
         }
     }
 
-    /// Posisi kursor dalam piksel logis dari lparam pesan mouse (koordinat klien).
+    /// Cursor position in logical pixels from a mouse message's lparam (client coordinates).
     fn client_x(&self, lparam: LPARAM) -> f32 {
         (lparam.0 & 0xFFFF) as i16 as f32 / self.scale()
     }
@@ -1401,7 +1402,7 @@ impl Bar {
 
     fn button_down(&self, x: f32) {
         self.anchor_hwnd.set(self.hwnd);
-        // Judul menu asli yang belum siap dibatalkan oleh klik berikutnya.
+        // A native menu title that is not ready yet is cancelled by the next click.
         if self.pending_real.take().is_some() && !menu::is_open() {
             self.open.set(None);
             self.draw();
@@ -1415,14 +1416,14 @@ impl Bar {
             }
         }
         let Some(item) = item else { return };
-        // Ctrl+drag pada item status yang bisa dipindah: ubah urutan (atau seret keluar untuk sembunyikan).
-        // SAFETY: tanpa prasyarat.
+        // Ctrl+drag on a movable status item: reorder (or drag out to hide).
+        // SAFETY: no preconditions.
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         if ctrl && layout::is_movable(item) {
             menu::close();
             menu::panel::close();
             self.reorder.set(Some((item, false)));
-            // SAFETY: hwnd milik kita.
+            // SAFETY: the hwnd is ours.
             unsafe {
                 SetCapture(self.hwnd);
             }
@@ -1445,8 +1446,8 @@ impl Bar {
 
     fn mouse_move(&self, lparam: LPARAM) {
         let Some((drag_item, prev_rem)) = self.reorder.get() else {
-            // Kursor mendekati jam: muat logo notifikasi lebih awal (sekali, murah) agar
-            // Pusat Notifikasi tidak menunggu ikon saat dibuka. Tidak dijalankan saat startup.
+            // Cursor approaching the clock: load notification logos early (once, cheap) so that
+            // Notification Center does not wait for icons when opening. Not run at startup.
             if self.hit(self.client_x(lparam)) == Some(Item::Clock) {
                 crate::pill::notices::want_logos();
             }
@@ -1477,7 +1478,7 @@ impl Bar {
         let Some((item, removing)) = self.reorder.take() else {
             return;
         };
-        // SAFETY: melepas capture milik kita.
+        // SAFETY: releases our own capture.
         unsafe {
             if GetCapture() == self.hwnd {
                 let _ = ReleaseCapture();
@@ -1516,7 +1517,7 @@ impl Bar {
         }
     }
 
-    /// Klik di bar sekunder: tambatkan menu/panel pada monitor bar sekunder tersebut.
+    /// Click on a secondary bar: anchor menus and panels to that bar's monitor.
     fn sec_down(&self, sec_hwnd: HWND, x_px: i32) {
         let item = {
             let secs = self.secondaries.borrow();
@@ -1569,7 +1570,7 @@ impl Bar {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
             y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
         };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         let item = if unsafe { ScreenToClient(sec_hwnd, &mut p) }.as_bool() {
             let secs = self.secondaries.borrow();
             secs.iter()
@@ -1623,14 +1624,14 @@ impl Bar {
         }
     }
 
-    /// Klik kanan di bar: Baterai buka pengaturan daya, Volume buka menu cepat (Mute/Settings/Mixer),
-    /// selainnya buka menu logo.
+    /// Right-click on the bar: Battery opens power settings, Volume opens a quick menu (Mute/Settings/Mixer),
+    /// anything else opens the logo menu.
     fn context_menu(&self, lparam: LPARAM) {
         let mut p = POINT {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
             y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
         };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         let item = if unsafe { ScreenToClient(self.hwnd, &mut p) }.as_bool() {
             self.hit(p.x as f32 / self.scale())
         } else {
@@ -1683,7 +1684,7 @@ impl Bar {
 
     fn bar_rect(&self) -> Option<RECT> {
         let mut window = RECT::default();
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe { GetWindowRect(self.hwnd, &mut window) }
             .ok()
             .map(|_| window)
@@ -1700,13 +1701,13 @@ impl Bar {
         }
     }
 
-    /// Bangun dan tampilkan menu item (atau ganti menu yang sedang terbuka).
+    /// Builds and shows the item's menu (or replaces the open menu).
     fn open_menu(&self, item: Item, keyboard: bool) {
         menu::panel::close();
         self.pending_real.set(None);
         if !menu::is_open() {
-            // Pemberitahuan ganti jendela bisa terlewat; pastikan lagi tepat saat diklik (bar
-            // tidak pernah mengambil fokus). Kalau ternyata berganti, judul lama sudah basi.
+            // A window change notification can be missed; check again right at the click (the bar
+            // never takes focus). If it did change, the old titles are stale.
             if self.apps.borrow_mut().update() {
                 self.refresh_app();
                 if matches!(item, Item::Title(_)) {
@@ -1749,8 +1750,8 @@ impl Bar {
         }
     }
 
-    /// Isi judul menu aplikasi ke-`i`. Menu asli disiapkan dulu di thread lain (None di sini;
-    /// menu dibuka saat WM_MENU_READY datang).
+    /// Contents of app menu title number `i`. A native menu is first prepared on another thread (None here;
+    /// the menu opens when WM_MENU_READY arrives).
     fn title_menu(&self, b: &mut Builder, t: &Target, i: u8, keyboard: bool) -> Option<menu::Menu> {
         let menus = self.app_menus.borrow();
         match menus.source {
@@ -1772,7 +1773,7 @@ impl Bar {
                             ri,
                             Notify::new(self.hwnd, WM_MENU_READY),
                         );
-                        // Judul langsung disorot selama aplikasi menyiapkan isinya.
+                        // The title is highlighted right away while the app prepares its contents.
                         if !menu::is_open() {
                             self.open.set(Some(Item::Title(i)));
                             self.draw();
@@ -1785,7 +1786,7 @@ impl Bar {
         }
     }
 
-    /// Submenu asli siap: bangun dan tampilkan kalau masih yang diminta.
+    /// Native submenu ready: build and show it if it is still the one requested.
     fn real_ready(&self, ri: usize) {
         let Some((i, wanted, keyboard)) = self.pending_real.get() else {
             return;
@@ -1806,14 +1807,14 @@ impl Bar {
         self.show(Item::Title(i), m, b, keyboard);
     }
 
-    /// Rect, skala DPI, dan daftar slot untuk jendela bar asal klik (utama atau sekunder).
+    /// Rect, DPI scale, and slot list of the bar window the click came from (main or secondary).
     fn anchor_geometry(&self) -> Option<(RECT, f32, Vec<Slot>)> {
         let h = self.anchor_hwnd.get();
         if h != self.hwnd {
             let secs = self.secondaries.borrow();
             if let Some(sec) = secs.iter().find(|s| s.hwnd == h) {
                 let mut r = RECT::default();
-                // SAFETY: hwnd milik kita.
+                // SAFETY: the hwnd is ours.
                 if unsafe { GetWindowRect(sec.hwnd, &mut r) }.is_ok() {
                     return Some((r, sec.scale(), sec.slots.clone()));
                 }
@@ -1880,14 +1881,14 @@ impl Bar {
         self.draw();
     }
 
-    /// Buka panel status (Baterai, Suara).
+    /// Opens a status panel (Battery, Sound).
     fn open_panel(&self, item: Item) {
         menu::close();
         let Some((bar, scale, slots)) = self.anchor_geometry() else {
             return;
         };
-        // Pusat Kontrol dan Notification Center menempel di tepi kanan bar, jadi tidak butuh slot
-        // (jam bisa pindah ke notch: slot Clock tidak ada, NC tetap harus bisa dibuka).
+        // Control Center and Notification Center attach to the right edge of the bar, so they need no slot
+        // (the clock can move to the notch: there is no Clock slot, and NC must still open).
         let slot = slots.iter().find(|s| s.item == item);
         if slot.is_none() && !matches!(item, Item::Control | Item::Clock) {
             return;
@@ -2013,7 +2014,7 @@ impl Bar {
                     None,
                     Box::new(move |ev| {
                         let (st, _) = clock::now();
-                        // SAFETY: tanpa prasyarat.
+                        // SAFETY: no preconditions.
                         let tick = unsafe { GetTickCount64() };
                         state.borrow_mut().handle(ev, st.hour, st.minute, tick)
                     }),
@@ -2140,9 +2141,9 @@ impl Bar {
         }
     }
 
-    /// Menu ditutup (`id` 0 = tanpa pilihan).
+    /// Menu closed (`id` 0 = nothing picked).
     fn menu_done(&self, id: usize) {
-        // Pesan basi: menu baru sudah terbuka lagi.
+        // Stale message: a new menu is already open.
         if menu::is_open() || menu::panel::is_open() {
             return;
         }
@@ -2156,7 +2157,7 @@ impl Bar {
         }
     }
 
-    /// Kursor menyorot judul lain selagi menu terbuka.
+    /// The cursor hovers another title while a menu is open.
     fn menu_zone(&self, tag: usize) {
         let item = self
             .slots
@@ -2164,16 +2165,16 @@ impl Bar {
             .iter()
             .map(|s| s.item)
             .find(|&i| tag_of(i) == Some(tag));
-        // Pinjaman `slots` sudah lepas: open_menu menggambar ulang bar.
+        // The `slots` borrow is released: open_menu redraws the bar.
         if let Some(item) = item {
             self.open_menu(item, false);
         }
     }
 
-    /// Klik di bar selagi menu terbuka (menu memegang mouse).
+    /// Click on the bar while a menu is open (the menu holds the mouse).
     fn menu_bar_click(&self, x: i32, y: i32) {
         let mut p = POINT { x, y };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         if !unsafe { ScreenToClient(self.hwnd, &mut p) }.as_bool() {
             return;
         }
@@ -2184,13 +2185,13 @@ impl Bar {
             Some(item) if has_menu(item) => self.open_menu(item, false),
             other => {
                 menu::close();
-                // Tombol dilepas di bar setelah capture menu lepas: aksinya di button_up.
+                // Button released on the bar after the menu capture is gone: its action is in button_up.
                 self.pressed.set(other);
             }
         }
     }
 
-    /// Panah kiri/kanan di menu utama: judul sebelah (berputar).
+    /// Left/right arrow in the top-level menu: the neighboring title (wraps around).
     fn menu_travel(&self, right: bool) {
         let items: Vec<Item> = self
             .slots
@@ -2199,7 +2200,7 @@ impl Bar {
             .map(|s| s.item)
             .filter(|&i| layout::switchable(i))
             .collect();
-        // Judul asli yang masih disiapkan dihitung sebagai yang terbuka (panah cepat berturut).
+        // A native title still being prepared counts as the open one (rapid repeated arrows).
         let current = self
             .pending_real
             .get()
@@ -2221,13 +2222,13 @@ impl Bar {
     }
 
     fn prune_hidden(&self) {
-        // SAFETY: hanya membaca keadaan jendela.
+        // SAFETY: only reads window state.
         self.hidden
             .borrow_mut()
             .retain(|&h| unsafe { IsWindow(Some(h)).as_bool() && IsIconic(h).as_bool() });
     }
 
-    /// Jalankan aksi menu (menu sudah tertutup, aplikasi sasaran sudah diminta kembali ke depan).
+    /// Runs the menu action (the menu is closed, the target app already asked back to the foreground).
     fn run(&self, action: Action) {
         let t = self.target.borrow().clone();
         match action {
@@ -2249,26 +2250,26 @@ impl Bar {
             Action::Reload => self.reload(),
             Action::Autostart => {
                 if let Err(e) = crate::autostart::set(!crate::autostart::enabled()) {
-                    // Di thread lain: kotak modal di thread UI memompa pesan saat Bar sedang dipinjam.
+                    // On another thread: a UI thread modal box would pump messages while Bar is borrowed.
                     let msg = e.message();
                     std::thread::spawn(move || error_box(&msg));
                 }
             }
             Action::RestartWictop => {
                 self.restart.set(true);
-                // SAFETY: hwnd milik kita.
+                // SAFETY: the hwnd is ours.
                 unsafe {
                     let _ = DestroyWindow(self.hwnd);
                 }
             }
-            // SAFETY: hwnd milik kita.
+            // SAFETY: the hwnd is ours.
             Action::QuitWictop => unsafe {
                 let _ = DestroyWindow(self.hwnd);
             },
             Action::Layout(l) => {
                 keyboard::switch(t.window, HKL(l as *mut _));
-                // Pergantian layout berjalan asinkron di aplikasi itu.
-                // SAFETY: timer sekali pakai pada jendela sendiri.
+                // The layout switch happens asynchronously in that app.
+                // SAFETY: one-shot timer on our own window.
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_INPUT, 200, None);
                 }
@@ -2311,7 +2312,7 @@ impl Bar {
             Action::QuitApp => {
                 for h in menus::app_windows(&t) {
                     if !is_shell(h) {
-                        // SAFETY: pesan tanpa pointer; aplikasi boleh bertanya "simpan?".
+                        // SAFETY: message without pointers; the app may ask "save?".
                         unsafe {
                             let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
                         }
@@ -2320,13 +2321,13 @@ impl Bar {
             }
             Action::Minimize => syscommand(t.window, SC_MINIMIZE),
             Action::Zoom => {
-                // SAFETY: hanya membaca.
+                // SAFETY: read only.
                 let zoomed = unsafe { IsZoomed(t.window).as_bool() };
                 syscommand(t.window, if zoomed { SC_RESTORE } else { SC_MAXIMIZE });
             }
             Action::BringAllToFront => {
                 let windows = menus::app_windows(&t);
-                // SAFETY: jendela boleh sudah hilang; semua panggilan hanya gagal.
+                // SAFETY: the window may already be gone; every call just fails.
                 unsafe {
                     for &h in windows.iter().rev() {
                         if !IsIconic(h).as_bool() {
@@ -2346,7 +2347,7 @@ impl Bar {
             }
             Action::Activate(h) => {
                 let h = HWND(h as *mut _);
-                // SAFETY: seperti di atas.
+                // SAFETY: same as above.
                 unsafe {
                     if IsIconic(h).as_bool() {
                         let _ = ShowWindow(h, SW_RESTORE);
@@ -2362,13 +2363,13 @@ impl Bar {
                     focus: t.focus,
                     tries: 0,
                 });
-                // SAFETY: timer pada jendela sendiri.
+                // SAFETY: timer on our own window.
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_DELIVER, DELIVER_MS, None);
                 }
             }
             Action::Command(id) => {
-                // SAFETY: pesan tanpa pointer ke jendela pemilik menu.
+                // SAFETY: message without pointers to the menu owner window.
                 unsafe {
                     let _ = PostMessageW(
                         Some(self.menu_window.get()),
@@ -2385,9 +2386,9 @@ impl Bar {
         }
     }
 
-    /// "Hide" = minimalkan (jendela tetap di taskbar; Show All memulihkannya).
+    /// "Hide" = minimize (the window stays on the taskbar; Show All restores it).
     fn hide(&self, h: HWND) {
-        // SAFETY: hanya membaca.
+        // SAFETY: read only.
         if unsafe { IsIconic(h).as_bool() } {
             return;
         }
@@ -2395,9 +2396,9 @@ impl Bar {
         self.hidden.borrow_mut().push(h);
     }
 
-    /// Kirim kombinasi tombol hanya kalau aplikasi sasaran sudah di depan dan tidak ada tombol
-    /// fisik yang masih ditekan (Enter dari menu, pengubah); kalau tidak terjadi dalam ~1 detik,
-    /// dibatalkan (tidak pernah dikirim ke jendela lain).
+    /// Send the key combination only when the target app is in front and no physical key is still
+    /// held (Enter from the menu, modifiers); if that does not happen within ~1 second,
+    /// it is cancelled (never sent to another window).
     fn deliver(&self) {
         let mut slot = self.delivery.borrow_mut();
         let Some(d) = slot.as_mut() else {
@@ -2405,7 +2406,7 @@ impl Bar {
             return;
         };
         d.tries += 1;
-        // SAFETY: hanya membaca keadaan jendela dan tombol.
+        // SAFETY: only reads window and key state.
         let (front, held) = unsafe {
             let fg = GetForegroundWindow();
             let root = GetAncestor(fg, GA_ROOTOWNER);
@@ -2421,7 +2422,7 @@ impl Bar {
             )
         };
         if front && !held {
-            // SAFETY: hanya membaca.
+            // SAFETY: read only.
             let thread = unsafe { GetWindowThreadProcessId(d.focus, None) };
             keys::send(&d.chord, thread);
         } else if d.tries < DELIVER_TRIES {
@@ -2431,15 +2432,15 @@ impl Bar {
         self.kill(TIMER_DELIVER);
     }
 
-    /// ABN_FULLSCREENAPP: "false" diterapkan apa adanya; "true" divalidasi dulu (shell kadang
-    /// melapor palsu untuk jendela di monitor lain), dengan cek ulang singkat untuk balapan.
+    /// ABN_FULLSCREENAPP: "false" is applied as is; "true" is validated first (the shell sometimes
+    /// falsely reports windows on another monitor), with a short recheck for races.
     fn on_abn_fullscreen(&self, on: bool) {
         let own = [self.hwnd, self.pill.get()];
         if !on {
             self.fullscreen_gate.borrow_mut().cancel();
             self.kill(TIMER_FS_PENDING);
-            // Fokus pindah ke monitor lain membuat shell melapor "false" padahal jendela
-            // fullscreen-nya masih menutup monitor utama: abaikan.
+            // Focus moving to another monitor makes the shell report "false" although the fullscreen
+            // window still covers the primary monitor: ignore it.
             let tracked = self.fs_window.get();
             let still = self.fullscreen.get()
                 && tracked.is_some_and(|w| fullscreen::still_fullscreen_now(w, &own));
@@ -2465,11 +2466,11 @@ impl Bar {
         match step {
             fullscreen::Step::Apply => {
                 self.set_fullscreen(true);
-                // Setelah set_fullscreen: ABN(true) berikutnya (jendela baru) mengganti yang lama.
+                // After set_fullscreen: the next ABN(true) (new window) replaces the old one.
                 self.fs_window.set(window);
             }
             fullscreen::Step::Wait(ms) => {
-                // SAFETY: timer pada jendela sendiri.
+                // SAFETY: timer on our own window.
                 unsafe {
                     SetTimer(Some(self.hwnd), TIMER_FS_PENDING, ms, None);
                 }
@@ -2478,7 +2479,7 @@ impl Bar {
         }
     }
 
-    /// Satu jalur masuk/keluar fullscreen: dipakai ABN dan rekonsiliasi.
+    /// The single fullscreen enter/exit path: used by ABN and reconciliation.
     fn set_fullscreen(&self, on: bool) {
         self.fullscreen.set(on);
         let peeked = self.peek.replace(false);
@@ -2492,7 +2493,7 @@ impl Bar {
             self.sample_wallpaper_after(500);
         }
         self.fullscreen_votes.borrow_mut().reset();
-        // SAFETY: jendela milik kita; timer hanya hidup selama fullscreen.
+        // SAFETY: the window is ours; the timer lives only during fullscreen.
         unsafe {
             if on {
                 SetTimer(
@@ -2505,7 +2506,7 @@ impl Bar {
                 self.kill(TIMER_FULLSCREEN);
             }
             pill::fullscreen(self.pill.get(), on);
-            // Saat tersembunyi: pemicu di tepi atas tidak boleh menimpa aplikasi fullscreen.
+            // While hidden: the top edge trigger must not cover the fullscreen app.
             if self.hidden_mode.get() {
                 if on {
                     self.hide_now();
@@ -2531,9 +2532,9 @@ impl Bar {
         }
     }
 
-    /// Cocokkan flag dengan keadaan nyata; hanya aktif saat flag menyala. Melepas flag lewat
-    /// jalur yang sama dengan ABN(false), setelah beberapa bacaan negatif berturut-turut.
-    /// Arah masuk (flag mati) hanya lewat `enter_fullscreen_on_foreground` dan gerbang ABN(true).
+    /// Matches the flag to the real state; active only while the flag is on. Releases the flag through the
+    /// same path as ABN(false), after several consecutive negative reads.
+    /// Entering (flag off) goes only through `enter_fullscreen_on_foreground` and the ABN(true) gate.
     fn reconcile_fullscreen(&self) {
         if !self.fullscreen.get() {
             return;
@@ -2545,9 +2546,9 @@ impl Bar {
         }
     }
 
-    /// Jendela depan berganti saat flag mati: game yang baru mengambil fokus setelah gerbang
-    /// ABN(true) menyerah tetap harus menyembunyikan notch. Syarat sama dengan gerbang
-    /// (`decide`); diterapkan lewat jalur yang sama dengan `run_gate_step`.
+    /// Foreground window changed while the flag is off: a game that takes focus after the ABN(true) gate
+    /// gave up must still hide the notch. Same conditions as the gate
+    /// (`decide`); applied through the same path as `run_gate_step`.
     fn enter_fullscreen_on_foreground(&self) {
         let own = [self.hwnd, self.pill.get()];
         let enter = fullscreen::enter_on_foreground(
@@ -2557,8 +2558,8 @@ impl Bar {
         );
         match enter {
             fullscreen::Enter::Apply(p) => self.apply_enter(p.window),
-            // Status shell menyusul beberapa puluh ms setelah fokus pindah: cek ulang singkat
-            // lewat gerbang yang sama dengan ABN(true) (tidak pernah menerapkan tanpa konfirmasi).
+            // The shell state lags a few tens of ms behind the focus change: recheck briefly
+            // through the same gate as ABN(true) (never applies without confirmation).
             fullscreen::Enter::Settle(p) => {
                 let step = self.fullscreen_gate.borrow_mut().on_abn_true(false);
                 self.run_gate_step(step, p.window);
@@ -2567,9 +2568,9 @@ impl Bar {
         }
     }
 
-    /// Bar monitor selain utama: turun di bawah aplikasi fullscreen di monitornya sendiri dan naik
-    /// lagi saat selesai. Berdasarkan bacaan nyata (jendela depan menutup monitor itu + status shell),
-    /// bukan pemberitahuan AppBar saja. Tidak menyentuh bar/notch utama.
+    /// Non-primary monitor bars: drop below a fullscreen app on their own monitor and rise
+    /// again when it ends. Based on real reads (foreground window covering that monitor + shell state),
+    /// not just the AppBar notification. Does not touch the main bar or notch.
     fn sync_secondary_fullscreen(&self) {
         let Ok(secs) = self.secondaries.try_borrow() else {
             return;
@@ -2580,8 +2581,8 @@ impl Bar {
         let own = [self.hwnd, self.pill.get()];
         let own_fg = fullscreen::foreground_is_own(&own);
         for sec in secs.iter() {
-            // Jendela yang sudah dilacak tetap menutup selama keadaan nyata mendukung, walau fokus
-            // pindah ke jendela lain (mis. video fullscreen di monitor kedua, klik di monitor utama).
+            // An already tracked window stays covering while the real state supports it, even if focus
+            // moves to another window (e.g. fullscreen video on monitor two, a click on the primary one).
             if let Some(w) = sec.covered_by() {
                 if fullscreen::still_fullscreen_on(w, sec.monitor, &own) {
                     continue;
@@ -2604,9 +2605,9 @@ impl Bar {
         self.fs_window.set(window);
     }
 
-    /// Jaring pengaman untuk event foreground yang tidak datang: syarat masuknya sama persis
-    /// (`decide`), hanya dipicu timer. Murah: satu bacaan jendela depan, dan query shell hanya
-    /// bila jendela depan menutup monitor. Tidak memulai gerbang cek ulang (itu urusan event).
+    /// Safety net for foreground events that never arrive: exactly the same entry conditions
+    /// (`decide`), only triggered by a timer. Cheap: one foreground window read, and a shell query only
+    /// if the foreground window covers the monitor. Does not start the recheck gate (that is for events).
     fn poll_fullscreen_entry(&self) {
         self.sync_secondary_fullscreen();
         self.sync_corner_fullscreen();
@@ -2624,16 +2625,16 @@ impl Bar {
         }
     }
 
-    /// Tombol Windows ditekan saat fullscreen: menu Start/Search di atas game. Bar dan notch
-    /// muncul selama menu itu terbuka dan turun lagi saat fokus kembali ke game. Status
-    /// fullscreen dan jendela yang dilacak tidak disentuh. Task switcher (Alt+Tab/Win+Tab)
-    /// sengaja tidak memunculkan bar. Mode sembunyi otomatis tidak ikut (bar memang disembunyikan).
+    /// Windows key pressed during fullscreen: the Start/Search menu is over the game. Bar and notch
+    /// show while that menu is open and drop again when focus returns to the game. The fullscreen state
+    /// and tracked window are untouched. Task switchers (Alt+Tab/Win+Tab) deliberately do not
+    /// bring up the bar. Auto-hide mode does not take part (the bar is meant to be hidden).
     fn sync_start_peek(&self) {
         if !self.fullscreen.get() || self.hidden_mode.get() {
             return;
         }
         let own = [self.hwnd, self.pill.get()];
-        // Menu/panel wictop yang dibuka dari bar yang sedang muncul: biarkan apa adanya.
+        // A wictop menu or panel opened from the currently shown bar: leave as is.
         if fullscreen::foreground_is_own(&own) {
             return;
         }
@@ -2642,12 +2643,12 @@ impl Bar {
             return;
         }
         self.peek.set(want);
-        // Bar tanpa latar: kaca dipasang sebelum naik dan dilepas setelah turun (lihat `restyle`).
+        // Bar without background: glass goes on before rising and comes off after dropping (see `restyle`).
         let glass = self.clear_backdrop();
         if glass && want {
             self.restyle();
         }
-        // SAFETY: jendela milik kita; urutan z saja, tanpa aktivasi.
+        // SAFETY: the window is ours; z-order only, no activation.
         unsafe {
             let z = if want { HWND_TOPMOST } else { HWND_BOTTOM };
             let _ = SetWindowPos(
@@ -2660,27 +2661,27 @@ impl Bar {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
             );
         }
-        // Setelah z-order: pill ikut naik/turun, lalu animasinya masuk/keluar.
+        // After the z-order change: the pill rises or drops too, then animates in or out.
         pill::fullscreen(self.pill.get(), !want);
         if glass && !want {
             self.restyle();
         }
     }
 
-    /// Bar tanpa latar dengan teks otomatis: hanya saat itu layar di belakang bar dibaca.
+    /// Bar without background and automatic text: only then is the screen behind the bar read.
     fn reads_wallpaper(&self) -> bool {
         let c = self.config.borrow();
         c.appearance.effective_backdrop() == Backdrop::None
             && c.appearance.clear_text == crate::config::ClearText::Auto
     }
 
-    /// Sakelar latar: dipakai Start di atas fullscreen (kaca), apa pun pilihan warna teks.
+    /// Background switch: used by Start over fullscreen (glass), whatever the text color choice.
     fn clear_backdrop(&self) -> bool {
         self.config.borrow().appearance.effective_backdrop() == Backdrop::None
     }
 
-    /// Mulai rangkaian pembacaan warna di belakang bar setelah `delay_ms` (hanya bar tanpa latar).
-    /// Rangkaian yang sedang berjalan diulang dari awal.
+    /// Starts a series of color reads behind the bar after `delay_ms` (only a bar without background).
+    /// A running series starts over.
     fn sample_wallpaper_after(&self, delay_ms: u32) {
         self.sample_wallpaper(delay_ms, WALL_SAMPLES);
     }
@@ -2692,13 +2693,13 @@ impl Bar {
         self.wall_left.set(samples);
         self.wall_prev.set(None);
         self.wall_fresh.set(samples == WALL_SAMPLES_NEW);
-        // SAFETY: timer sekali pakai pada jendela sendiri.
+        // SAFETY: one-shot timer on our own window.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_WALL, delay_ms.max(1), None);
         }
     }
 
-    /// TIMER_WALL: ambil satu sampel. Fullscreen/terkunci: yang tampil bukan desktop, tunda.
+    /// TIMER_WALL: take one sample. Fullscreen or locked: what shows is not the desktop, defer.
     fn wall_tick(&self) {
         self.kill(TIMER_WALL);
         if self.wall_left.get() == 0 {
@@ -2712,14 +2713,14 @@ impl Bar {
         wallpaper::sample(self.wall_strip(), Notify::new(self.hwnd, WM_WALL_SAMPLE));
     }
 
-    /// Baris teratas monitor utama, tanpa kolom notch dan tanpa ujung kiri/kanan (sudut layar).
+    /// Top row of the primary monitor, without the notch column and the left/right ends (screen corners).
     fn wall_strip(&self) -> wallpaper::Strip {
         let mon = appbar::primary_monitor();
         let edge = (48.0 * self.scale()).round() as i32;
         let mut skip = Vec::new();
         let pill = self.pill.get();
         let mut r = RECT::default();
-        // SAFETY: hanya membaca posisi jendela pill milik kita.
+        // SAFETY: only reads the position of our own pill window.
         if unsafe { IsWindowVisible(pill).as_bool() && GetWindowRect(pill, &mut r).is_ok() } {
             skip.push((r.left, r.right));
         }
@@ -2731,9 +2732,9 @@ impl Bar {
         }
     }
 
-    /// Hasil satu sampel. Belum ada nilai (start): sampel pertama langsung dipakai. Selain itu keputusan
-    /// baru dipakai bila dua sampel berturut-turut sepakat: satu frame wallpaper bergerak tidak
-    /// membalik warna, dan wallpaper baru yang tampil di tengah rangkaian tetap terbaca.
+    /// Result of one sample. No value yet (start): the first sample is used directly. Otherwise a new
+    /// decision is used only if two consecutive samples agree: one frame of a moving wallpaper does not
+    /// flip the color, and a new wallpaper appearing mid-series is still picked up.
     fn wall_sampled(&self, value: usize) {
         let left = self.wall_left.get();
         if left == 0 {
@@ -2741,7 +2742,7 @@ impl Bar {
         }
         if value == wallpaper::SAMPLE_FAILED {
             self.wall_left.set(0);
-            // Cadangan: luminans file wallpaper (cara lama).
+            // Fallback: luminance of the wallpaper file (the old way).
             if self.wallpaper.get().is_none() {
                 wallpaper::measure(Notify::new(self.hwnd, WM_WALLPAPER));
             }
@@ -2749,8 +2750,8 @@ impl Bar {
         }
         let lum = value as f32 / 1000.0;
         let current = self.wallpaper.get().map(|l| l < wallpaper::DARK_BELOW);
-        // Histeresis hanya untuk gambar yang sama (wallpaper bergerak, bangun, buka kunci); wallpaper
-        // baru dinilai dengan batas apa adanya (terukur: 0.752 tetap putih karena histeresis).
+        // Hysteresis only for the same image (moving wallpaper, wake, unlock); a new wallpaper is judged
+        // with the plain threshold (measured: 0.752 stayed white because of hysteresis).
         let basis = if self.wall_fresh.get() { None } else { current };
         let dark = wallpaper::is_dark(lum, basis);
         let prev = self.wall_prev.replace(Some(dark));
@@ -2765,31 +2766,31 @@ impl Bar {
             self.set_wallpaper(l);
         }
         if left > 1 {
-            // Sampel yang menyarankan perubahan dikonfirmasi cepat (terukur: gambar baru muncul
-            // ±400 ms setelah pengumuman), sisanya berjarak normal.
+            // A sample suggesting a change is confirmed quickly (measured: the new image appears
+            // ±400 ms after the announcement), the rest are spaced normally.
             let gap = if prev.is_none() || (decided.is_none() && Some(dark) != current) {
                 WALL_CONFIRM_MS
             } else {
                 WALL_GAP_MS
             };
-            // SAFETY: timer sekali pakai pada jendela sendiri.
+            // SAFETY: one-shot timer on our own window.
             unsafe {
                 SetTimer(Some(self.hwnd), TIMER_WALL, gap, None);
             }
         }
     }
 
-    /// Simpan luminans di belakang bar; gambar ulang hanya bila keputusan terang/gelap berubah.
+    /// Stores the luminance behind the bar; redraws only if the light/dark decision changes.
     fn set_wallpaper(&self, lum: f32) {
         let before = self.wallpaper.get().map(|l| l < wallpaper::DARK_BELOW);
         self.wallpaper.set(Some(lum));
         if before == Some(lum < wallpaper::DARK_BELOW) {
             return;
         }
-        // Berganti dari keputusan yang sudah tampil: teks beralih halus dari warna yang sedang
-        // digambar (juga bila peralihan sebelumnya belum selesai).
-        // Peralihan dipasang sebelum menggambar, supaya frame pertama masih warna asal (tanpa kilat
-        // warna tujuan sebelum animasi mulai).
+        // Changing from a decision already shown: the text transitions smoothly from the color currently
+        // drawn (also when the previous transition had not finished).
+        // The transition is set up before drawing, so the first frame is still the source color (no flash
+        // of the target color before the animation starts).
         let from = self.fading_text(self.look.get().text);
         let fade = before.is_some() && !self.startup.get() && !crate::motion::reduced();
         if fade {
@@ -2809,7 +2810,7 @@ impl Bar {
         }
     }
 
-    /// Turunkan jendela depan yang puncaknya di balik bar (lihat `clamp::clamp_top`).
+    /// Pushes down a foreground window whose top is behind the bar (see `clamp::clamp_top`).
     fn clamp_foreground(&self) {
         if !self.config.borrow().bar.keep_windows_below
             || self.hidden_mode.get()
@@ -2817,7 +2818,7 @@ impl Bar {
         {
             return;
         }
-        // SAFETY: hanya membaca fakta jendela depan, lalu satu SetWindowPos tanpa ukuran/z/aktivasi.
+        // SAFETY: only reads foreground window facts, then one SetWindowPos without size/z/activation.
         unsafe {
             let h = GetForegroundWindow();
             if h.is_invalid() || h == self.hwnd || h == self.pill.get() {
@@ -2876,7 +2877,7 @@ impl Bar {
     }
 
     fn kill(&self, id: usize) {
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), id);
         }
@@ -2887,7 +2888,7 @@ impl Bar {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
             y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
         };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         if !unsafe { ScreenToClient(self.hwnd, &mut at) }.as_bool()
             || self.hit(at.x as f32 / self.scale()) != Some(Item::Volume)
         {
@@ -2896,7 +2897,7 @@ impl Bar {
         let Some(volume) = &self.volume else { return };
         let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as i32;
         let notches = self.wheel.borrow_mut().add(delta);
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         let fine = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         if notches != 0 {
             volume.step(notches as f32 * volume::step(fine));
@@ -2946,17 +2947,17 @@ impl Bar {
         }
     }
 
-    /// WM_SETTINGCHANGE: tema, kontras tinggi, wallpaper, atau zona waktu/bahasa.
+    /// WM_SETTINGCHANGE: theme, high contrast, wallpaper, or time zone/language.
     fn setting_changed(&self, wparam: WPARAM, lparam: LPARAM) {
         let area = if lparam.0 == 0 {
             String::new()
         } else {
-            // SAFETY: lparam pesan ini (kalau ada) adalah string NUL-terminated.
+            // SAFETY: this message's lparam (if any) is a NUL-terminated string.
             unsafe { PCWSTR(lparam.0 as *const u16).to_string() }.unwrap_or_default()
         };
         let action = SYSTEM_PARAMETERS_INFO_ACTION(wparam.0 as u32);
-        // Pengaturan Windows mengirim SPI_SETDESKWALLPAPER; "Set as background" di Explorer hanya
-        // mengirim wParam 0 + "WindowsThemeElement" (terukur), jadi keduanya memicu pembacaan.
+        // Windows Settings sends SPI_SETDESKWALLPAPER; "Set as background" in Explorer only sends
+        // wParam 0 + "WindowsThemeElement" (measured), so both trigger a read.
         if action == SPI_SETDESKWALLPAPER || area == "WindowsThemeElement" {
             self.sample_wallpaper(WALL_NEW_DELAY_MS, WALL_SAMPLES_NEW);
         }
@@ -2964,12 +2965,12 @@ impl Bar {
             self.restyle();
             self.close_stale_on_theme_change();
         }
-        // Zona waktu, jam, atau bahasa (nama hari/bulan) bisa berubah.
+        // Time zone, time, or language (day and month names) may have changed.
         self.tick_clock();
     }
 
-    /// Tema/warna sistem berubah: panel yang terbuka (kecuali Pusat Kontrol, yang menyegarkan
-    /// dirinya sendiri) dan About masih memakai look lama, jadi ditutup.
+    /// System theme/color changed: open panels (except Control Center, which refreshes itself)
+    /// and About still use the old look, so they are closed.
     fn close_stale_on_theme_change(&self) {
         if close_panel_on_theme_change(menu::panel::open_tag()) {
             menu::panel::close();
@@ -3024,12 +3025,12 @@ impl Bar {
     }
 }
 
-/// Item yang membuka menu dropdown saat diklik.
+/// Items that open a dropdown menu when clicked.
 fn has_menu(item: Item) -> bool {
     matches!(item, Item::Brand | Item::App | Item::Title(_) | Item::Input)
 }
 
-/// Item yang membuka panel status saat diklik.
+/// Items that open a status panel when clicked.
 fn has_panel(item: Item) -> bool {
     matches!(
         item,
@@ -3066,15 +3067,15 @@ fn tag_of(item: Item) -> Option<usize> {
     }
 }
 
-/// Ukuran menu dari config. Bawaan = gaya Classic; Clear dan Frosted memakai ukuran menu konteks
-/// yang lebih ringkas (baris 24, pemisah 11) selama row_height/radius masih bawaan.
+/// Menu metrics from config. Default = Classic style; Clear and Frosted use a more compact context menu
+/// size (row 24, separator 11) as long as row_height/radius are still the defaults.
 fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
     use crate::config::LookStyle;
     let d = Metrics::default();
     let default_row = (m.row_height - d.row).abs() < 0.01;
     let default_radius = (m.radius - d.radius).abs() < 0.01;
     let font = m.font_size.clamp(9.0, 20.0);
-    // (baris, radius kartu, radius sorotan, jarak sorotan, pad atas/bawah, x teks)
+    // (row, card radius, highlight radius, highlight inset, top/bottom pad, text x)
     let (row, radius, highlight_radius, highlight_inset, pad, text_x) = match look {
         LookStyle::Classic => (
             m.row_height.clamp(16.0, 40.0),
@@ -3127,7 +3128,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
         highlight_inset,
         pad,
         text_x,
-        // Gaya Clear: margin kanan teks 14.
+        // Clear look: 14 text right margin.
         right_pad: if look == LookStyle::Clear {
             14.0
         } else {
@@ -3137,7 +3138,7 @@ fn metrics(m: &crate::config::Menu, look: crate::config::LookStyle) -> Metrics {
     }
 }
 
-/// Path file urutan item status (di folder yang sama dengan config.toml, agar komentar config utuh).
+/// Path of the status item order file (same folder as config.toml, so config comments stay intact).
 fn load_order(from_config: &[String]) -> Vec<Item> {
     if !from_config.is_empty() {
         return layout::resolve_order(from_config);
@@ -3155,7 +3156,7 @@ fn load_order(from_config: &[String]) -> Vec<Item> {
     layout::resolve_order(&[])
 }
 
-/// Item yang pernah diseret keluar bar: entri "-nama" di order.txt.
+/// Items once dragged off the bar: "-name" entries in order.txt.
 fn hidden_keys(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| c == ',' || c.is_whitespace())
         .filter_map(|s| s.strip_prefix('-'))
@@ -3201,7 +3202,7 @@ fn save_order(order: &[Item], removed: Option<Item>) {
 }
 
 fn syscommand(h: HWND, command: u32) {
-    // SAFETY: pesan tanpa pointer; ditangani DefWindowProc aplikasi itu.
+    // SAFETY: message without pointers; handled by that app's DefWindowProc.
     unsafe {
         let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0));
     }
@@ -3209,14 +3210,14 @@ fn syscommand(h: HWND, command: u32) {
 
 fn is_shell(h: HWND) -> bool {
     let mut buffer = [0u16; 64];
-    // SAFETY: buffer lokal.
+    // SAFETY: local buffer.
     let n = unsafe { GetClassNameW(h, &mut buffer) }.max(0) as usize;
     let class = String::from_utf16_lossy(&buffer[..n]);
     SHELL_CLASSES.contains(&class.as_str())
 }
 
-/// Tidur dan kunci layar langsung. Mulai ulang, matikan, dan keluar akun lewat alert konfirmasi
-/// kaca (`menu::alert`), atau langsung bila `[power] confirm = false`.
+/// Sleep and lock happen at once. Restart, shut down, and sign out go through a glass confirmation
+/// alert (`menu::alert`), or run directly when `[power] confirm = false`.
 fn power_action(bar: &Bar, p: Power) {
     let kind = match p {
         Power::Sleep => return session::sleep(),
@@ -3246,7 +3247,7 @@ fn power_action(bar: &Bar, p: Power) {
     };
     drop(config);
     if !menu::alert::open(&bar.gpu, req) {
-        // Alert gagal dibuat: cadangan message box bawaan supaya aksi tetap bisa dipakai.
+        // Alert failed to create: fall back to the built-in message box so the action stays usable.
         let text = match kind {
             PowerKind::Restart => "Are you sure you want to restart your computer now?",
             PowerKind::ShutDown => "Are you sure you want to shut down your computer now?",
@@ -3260,7 +3261,7 @@ fn power_action(bar: &Bar, p: Power) {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let default = |w: WPARAM| DefWindowProcW(hwnd, msg, w, lparam);
-    // SAFETY: pointer diisi `run` dan dikosongkan sebelum Box dilepas.
+    // SAFETY: the pointer is set by `run` and cleared before the Box is dropped.
     let Some(bar) = (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Bar).as_ref() else {
         return default(wparam);
     };
@@ -3268,7 +3269,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_APPBAR => {
             match wparam.0 as u32 {
                 ABN_POSCHANGED => bar.place("abn_poschanged"),
-                // Aplikasi fullscreen (game, video): bar mundur, lalu naik lagi.
+                // Fullscreen app (game, video): the bar steps back, then rises again.
                 ABN_FULLSCREENAPP => bar.on_abn_fullscreen(lparam.0 != 0),
                 _ => {}
             }
@@ -3283,8 +3284,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_CORNER_WINDOW => {
-            // Hanya jendela yang memang sedang menyembunyikan sudut (thread yang sama bisa punya
-            // jendela lain, mis. tooltip).
+            // Only a window that is actually hiding corners (the same thread may own other windows,
+            // e.g. tooltips).
             let w = HWND(wparam.0 as *mut _);
             if bar.corner_watch.borrow().iter().any(|(x, _)| *x == w) {
                 bar.sync_corner_fullscreen();
@@ -3299,7 +3300,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.raise_corners();
             bar.sync_start_peek();
             if bar.config.borrow().bar.keep_windows_below {
-                // Setel ulang timer sekali pakai: rentetan event digabung.
+                // Re-arm a one-shot timer: bursts of events are coalesced.
                 SetTimer(Some(hwnd), TIMER_CLAMP, CLAMP_MS, None);
             }
             bar.refresh_app();
@@ -3310,8 +3311,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             pill::volume_changed(bar.pill.get());
             if menu::panel::is_open() {
                 if let Some(sp) = bar.sound_panel.borrow().as_ref() {
-                    // try_: panel bisa sedang memegang keadaan ini (panggilan COM di dalamnya
-                    // boleh memompa pesan); borrow ganda akan mematikan proses.
+                    // try_: the panel may be holding this state (COM calls inside it
+                    // can pump messages); a double borrow would kill the process.
                     if let Ok(mut state) = sp.try_borrow_mut() {
                         state.refresh_volume();
                         menu::panel::update(state.spec());
@@ -3335,8 +3336,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             if menu::panel::is_open() {
                 if let Some(sp) = bar.sound_panel.borrow().as_ref() {
-                    // try_: panel bisa sedang memegang keadaan ini (panggilan COM di dalamnya
-                    // boleh memompa pesan); borrow ganda akan mematikan proses.
+                    // try_: the panel may be holding this state (COM calls inside it
+                    // can pump messages); a double borrow would kill the process.
                     if let Ok(mut state) = sp.try_borrow_mut() {
                         state.refresh_all();
                         menu::panel::update(state.spec());
@@ -3438,9 +3439,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         pill::WM_OPEN_NC => {
-            // Jam di notch diklik: Notification Center di bar utama (sama seperti klik jam bar).
-            // Klik kedua menutup NC. Pill tidak mengaktifkan diri (WS_EX_NOACTIVATE), jadi panel tidak
-            // tertutup sendiri oleh klik itu: cek tag panel yang sedang terbuka.
+            // Clock in the notch clicked: Notification Center on the main bar (like clicking the bar clock).
+            // A second click closes NC. The pill never activates (WS_EX_NOACTIVATE), so the panel does not
+            // close itself from that click: check the tag of the open panel.
             let tag = tag_of(Item::Clock);
             if tag.is_some() && menu::panel::open_tag() == tag {
                 menu::panel::close();
@@ -3469,7 +3470,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_WEATHER_SAVED => {
-            // Hanya bagian weather: tanpa apply()/place()/reconfigure, panel terbuka tak terganggu.
+            // Weather section only: no apply()/place()/reconfigure, open panels are undisturbed.
             if let Ok(fresh) = crate::config::Config::load() {
                 bar.config.borrow_mut().weather = fresh.weather;
             }
@@ -3479,7 +3480,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_CC_SAVED => {
-            // Hanya bagian control_center: tanpa apply()/place()/reconfigure, panel terbuka tak terganggu.
+            // control_center section only: no apply()/place()/reconfigure, open panels are undisturbed.
             if let Ok(fresh) = crate::config::Config::load() {
                 bar.config.borrow_mut().control_center = fresh.control_center;
             }
@@ -3526,9 +3527,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.fade_tick();
             LRESULT(0)
         }
-        // Bar ber-WS_EX_NOACTIVATE tapi DefWindowProc tetap mengaktifkannya saat diklik dan
-        // mengangkatnya di atas pill (akar halo). Mouse tetap sampai; menu/panel memegang capture
-        // sendiri, jadi jalur tutup-saat-klik-luar tidak bergantung pada aktivasi bar.
+        // The bar has WS_EX_NOACTIVATE, but DefWindowProc still activates it on click and
+        // lifts it above the pill (cause of the halo). Mouse input still arrives; menus and panels hold their
+        // own capture, so close-on-outside-click does not depend on bar activation.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             bar.button_down(bar.client_x(lparam));
@@ -3629,12 +3630,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             default(wparam)
         }
         WM_WINDOWPOSCHANGED => {
-            // SAFETY: lparam pesan ini selalu menunjuk WINDOWPOS.
+            // SAFETY: this message's lparam always points to a WINDOWPOS.
             let pos = &*(lparam.0 as *const WINDOWPOS);
             if !pos.flags.contains(SWP_NOZORDER) {
                 let topmost = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
                 pill::follow(bar.pill.get(), topmost);
-                // Menu/panel yang terbuka selalu di atas bar dan pill.
+                // Open menus and panels always stay above the bar and pill.
                 menu::raise();
                 menu::panel::raise();
             }
@@ -3644,7 +3645,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.appbar.window_pos_changed();
             default(wparam)
         }
-        // Mica memudar pada jendela tidak aktif; bar selalu dianggap aktif.
+        // Mica fades on inactive windows; the bar is always treated as active.
         WM_NCACTIVATE => default(WPARAM(1)),
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             menu::close();
@@ -3666,7 +3667,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.draw();
             LRESULT(0)
         }
-        // Logoff/shutdown: proses bisa dimatikan tanpa WM_DESTROY.
+        // Logoff/shutdown: the process may be killed without WM_DESTROY.
         WM_ENDSESSION if wparam.0 != 0 => {
             system::suppress::stop();
             system::trayui::restore_overflow();
@@ -3678,7 +3679,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_DESTROY => {
             menu::close();
             menu::panel::close();
-            // SAFETY: didaftarkan untuk hwnd ini saat dibuat.
+            // SAFETY: registered for this hwnd when it was created.
             let _ = WTSUnRegisterSessionNotification(hwnd);
             bar.kill(TIMER_DELIVER);
             bar.kill(TIMER_STATS);
@@ -3725,8 +3726,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-/// Config baru mengubah look/skala/font panel? (gaya, tema, latar, transparansi, atau menu.)
-/// Panel dan About memakai nilai itu sejak dibuka, jadi perubahan ini menutupnya.
+/// Does the new config change the panel look, scale, or font? (style, theme, background, transparency,
+/// or menu.) Panels and About use those values from when they opened, so these changes close them.
 fn panel_style_changed(old: &Config, new: &Config) -> bool {
     let (a, b) = (&old.appearance, &new.appearance);
     a.look != b.look
@@ -3739,8 +3740,8 @@ fn panel_style_changed(old: &Config, new: &Config) -> bool {
         || old.menu != new.menu
 }
 
-/// Perubahan tema sistem: tutup panel terbuka kecuali Pusat Kontrol (ia memuat ulang temanya
-/// sendiri, dan tile Dark Mode-nya memicu perubahan ini).
+/// System theme change: close open panels except Control Center (it reloads its theme
+/// itself, and its Dark Mode tile triggers this change).
 fn close_panel_on_theme_change(open_tag: Option<usize>) -> bool {
     open_tag.is_some_and(|t| t != TAG_CONTROL_CENTER)
 }
@@ -3792,7 +3793,7 @@ mod place_tests {
         let mut c = Config::default();
         c.menu.font_size += 1.0;
         assert!(panel_style_changed(&base, &c));
-        // Pengaturan bar yang tidak memengaruhi panel tidak menutupnya.
+        // Bar settings that do not affect the panel do not close it.
         let mut c = Config::default();
         c.bar.height += 4;
         assert!(!panel_style_changed(&base, &c));

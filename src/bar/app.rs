@@ -1,7 +1,7 @@
-//! Nama aplikasi aktif. Digerakkan WinEvent (foreground, selesai minimize, uncloak), tanpa polling.
+//! Active app name. Driven by WinEvent (foreground, minimize end, uncloak), no polling.
 //!
-//! Urutan nama: AppUserModelID (properti jendela, lalu proses berpaket) dicari di folder Apps
-//! (nama tampilan aplikasi), lalu FileDescription dari resource versi exe, lalu nama file exe.
+//! Name order: the AppUserModelID (window property, then packaged process) looked up in the Apps folder
+//! (app display name), then FileDescription from the exe version resource, then the exe file name.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -41,7 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::system::from_wide;
 
-/// Jendela shell yang ditampilkan sebagai "Explorer".
+/// Shell windows shown as "Explorer".
 const SHELL_CLASSES: [&str; 5] = [
     "Progman",
     "WorkerW",
@@ -49,7 +49,7 @@ const SHELL_CLASSES: [&str; 5] = [
     "Shell_SecondaryTrayWnd",
     "CabinetWClass",
 ];
-/// Panel sistem sesaat (Start, Search, Quick Settings, ...): nama sebelumnya dipertahankan.
+/// Momentary system panels (Start, Search, Quick Settings, ...): the previous name is kept.
 const TRANSIENT: [&str; 6] = [
     "ShellExperienceHost",
     "StartMenuExperienceHost",
@@ -65,10 +65,10 @@ static MESSAGE: AtomicU32 = AtomicU32::new(0);
 static MOVED: AtomicU32 = AtomicU32::new(0);
 static WINDOW_MOVED: AtomicU32 = AtomicU32::new(0);
 
-/// Langganan WinEvent; dilepas saat di-drop.
+/// WinEvent subscriptions; unhooked on drop.
 pub struct Hooks(Vec<HWINEVENTHOOK>);
 
-/// Kirim `message` ke `hwnd` setiap kali jendela depan mungkin berganti.
+/// Sends `message` to `hwnd` whenever the foreground window may have changed.
 pub fn hook(hwnd: HWND, message: u32) -> Hooks {
     TARGET.store(hwnd.0 as isize, Ordering::Relaxed);
     MESSAGE.store(message, Ordering::Relaxed);
@@ -82,7 +82,7 @@ pub fn hook(hwnd: HWND, message: u32) -> Hooks {
         events
             .iter()
             .map(|&e| {
-                // SAFETY: callback statis, dipanggil di thread ini lewat message loop.
+                // SAFETY: static callback, invoked on this thread through the message loop.
                 unsafe {
                     SetWinEventHook(
                         e,
@@ -103,7 +103,7 @@ pub fn hook(hwnd: HWND, message: u32) -> Hooks {
 impl Drop for Hooks {
     fn drop(&mut self) {
         for h in self.0.drain(..) {
-            // SAFETY: handle dari SetWinEventHook.
+            // SAFETY: handles from SetWinEventHook.
             unsafe {
                 let _ = UnhookWinEvent(h);
             }
@@ -111,12 +111,12 @@ impl Drop for Hooks {
     }
 }
 
-/// Maksimalkan lewat tombol tidak memicu peristiwa di `hook`; pantau perubahan posisi jendela
-/// depan. Sering sekali, jadi hanya dipasang saat `hide_on_maximized` aktif.
+/// Maximizing by button does not fire the events in `hook`; watch position changes of the foreground
+/// window. It fires very often, so it is installed only while `hide_on_maximized` is on.
 pub fn watch_moves(hwnd: HWND, message: u32) -> Hooks {
     TARGET.store(hwnd.0 as isize, Ordering::Relaxed);
     MOVED.store(message, Ordering::Relaxed);
-    // SAFETY: callback statis, dipanggil di thread ini lewat message loop.
+    // SAFETY: static callback, invoked on this thread through the message loop.
     let hook = unsafe {
         SetWinEventHook(
             EVENT_OBJECT_LOCATIONCHANGE,
@@ -131,19 +131,19 @@ pub fn watch_moves(hwnd: HWND, message: u32) -> Hooks {
     Hooks(vec![hook])
 }
 
-/// Pantau perubahan posisi/ukuran satu jendela (mis. keluar dari fullscreen tanpa pindah fokus).
-/// Langganan dibatasi ke proses + thread pemilik jendela itu, jadi hanya peristiwanya yang datang;
-/// `message` dikirim ke `target` dengan `wParam` = jendela yang berubah.
+/// Watches position and size changes of one window (e.g. leaving fullscreen without a focus change).
+/// The subscription is limited to that window's process and thread, so only its events arrive;
+/// `message` is sent to `target` with `wParam` = the changed window.
 pub fn watch_window(target: HWND, message: u32, window: HWND) -> Hooks {
     TARGET.store(target.0 as isize, Ordering::Relaxed);
     WINDOW_MOVED.store(message, Ordering::Relaxed);
     let mut pid = 0;
-    // SAFETY: out-pointer lokal.
+    // SAFETY: local out-pointer.
     let tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
     if tid == 0 {
         return Hooks(Vec::new());
     }
-    // SAFETY: callback statis, dipanggil di thread ini lewat message loop.
+    // SAFETY: static callback, invoked on this thread through the message loop.
     let hook = unsafe {
         SetWinEventHook(
             EVENT_OBJECT_LOCATIONCHANGE,
@@ -171,12 +171,12 @@ unsafe extern "system" fn on_window_moved(
     _: u32,
     _: u32,
 ) {
-    // Kursor/caret/kontrol anak juga memicu peristiwa ini: hanya jendelanya sendiri.
+    // Cursor, caret, and child controls also fire this event: only the window itself counts.
     if object != 0 || child != 0 || hwnd.is_invalid() {
         return;
     }
     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
-    // SAFETY: pesan tanpa pointer (handle jendela sebagai angka).
+    // SAFETY: message without pointers (the window handle as a number).
     unsafe {
         let _ = PostMessageW(
             Some(target),
@@ -196,13 +196,13 @@ unsafe extern "system" fn on_moved(
     _: u32,
     _: u32,
 ) {
-    // Kursor dan kontrol di dalam jendela juga memicu peristiwa ini: hanya jendela depannya.
-    // SAFETY: tanpa prasyarat.
+    // Cursors and controls inside the window also fire this event: only the foreground window counts.
+    // SAFETY: no preconditions.
     if object != 0 || child != 0 || hwnd != unsafe { GetForegroundWindow() } {
         return;
     }
     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
-    // SAFETY: pesan tanpa pointer.
+    // SAFETY: message without pointers.
     unsafe {
         let _ = PostMessageW(
             Some(target),
@@ -222,14 +222,14 @@ unsafe extern "system" fn on_event(
     _: u32,
     _: u32,
 ) {
-    // Uncloak terjadi untuk semua jendela; yang penting hanya jendela depan.
-    // SAFETY: tanpa prasyarat.
+    // Uncloak happens for every window; only the foreground window matters.
+    // SAFETY: no preconditions.
     if object != 0 || (event == EVENT_OBJECT_UNCLOAKED && hwnd != unsafe { GetForegroundWindow() })
     {
         return;
     }
     let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
-    // SAFETY: pesan tanpa pointer.
+    // SAFETY: message without pointers.
     unsafe {
         let _ = PostMessageW(
             Some(target),
@@ -240,7 +240,7 @@ unsafe extern "system" fn on_event(
     }
 }
 
-/// Hasil pengenalan satu jendela.
+/// Result of identifying one window.
 struct Found {
     name: String,
     pid: u32,
@@ -250,29 +250,29 @@ struct Found {
 
 #[derive(Default)]
 pub struct Apps {
-    /// Jendela akar aplikasi yang namanya ditampilkan (sasaran menu aplikasi dan bahasa input).
+    /// Root window of the app whose name is shown (target of app menus and input language).
     pub window: HWND,
-    /// Jendela depan sebenarnya (bisa dialog milik `window`); fokus dikembalikan ke sini.
+    /// The real foreground window (may be a dialog owned by `window`); focus is returned here.
     pub focus: HWND,
     pub name: String,
     pub pid: u32,
-    /// Path exe (kosong untuk shell).
+    /// Exe path (empty for the shell).
     pub path: String,
-    /// Desktop atau jendela Explorer.
+    /// Desktop or an Explorer window.
     pub shell: bool,
-    /// Nama per AppUserModelID atau path exe; None = tidak ditemukan.
+    /// Name per AppUserModelID or exe path; None = not found.
     names: HashMap<String, Option<String>>,
 }
 
 impl Apps {
-    /// Baca ulang jendela depan; true kalau nama atau jendelanya berganti.
+    /// Re-reads the foreground window; true if the name or window changed.
     pub fn update(&mut self) -> bool {
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         let foreground = unsafe { GetForegroundWindow() };
         if foreground.is_invalid() {
             return false;
         }
-        // SAFETY: handle jendela boleh sudah hilang; hasilnya hanya kosong.
+        // SAFETY: the window handle may already be gone; the results are then just empty.
         let root = unsafe { GetAncestor(foreground, GA_ROOTOWNER) };
         let root = if root.is_invalid() { foreground } else { root };
         let Some(found) = self.resolve(root) else {
@@ -288,9 +288,9 @@ impl Apps {
         changed
     }
 
-    /// Saat boot/login belum ada jendela depan yang bisa dikenali (fokus di desktop, jendela milik
-    /// wictop sendiri, panel shell sesaat): jangan biarkan nama kosong, pakai Explorer/desktop
-    /// sebagai nama cadangan supaya nama app dan menu standarnya tetap tampil.
+    /// At boot/login there is no identifiable foreground window yet (focus on the desktop, wictop's own
+    /// window, a momentary shell panel): don't leave the name empty, use Explorer/desktop
+    /// as a fallback so the app name and its default menus still show.
     pub fn ensure_name(&mut self, shell_window: HWND) {
         if self.name.is_empty() {
             self.name = "Explorer".into();
@@ -301,15 +301,15 @@ impl Apps {
         }
     }
 
-    /// `update`, lalu pastikan nama tidak kosong.
+    /// `update`, then make sure the name is not empty.
     pub fn update_or_desktop(&mut self) -> bool {
         let changed = self.update();
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         self.ensure_name(unsafe { GetShellWindow() });
         changed
     }
 
-    /// Nama exe tanpa folder dan ekstensi.
+    /// Exe name without folder and extension.
     pub fn exe(&self) -> String {
         Path::new(&self.path)
             .file_stem()
@@ -317,11 +317,11 @@ impl Apps {
             .unwrap_or_default()
     }
 
-    /// None = abaikan jendela ini dan pertahankan nama sebelumnya.
+    /// None = ignore this window and keep the previous name.
     fn resolve(&mut self, root: HWND) -> Option<Found> {
         let class = class_name(root);
         let pid = process_id(root);
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         if class == MENU_CLASS || pid == 0 || pid == unsafe { GetCurrentProcessId() } {
             return None;
         }
@@ -336,7 +336,7 @@ impl Apps {
         if !shown(root) {
             return None;
         }
-        // UWP: bingkai milik ApplicationFrameHost, isinya CoreWindow milik proses aplikasi.
+        // UWP: the frame belongs to ApplicationFrameHost, its content is a CoreWindow of the app process.
         let pid = if class == "ApplicationFrameWindow" {
             core_window_process(root, pid).unwrap_or(pid)
         } else {
@@ -349,7 +349,7 @@ impl Apps {
             .unwrap_or_default();
         let is = |name: &str| stem.eq_ignore_ascii_case(name);
         if is("explorer") || TRANSIENT.iter().any(|t| is(t)) {
-            return None; // Alt+Tab, panel shell, dll.
+            return None; // Alt+Tab, shell panels, etc.
         }
         let found = |name: String| Found {
             name,
@@ -378,26 +378,26 @@ impl Apps {
 
 fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 128];
-    // SAFETY: buffer lokal.
+    // SAFETY: local buffer.
     let n = unsafe { GetClassNameW(hwnd, &mut buffer) }.max(0) as usize;
     String::from_utf16_lossy(&buffer[..n])
 }
 
 fn process_id(hwnd: HWND) -> u32 {
     let mut pid = 0;
-    // SAFETY: keluaran ke variabel lokal.
+    // SAFETY: output goes to a local variable.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
 }
 
-/// True bila ada jendela aplikasi (bukan shell/wictop) yang dimaksimalkan dan terlihat di `monitor`.
+/// True if some app window (not shell or wictop) is maximized and visible on `monitor`.
 pub(crate) fn has_maximized_on(monitor: RECT) -> bool {
     struct Probe {
         monitor: RECT,
         found: bool,
     }
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        // SAFETY: lparam menunjuk Probe selama enumerasi sinkron.
+        // SAFETY: lparam points to the Probe during a synchronous enumeration.
         let p = unsafe { &mut *(lparam.0 as *mut Probe) };
         if !shown(hwnd) || !unsafe { IsZoomed(hwnd) }.as_bool() {
             return true.into();
@@ -421,18 +421,18 @@ pub(crate) fn has_maximized_on(monitor: RECT) -> bool {
         monitor,
         found: false,
     };
-    // SAFETY: probe hidup selama EnumWindows sinkron.
+    // SAFETY: probe lives for the duration of the synchronous EnumWindows.
     unsafe {
         let _ = EnumWindows(Some(visit), LPARAM(&mut probe as *mut Probe as isize));
     }
     probe.found
 }
 
-/// Terlihat, tidak diminimalkan, berukuran, dan tidak disembunyikan DWM.
+/// Visible, not minimized, has a size, and not cloaked by DWM.
 fn shown(hwnd: HWND) -> bool {
     let mut rect = RECT::default();
     let mut cloaked = 0u32;
-    // SAFETY: keluaran ke variabel lokal dengan ukuran yang benar.
+    // SAFETY: output goes to a local variable of the correct size.
     unsafe {
         IsWindowVisible(hwnd).as_bool()
             && !IsIconic(hwnd).as_bool()
@@ -450,14 +450,14 @@ fn shown(hwnd: HWND) -> bool {
     }
 }
 
-/// Proses pemilik CoreWindow di dalam bingkai UWP (bukan ApplicationFrameHost).
+/// Process owning the CoreWindow inside a UWP frame (not ApplicationFrameHost).
 fn core_window_process(frame: HWND, frame_pid: u32) -> Option<u32> {
     struct Search {
         frame_pid: u32,
         found: u32,
     }
     unsafe extern "system" fn visit(child: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        // SAFETY: lparam menunjuk `Search` milik pemanggil selama enumerasi.
+        // SAFETY: lparam points to the caller's `Search` during enumeration.
         let search = unsafe { &mut *(lparam.0 as *mut Search) };
         let pid = process_id(child);
         if pid != search.frame_pid && class_name(child) == "Windows.UI.Core.CoreWindow" {
@@ -470,7 +470,7 @@ fn core_window_process(frame: HWND, frame_pid: u32) -> Option<u32> {
         frame_pid,
         found: 0,
     };
-    // SAFETY: `search` hidup selama enumerasi yang sinkron.
+    // SAFETY: `search` lives for the duration of the synchronous enumeration.
     unsafe {
         let _ = EnumChildWindows(
             Some(frame),
@@ -481,7 +481,7 @@ fn core_window_process(frame: HWND, frame_pid: u32) -> Option<u32> {
     (search.found != 0).then_some(search.found)
 }
 
-/// Nama tampilan proses dari PID (AppUserModelID -> FileDescription -> nama file exe).
+/// Display name of a process by PID (AppUserModelID -> FileDescription -> exe file name).
 pub(crate) fn name_for_pid(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
@@ -500,7 +500,7 @@ pub(crate) fn name_for_pid(pid: u32) -> Option<String> {
 }
 
 fn process_path(pid: u32) -> Option<String> {
-    // SAFETY: handle ditutup oleh Owned; buffer lokal.
+    // SAFETY: the handle is closed by Owned; local buffer.
     unsafe {
         let process = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
         let mut buffer = [0u16; 1024];
@@ -516,9 +516,9 @@ fn process_path(pid: u32) -> Option<String> {
     }
 }
 
-/// AppUserModelID yang dipasang di jendela (aplikasi UWP, Chrome, Explorer, ...).
+/// AppUserModelID set on the window (UWP apps, Chrome, Explorer, ...).
 fn window_app_id(hwnd: HWND) -> Option<String> {
-    // SAFETY: PROPVARIANT dibersihkan; string dari PropVariantToStringAlloc dibebaskan.
+    // SAFETY: the PROPVARIANT is cleared; the PropVariantToStringAlloc string is freed.
     unsafe {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
         let mut value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
@@ -531,9 +531,9 @@ fn window_app_id(hwnd: HWND) -> Option<String> {
     }
 }
 
-/// AppUserModelID proses berpaket (MSIX/UWP); None untuk exe biasa.
+/// AppUserModelID of a packaged process (MSIX/UWP); None for a plain exe.
 fn process_app_id(pid: u32) -> Option<String> {
-    // SAFETY: handle ditutup oleh Owned; buffer lokal dengan panjang yang dikirim.
+    // SAFETY: the handle is closed by Owned; local buffer with the length passed in.
     unsafe {
         let process = Owned::new(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
         let mut buffer = [0u16; 256];
@@ -545,9 +545,9 @@ fn process_app_id(pid: u32) -> Option<String> {
     }
 }
 
-/// Nama tampilan dari folder Apps (sama seperti di menu Start).
+/// Display name from the Apps folder (same as in the Start menu).
 fn apps_name(id: &str) -> Option<String> {
-    // SAFETY: COM sudah diinisialisasi di thread UI; string hasil dibebaskan.
+    // SAFETY: COM is already initialized on the UI thread; result strings are freed.
     unsafe {
         let item: IShellItem =
             SHCreateItemInKnownFolder(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, &HSTRING::from(id))
@@ -559,19 +559,19 @@ fn apps_name(id: &str) -> Option<String> {
     }
 }
 
-/// FileDescription dari resource versi exe.
+/// FileDescription from the exe version resource.
 fn description(path: &str) -> Option<String> {
     version_string(path, "FileDescription")
 }
 
-/// Versi untuk dialog "About <App>": ProductVersion, lalu FileVersion.
+/// Version for the "About <App>" dialog: ProductVersion, then FileVersion.
 pub fn version(path: &str) -> Option<String> {
     version_string(path, "ProductVersion").or_else(|| version_string(path, "FileVersion"))
 }
 
 fn version_string(path: &str, field: &str) -> Option<String> {
     let path = HSTRING::from(path);
-    // SAFETY: blok versi disalin ke Vec lokal; pointer hasil VerQueryValueW menunjuk ke dalamnya.
+    // SAFETY: the version block is copied into a local Vec; VerQueryValueW result pointers point into it.
     unsafe {
         let size = GetFileVersionInfoSizeW(&path, None);
         if size == 0 {

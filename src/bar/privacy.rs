@@ -1,5 +1,5 @@
-//! Titik privasi kamera/mikrofon: membaca registry CapabilityAccessManager dan menunggu perubahan
-//! lewat RegNotifyChangeKeyValue (tanpa polling, 0% CPU saat diam).
+//! Camera/microphone privacy dot: reads the CapabilityAccessManager registry and waits for changes
+//! via RegNotifyChangeKeyValue (no polling, 0% CPU while idle).
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -22,7 +22,7 @@ const MIC_PATH: PCWSTR = w!(
     r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
 );
 
-/// Hijau (0.20, 0.78, 0.35) untuk kamera; oranye (1.0, 0.58, 0.0) untuk mikrofon saja.
+/// Green (0.20, 0.78, 0.35) for the camera; orange (1.0, 0.58, 0.0) for the microphone only.
 pub const CAMERA_COLOR: Rgb = Rgb(51, 199, 89);
 pub const MIC_COLOR: Rgb = Rgb(255, 148, 0);
 
@@ -72,22 +72,22 @@ impl Privacy {
 
 static STARTED: OnceLock<()> = OnceLock::new();
 
-/// Mulai pengamat registry sekali saja; setiap perubahan dikirim ke `notify` dengan `Privacy::encode`.
+/// Starts the registry watcher once; every change is sent to `notify` as `Privacy::encode`.
 pub fn start(notify: Notify) {
     if STARTED.set(()).is_err() {
         return;
     }
     std::thread::spawn(move || {
-        // SAFETY: handle registry & event dimiliki thread ini selama ia hidup.
+        // SAFETY: the registry handles and events are owned by this thread for as long as it lives.
         unsafe {
-            // [kamera, mikrofon], masing-masing dengan event sendiri.
+            // [camera, microphone], each with its own event.
             let stores = [WEBCAM_PATH, MIC_PATH].map(|path| {
                 let key = open_key(HKEY_CURRENT_USER, path, KEY_READ | KEY_NOTIFY)?;
                 let event = CreateEventW(None, false, false, None).ok()?;
                 Some((Owned::new(key), Owned::new(event)))
             });
-            // Satu pendaftaran per key; didaftarkan lagi HANYA sesudah yang lama menyala, kalau
-            // tidak tiap putaran menumpuk penantian baru (bocor).
+            // One registration per key; register again ONLY after the previous one has fired, otherwise
+            // every loop stacks up another pending wait (a leak).
             let arm = |key: HKEY, event: HANDLE| {
                 let filter = REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME;
                 let _ = RegNotifyChangeKeyValue(key, true, filter, Some(event), true);
@@ -98,7 +98,7 @@ pub fn start(notify: Notify) {
                 return;
             }
             let events: Vec<HANDLE> = waits.iter().map(|w| w.1).collect();
-            // Didaftarkan SEBELUM membaca supaya perubahan di sela baca tidak terlewat.
+            // Registered BEFORE reading so a change during the read is not missed.
             waits.iter().for_each(|&(k, e)| arm(k, e));
             let mut last = None;
             loop {
@@ -112,7 +112,7 @@ pub fn start(notify: Notify) {
                 let Some(&(key, event)) = waits.get(fired) else {
                     break;
                 };
-                // Gabungkan rentetan tulis registry (mis. saat kamera/mikrofon mulai dipakai).
+                // Coalesce bursts of registry writes (e.g. when the camera or mic starts being used).
                 std::thread::sleep(Duration::from_millis(400));
                 arm(key, event);
             }
@@ -132,7 +132,7 @@ unsafe fn open_key(
     Some(out)
 }
 
-/// True bila ada aplikasi (packaged atau NonPackaged) dengan LastUsedTimeStart > 0 && Stop == 0.
+/// True if any app (packaged or NonPackaged) has LastUsedTimeStart > 0 && Stop == 0.
 unsafe fn store_active(root: HKEY) -> bool {
     if any_child_active(root) {
         return true;

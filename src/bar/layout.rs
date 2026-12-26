@@ -1,15 +1,15 @@
-//! Tata letak bar dan hit test. Logika murni, satuan piksel logis.
+//! Bar layout and hit testing. Pure logic, in logical pixels.
 //!
-//! Kiri: logo, nama aplikasi, lalu judul menu aplikasi. Tengah: ruang pill. Kanan (dari kiri ke kanan): bahasa input,
-//! volume, baterai, Wi-Fi, cari, pusat kontrol, jam. Isi kiri dan kanan tidak pernah masuk ke ruang
-//! tengah: nama aplikasi dipotong, judul menu yang tidak muat disembunyikan mulai dari belakang,
-//! item kanan yang tidak muat disembunyikan mulai dari paling kiri.
+//! Left: logo, app name, then app menu titles. Center: room for the pill. Right (left to right): input
+//! language, volume, battery, Wi-Fi, search, Control Center, clock. Left and right content never enters the
+//! center room: the app name is truncated, menu titles that do not fit are hidden from the end,
+//! right items that do not fit are hidden from the leftmost one.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
     Brand,
     App,
-    /// Judul menu aplikasi ke-n.
+    /// The n-th app menu title.
     Title(u8),
     Lyrics,
     StatCpu,
@@ -30,9 +30,9 @@ pub enum Item {
     Clock,
 }
 
-/// Urutan bawaan item status yang bisa dipindah dengan Ctrl+drag.
+/// Default order of the status items that can be moved with Ctrl+drag.
 pub const DEFAULT_ORDER: [Item; 7] = [
-    // Ikon AI tepat di kanan ikon Background Apps (TrayOverflow); order.txt tersimpan tetap menang.
+    // The AI icon sits just right of the Background Apps (TrayOverflow) icon; a saved order.txt still wins.
     Item::Search,
     Item::Focus,
     Item::Input,
@@ -72,8 +72,8 @@ pub fn item_from_key(key: &str) -> Option<Item> {
     }
 }
 
-/// Susun urutan penuh item yang bisa dipindah dari daftar nama config (duplikat dibuang,
-/// item yang tidak disebut tetap ditaruh di belakang sesuai urutan bawaan).
+/// Builds the full order of movable items from the config's name list (duplicates dropped,
+/// items not mentioned still go at the end in default order).
 pub fn resolve_order(names: &[String]) -> Vec<Item> {
     let mut out = Vec::with_capacity(DEFAULT_ORDER.len());
     for name in names {
@@ -91,7 +91,7 @@ pub fn resolve_order(names: &[String]) -> Vec<Item> {
     out
 }
 
-/// Pindahkan `item` ke posisi `target` dalam `order`; true bila urutan berubah.
+/// Moves `item` to the position of `target` in `order`; true if the order changed.
 pub fn reorder_move(order: &mut Vec<Item>, item: Item, target: Item) -> bool {
     if item == target {
         return false;
@@ -108,21 +108,21 @@ pub fn reorder_move(order: &mut Vec<Item>, item: Item, target: Item) -> bool {
 }
 
 pub const BRAND_W: f32 = 41.0;
-/// Padding kiri/kanan nama aplikasi dan judul menu.
+/// Left/right padding of the app name and menu titles.
 pub const APP_PAD: f32 = 11.0;
-/// Sorotan logo, nama aplikasi, dan judul menu melebar sejauh ini ke kiri-kanan.
+/// Highlights for the logo, app name, and menu titles extend this far left and right.
 pub const HIGHLIGHT_EXTRA: f32 = 5.0;
-/// Padding kiri/kanan jam.
+/// Left/right padding of the clock.
 pub const CLOCK_PAD: f32 = 8.0;
-/// Padding kiri/kanan item status lain.
+/// Left/right padding of the other status items.
 pub const STATUS_PAD: f32 = 10.0;
-/// Padding kiri/kanan titik privasi (kecil, duduk di antara Control Center dan jam).
+/// Left/right padding of the privacy dot (small, between Control Center and the clock).
 pub const PRIVACY_PAD: f32 = 5.0;
-/// Padding kiri/kanan sel statistik (celah total 4 pt antarsel).
+/// Left/right padding of the stat cells (4 pt total gap between cells).
 pub const STAT_PAD: f32 = 2.0;
-/// Jarak minimum dari ruang pill.
+/// Minimum distance from the pill room.
 pub const CENTER_GAP: f32 = 8.0;
-/// Nama aplikasi yang lebih sempit dari ini tidak ditampilkan sama sekali.
+/// An app name narrower than this is not shown at all.
 const APP_MIN_TEXT: f32 = 24.0;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -138,7 +138,7 @@ impl Slot {
         self.right - self.left
     }
 
-    /// Lebar isi (tanpa padding).
+    /// Content width (without padding).
     pub fn inner(&self) -> (f32, f32) {
         let pad = match self.item {
             Item::Brand => 0.0,
@@ -154,16 +154,16 @@ impl Slot {
 
 pub struct Request<'a> {
     pub width: f32,
-    /// Lebar pill diam/musik; 0 kalau pill mati.
+    /// Width of the idle/music pill; 0 when the pill is off.
     pub center: f32,
     pub inset_left: f32,
     pub inset_right: f32,
     pub brand: bool,
-    /// Lebar teks nama aplikasi (None = disembunyikan).
+    /// App name text width (None = hidden).
     pub app: Option<f32>,
-    /// Lebar teks judul menu aplikasi.
+    /// App menu title text widths.
     pub titles: &'a [f32],
-    /// Item kanan dari kiri ke kanan dengan lebar isinya.
+    /// Right items from left to right with their content widths.
     pub right: &'a [(Item, f32)],
 }
 
@@ -196,7 +196,7 @@ pub fn arrange(r: &Request) -> Vec<Slot> {
             x += text + 2.0 * APP_PAD;
         }
     }
-    // Judul menu tidak pernah dipotong: yang tidak muat disembunyikan mulai dari belakang.
+    // Menu titles are never truncated: those that do not fit are hidden from the end.
     let widths: Vec<f32> = r.titles.iter().map(|w| w + 2.0 * APP_PAD).collect();
     let shown = super::appmenu::fit(&widths, x, center_left);
     for (i, w) in widths
@@ -244,7 +244,7 @@ pub fn hit(slots: &[Slot], x: f32) -> Option<Item> {
         .map(|s| s.item)
 }
 
-/// Area sorotan: setinggi bar; logo, nama aplikasi, dan judul menu melebar 5 px ke kiri-kanan.
+/// Highlight area: bar height; logo, app name, and menu titles extend 5 px left and right.
 pub fn highlight(slot: &Slot) -> (f32, f32) {
     let extra = match slot.item {
         Item::Brand | Item::App | Item::Title(_) => HIGHLIGHT_EXTRA,
@@ -253,7 +253,7 @@ pub fn highlight(slot: &Slot) -> (f32, f32) {
     (slot.left - extra, slot.right + extra)
 }
 
-/// Item yang bisa dipindah dengan menyorot saat menu terbuka (logo, nama aplikasi, judul menu).
+/// Items that can be switched by hovering while a menu is open (logo, app name, menu titles).
 pub fn switchable(item: Item) -> bool {
     matches!(item, Item::Brand | Item::App | Item::Title(_))
 }
@@ -318,7 +318,7 @@ mod tests {
             (control.item, control.right, control.width()),
             (Item::Control, 1794.0, 36.0)
         );
-        // Berurutan tanpa celah.
+        // Consecutive with no gaps.
         for pair in slots[2..].windows(2) {
             assert_eq!(pair[0].right, pair[1].left);
         }
@@ -382,7 +382,7 @@ mod tests {
             (191.0 + 42.0 + 52.0, 191.0 + 42.0 + 52.0 + 62.0)
         );
         assert_eq!(hit(&slots, 150.0), Some(Item::Title(0)));
-        // Layar sempit: judul terakhir hilang dulu, tidak ada yang masuk ruang pill.
+        // Narrow screen: the last title goes first, nothing enters the pill room.
         let mut r = request(700.0, 80.0, &items);
         r.titles = &titles;
         let slots = arrange(&r);

@@ -1,4 +1,4 @@
-//! Menggambar bar: latar, sorotan, teks, dan ikon. Satuan piksel logis.
+//! Draws the bar: background, highlights, text, and icons. Logical pixel units.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 use std::mem::ManuallyDrop;
@@ -42,7 +42,7 @@ use crate::render::{color, font_family};
 use crate::theme::BarLook;
 use crate::ui_util::{rect, rounded_clamped as rounded};
 
-/// Ukuran huruf ikon dan lebar isi item status.
+/// Icon font size and content width of the status items.
 const ICON_SIZE: f32 = 15.0;
 const SEARCH_SIZE: f32 = 14.0;
 const WIFI_W: f32 = 16.0;
@@ -62,28 +62,28 @@ const INDIGO: Rgb = Rgb(0x5E, 0x5C, 0xE6);
 const RED: Rgb = Rgb(0xFF, 0x45, 0x3A);
 const YELLOW: Rgb = Rgb(0xFF, 0xD6, 0x0A);
 
-/// Yang sedang ditampilkan bar. Gambar ulang hanya kalau nilainya berubah.
+/// What the bar currently shows. Redraw only when the value changes.
 #[derive(Clone, PartialEq, Default)]
 pub struct View {
     pub app: String,
-    /// Judul menu aplikasi (File, Edit, ...).
+    /// App menu titles (File, Edit, ...).
     pub titles: Vec<String>,
     pub input: String,
-    /// None = tidak ada perangkat output.
+    /// None = no output device.
     pub speaker: Option<Speaker>,
     pub battery: Option<Status>,
     pub net: Net,
     pub privacy: Privacy,
     pub stats: stats::Snapshot,
     pub focus_active: bool,
-    /// `(ikon, suhu mis. "29°", warna)` saat `[items] weather = true`.
+    /// `(icon, temperature e.g. "29°", color)` when `[items] weather = true`.
     pub weather: Option<(&'static str, String, Rgb)>,
-    /// Baris lirik aktif di bar saat `[items] lyrics = true`.
+    /// Active lyric line in the bar when `[items] lyrics = true`.
     pub lyric: String,
-    /// Angka kecil di sebelah ikon AI (`[ai] show_in_bar`); None = tidak ditampilkan.
+    /// Small number next to the AI icon (`[ai] show_in_bar`); None = not shown.
     pub ai_bar: Option<String>,
     pub clock: String,
-    /// Hanya tanggal (jam ada di notch).
+    /// Date only (the time is in the notch).
     pub date: String,
 }
 
@@ -102,7 +102,7 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn new(config: &Config) -> Result<Self> {
-        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        // SAFETY: shared DirectWrite factory; the strings live for the duration of the call.
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let text = font_family(&factory, &config.text.font, "Segoe UI");
@@ -149,10 +149,10 @@ impl Fonts {
         }
     }
 
-    /// Lebar teks satu baris, dibulatkan ke atas.
+    /// Single-line text width, rounded up.
     fn measure(&self, text: &str, format: &IDWriteTextFormat) -> f32 {
         let wide: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: buffer hidup selama panggilan.
+        // SAFETY: the buffer lives for the duration of the call.
         unsafe {
             let mut metrics = DWRITE_TEXT_METRICS::default();
             self.factory
@@ -166,7 +166,7 @@ impl Fonts {
 
 const AI_TEXT_GAP: f32 = 4.0;
 
-/// Teks angka di sebelah ikon AI, hanya bila fitur dan opsinya menyala.
+/// Number text next to the AI icon, only when the feature and its option are on.
 fn ai_bar_text<'a>(config: &Config, view: &'a View) -> Option<&'a str> {
     (config.ai.enabled && config.ai.show_in_bar)
         .then_some(view.ai_bar.as_deref())
@@ -177,7 +177,7 @@ fn percent_text(s: &Status) -> String {
     format!("{}%", s.percent)
 }
 
-/// Susun item yang aktif di bar selebar `width` dengan ruang pill `center` di tengah.
+/// Lays out the bar's active items across `width`, with the `center` pill room in the middle.
 pub fn arrange(
     fonts: &Fonts,
     config: &Config,
@@ -189,12 +189,12 @@ pub fn arrange(
 ) -> Vec<Slot> {
     let on = &config.items;
     let mut right = Vec::new();
-    // Baris lirik di kiri item kanan (maks 260 pt).
+    // Lyric line left of the right-hand items (max 260 pt).
     if on.lyrics && !view.lyric.is_empty() {
         let lw = fonts.measure(&view.lyric, &fonts.small).min(260.0);
         right.push((Item::Lyrics, lw));
     }
-    // Sel statistik sistem di kiri item status yang bisa dipindah.
+    // System stat cells left of the movable status items.
     if on.stats_cpu {
         right.push((Item::StatCpu, STAT_W));
     }
@@ -301,20 +301,20 @@ pub struct Frame<'a> {
     pub view: &'a View,
     pub slots: &'a [Slot],
     pub open: Option<Item>,
-    /// Item yang sedang diseret Ctrl+drag; (item, di luar bar = akan dihapus).
+    /// Item being Ctrl+dragged; (item, outside the bar = will be removed).
     pub dragging: Option<(Item, bool)>,
     pub width: f32,
     pub height: f32,
     pub scale: f32,
-    /// Jam ada di notch: item Clock bar hanya menampilkan tanggal.
+    /// The time is in the notch: the bar's Clock item shows only the date.
     pub clock_in_notch: bool,
 }
 
 pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
     let look = f.look;
-    // SAFETY: dipanggil di antara BeginDraw dan EndDraw.
+    // SAFETY: called between BeginDraw and EndDraw.
     unsafe {
-        // Selubung di atas acrylic/Mica, atau warna polos; acrylic sendiri diwarnai accent policy.
+        // Veil over acrylic/Mica, or a plain color; acrylic itself is tinted by the accent policy.
         dc.Clear(Some(&color(look.fill.0, look.fill.1)));
         let brush = dc.CreateSolidColorBrush(&color(look.border.0, look.border.1), None)?;
         if look.border.1 > 0.0 {
@@ -341,7 +341,7 @@ pub fn paint(dc: &ID2D1DeviceContext, fonts: &Fonts, f: &Frame) -> Result<()> {
         if let Some(slot) = f.slots.iter().find(|s| Some(s.item) == f.open) {
             let (left, right) = layout::highlight(slot);
             if look.capsule {
-                // Clear/Frosted: item terbuka mendapat kapsul kaca putih + benang cahaya tepi.
+                // Clear/Frosted: the open item gets a white glass capsule + edge light thread.
                 let h = (f.height - 4.0).max(2.0);
                 let r = h / 2.0;
                 let cap = rect(left + 1.0, 2.0, (right - left - 2.0).max(h), h);
@@ -386,9 +386,8 @@ fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-/// Gambar logo vektor wictop (squircle gelap + pil gradasi sian→biru→ungu + titik putih tengah).
-/// Empat kotak logo Windows (kiri, atas, sisi), dalam pt, dengan semua tepi tepat di kisi piksel
-/// fisik supaya tetap tajam di 100/125/150% dst. Kotak ~6 pt, celah >= 1 piksel fisik.
+/// The four squares of the Windows logo (left, top, side) in pt, with every edge exactly on the physical
+/// pixel grid so it stays sharp at 100/125/150% and so on. Squares ~6 pt, gap >= 1 physical pixel.
 fn windows_logo_rects(cx: f32, cy: f32, scale: f32) -> [(f32, f32, f32); 4] {
     let side = (6.0 * scale).round().max(2.0);
     let gap = scale.round().max(1.0);
@@ -405,7 +404,7 @@ fn windows_logo_rects(cx: f32, cy: f32, scale: f32) -> [(f32, f32, f32); 4] {
     [at(0.0, 0.0), at(1.0, 0.0), at(0.0, 1.0), at(1.0, 1.0)]
 }
 
-/// Sisi kotak logo kustom (pt); sedikit lebih besar dari logo Windows agar gambar terbaca.
+/// Side of the custom logo box (pt); slightly larger than the Windows logo so the image is legible.
 const CUSTOM_LOGO_PT: f32 = 15.0;
 
 pub fn draw_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, size: f32) -> Result<()> {
@@ -415,15 +414,15 @@ pub fn draw_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, size: f32) -> Result
     let pw = size * 0.62;
     let ph = size * 0.22;
     let pill = rect(cx - pw / 2.0, cy - ph / 2.0, pw, ph);
-    // SAFETY: di antara BeginDraw dan EndDraw.
+    // SAFETY: between BeginDraw and EndDraw.
     unsafe {
         let brush = dc.CreateSolidColorBrush(&color(Rgb(34, 37, 46), 1.0), None)?;
         dc.FillRoundedRectangle(&rounded(body, r), &brush);
-        // Garis tepi squircle tipis.
+        // Thin squircle outline.
         brush.SetColor(&color(Rgb(255, 255, 255), 0.16));
         dc.DrawRoundedRectangle(&rounded(body, r), &brush, (size * 0.05).max(0.6), None);
 
-        // Pendar lembut di belakang pil.
+        // Soft glow behind the pill.
         let glow = rect(
             cx - pw / 2.0 - size * 0.05,
             cy - ph / 2.0 - size * 0.05,
@@ -476,7 +475,7 @@ pub fn draw_logo(dc: &ID2D1DeviceContext, cx: f32, cy: f32, size: f32) -> Result
         let grad = dc.CreateLinearGradientBrush(&props, None, &col)?;
         dc.FillRoundedRectangle(&rounded(pill, ph / 2.0), &grad);
 
-        // Titik putih di tengah pil.
+        // White dot in the middle of the pill.
         let dot_r = (ph * 0.22).max(1.0);
         brush.SetColor(&color(Rgb(255, 255, 255), 0.96));
         dc.FillEllipse(
@@ -498,7 +497,7 @@ struct Painter<'a> {
     fonts: &'a Fonts,
     ink: Rgb,
     alpha: f32,
-    /// Warna huruf badge (seolah dilubangi ke latar bar).
+    /// Badge letter color (as if punched through to the bar background).
     knockout: Rgb,
     height: f32,
     scale: f32,
@@ -507,28 +506,28 @@ struct Painter<'a> {
 
 impl Painter<'_> {
     fn paint(&self, c: Rgb, alpha: f32) {
-        // SAFETY: brush milik dc ini.
+        // SAFETY: the brush belongs to this dc.
         unsafe { self.brush.SetColor(&color(c, alpha)) }
     }
 
-    /// Warna depan dengan opasitas relatif terhadap opasitas teks.
+    /// Foreground color with an opacity relative to the text opacity.
     fn fg(&self, relative: f32) {
         self.paint(self.ink, self.alpha * relative);
     }
 
-    /// Bulatkan ke piksel fisik supaya garis 1 px tetap tajam.
+    /// Rounds to physical pixels so 1 px lines stay sharp.
     fn snap(&self, v: f32) -> f32 {
         (v * self.scale).round() / self.scale
     }
 
-    /// Teks satu baris; teks Classic duduk 1 pt di atas tengah bar.
+    /// Single-line text; Classic text sits 1 pt above the bar's center.
     fn text(&self, s: &str, format: &IDWriteTextFormat, left: f32, right: f32) {
         self.draw_text(s, format, left, right, -1.0);
     }
 
-    /// Huruf ikon tepat di tengah.
-    /// Ikon kisi aplikasi (2x2 kotak membulat) untuk dropdown aplikasi latar; digambar langsung
-    /// supaya tidak bergantung pada font ikon dan seukuran ikon status lain (±12 pt).
+    /// Icon glyph exactly centered.
+    /// App grid icon (2x2 rounded squares) for the background apps dropdown; drawn directly
+    /// so it does not depend on the icon font and matches the size of the other status icons (±12 pt).
     fn app_grid(&self, cx: f32, cy: f32) {
         let (side, gap) = (5.0, 2.0);
         let origin = (cx - side - gap / 2.0, cy - side - gap / 2.0);
@@ -536,7 +535,7 @@ impl Painter<'_> {
             for col in 0..2 {
                 let x = origin.0 + col as f32 * (side + gap);
                 let y = origin.1 + row as f32 * (side + gap);
-                // SAFETY: di antara BeginDraw dan EndDraw; brush milik dc ini.
+                // SAFETY: between BeginDraw and EndDraw; the brush belongs to this dc.
                 unsafe {
                     self.dc.FillRoundedRectangle(
                         &D2D1_ROUNDED_RECT {
@@ -568,15 +567,15 @@ impl Painter<'_> {
             right,
             bottom: self.height + lift,
         };
-        // Ikon dipertebal (garis ikon font tipis); teks biasa tidak.
+        // Icons are emboldened (font icon strokes are thin); plain text is not.
         if format.as_raw() == self.fonts.icon.as_raw() {
-            // SAFETY: di antara BeginDraw dan EndDraw.
+            // SAFETY: between BeginDraw and EndDraw.
             unsafe {
                 crate::ui_util::draw_text_bold(self.dc, &wide, format, area, &self.brush, 0.2)
             };
             return;
         }
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide,
@@ -590,7 +589,7 @@ impl Painter<'_> {
     }
 
     fn fill(&self, r: D2D_RECT_F, radius: f32) {
-        // SAFETY: seperti di atas.
+        // SAFETY: same as above.
         unsafe {
             self.dc
                 .FillRoundedRectangle(&rounded(r, radius), &self.brush)
@@ -668,7 +667,7 @@ impl Painter<'_> {
                 Net::Wifi(arcs) => self.fan((left + right) / 2.0, middle, arcs, false)?,
                 Net::Offline => self.fan((left + right) / 2.0, middle, 0, true)?,
             },
-            // Slot lama "Search": ikon robot AI; klik membuka panel "AI Usage".
+            // Former "Search" slot: AI robot icon; a click opens the "AI Usage" panel.
             Item::Search => match ai_bar_text(f.config, view) {
                 Some(text) => {
                     self.ai_robot(left + SEARCH_SIZE / 2.0, middle)?;
@@ -691,7 +690,7 @@ impl Painter<'_> {
                         radiusX: 3.0,
                         radiusY: 3.0,
                     };
-                    // SAFETY: di antara BeginDraw dan EndDraw.
+                    // SAFETY: between BeginDraw and EndDraw.
                     unsafe {
                         self.dc.FillEllipse(&dot, &self.brush);
                     }
@@ -738,18 +737,18 @@ impl Painter<'_> {
             dashStyle: D2D1_DASH_STYLE_SOLID,
             dashOffset: 0.0,
         };
-        // SAFETY: struct lengkap.
+        // SAFETY: complete struct.
         unsafe { self.factory.CreateStrokeStyle(&props, None) }
     }
 
-    /// Logo wictop: squircle gelap dengan pil bercahaya sian-ke-ungu dan titik putih di tengah.
+    /// wictop logo: dark squircle with a cyan-to-purple glowing pill and a white dot in the middle.
     fn brand(&self, cx: f32, cy: f32) -> Result<()> {
         let (cx, cy) = (self.snap(cx), self.snap(cy));
         draw_logo(self.dc, cx, cy, 15.0)
     }
 
-    /// Logo kustom dari berkas gambar (warna asli, aspect fit di kotak logo bawaan). False bila
-    /// tak ada gambar atau bitmap gagal dibuat; pemanggil lalu memakai logo bawaan.
+    /// Custom logo from an image file (original colors, aspect fit in the default logo box). False if
+    /// there is no image or the bitmap failed to create; the caller then uses the built-in logo.
     fn custom_logo(&self, cx: f32, cy: f32) -> bool {
         let Some(img) = super::logo::current() else {
             return false;
@@ -768,7 +767,7 @@ impl Painter<'_> {
         };
         let (l, t, r, b) = super::logo::fit_rect(cx, cy, CUSTOM_LOGO_PT, img.w, img.h);
         let dest = rect(l, t, r - l, b - t);
-        // SAFETY: di antara BeginDraw dan EndDraw; buffer seukuran w×h×4.
+        // SAFETY: between BeginDraw and EndDraw; the buffer is w×h×4.
         unsafe {
             let Ok(target) = self.dc.cast::<ID2D1RenderTarget>() else {
                 return false;
@@ -789,7 +788,7 @@ impl Painter<'_> {
         true
     }
 
-    /// Logo Windows 11: empat kotak tajam, warna teks bar (putih di bar gelap, hitam di terang).
+    /// Windows 11 logo: four sharp squares in the bar text color (white on a dark bar, black on a light one).
     fn windows_logo(&self, cx: f32, cy: f32) {
         self.fg(1.0);
         for (x, y, side) in windows_logo_rects(cx, cy, self.scale) {
@@ -797,13 +796,13 @@ impl Painter<'_> {
         }
     }
 
-    /// Sel statistik 2 baris: label 7.5 semibold di atas nilai 10.5.
+    /// Two-line stat cell: 7.5 semibold label above a 10.5 value.
     fn stat_cell(&self, label: &str, value: Option<u8>, left: f32, right: f32) {
         let mid = self.height / 2.0;
         self.fg(0.60);
         let top = rect(left, (mid - 10.5).max(0.0), right - left, 10.0);
         let wide_l: Vec<u16> = label.encode_utf16().collect();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide_l,
@@ -818,7 +817,7 @@ impl Painter<'_> {
         let val = value.map_or_else(|| "—".into(), |v| format!("{v}%"));
         let bot = rect(left, mid - 1.5, right - left, 12.0);
         let wide_v: Vec<u16> = val.encode_utf16().collect();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide_v,
@@ -831,7 +830,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Sel jaringan 2 baris 9 pt ("↓ x" / "↑ y").
+    /// Two-line 9 pt network cell ("↓ x" / "↑ y").
     fn stat_net(&self, down: &str, up: &str, left: f32, right: f32) {
         let mid = self.height / 2.0;
         let d = format!("↓ {down}");
@@ -841,7 +840,7 @@ impl Painter<'_> {
         let r_top = rect(left, (mid - 10.5).max(0.0), right - left, 11.0);
         let r_bot = rect(left, mid - 0.5, right - left, 11.0);
         self.fg(0.95);
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide_d,
@@ -853,7 +852,7 @@ impl Painter<'_> {
             );
         }
         self.fg(0.70);
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide_u,
@@ -866,14 +865,14 @@ impl Painter<'_> {
         }
     }
 
-    /// Kotak berwarna teks dengan huruf "dilubangi" (berwarna latar bar).
+    /// Box in the text color with a "punched out" letter (in the bar background color).
     fn badge(&self, label: &str, left: f32, right: f32, cy: f32) {
         let top = self.snap(cy - BADGE_H / 2.0);
         self.fg(1.0);
         self.fill(rect(left, top, right - left, BADGE_H), 3.5);
         self.paint(self.knockout, 1.0);
         let wide: Vec<u16> = label.encode_utf16().collect();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide,
@@ -886,13 +885,13 @@ impl Painter<'_> {
         }
     }
 
-    /// Dua sakelar bertumpuk, kenopnya di ujung yang berlawanan.
+    /// Two stacked toggles with their knobs at opposite ends.
     fn control(&self, cx: f32, cy: f32) -> Result<()> {
         let (cx, cy) = (self.snap(cx), self.snap(cy));
         self.fg(1.0);
         for (dy, knob) in [(-4.0, -1.0), (4.0, 1.0)] {
             let y = cy + dy;
-            // SAFETY: di antara BeginDraw dan EndDraw.
+            // SAFETY: between BeginDraw and EndDraw.
             unsafe {
                 self.dc.DrawRoundedRectangle(
                     &rounded(rect(cx - 7.35, y - 2.7, 14.7, 5.4), 2.7),
@@ -913,13 +912,13 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Ikon robot AI sederhana: kepala kotak membulat bergaris, dua mata, antena kecil. Garis
-    /// `ICON_STROKE` sama dengan ikon bar lain; warna ikut teks bar (terang/gelap).
+    /// Simple AI robot icon: outlined rounded-square head, two eyes, small antenna. Line width
+    /// `ICON_STROKE` like the other bar icons; color follows the bar text (light/dark).
     fn ai_robot(&self, cx: f32, cy: f32) -> Result<()> {
         let (cx, cy) = (self.snap(cx), self.snap(cy + 0.5));
         let caps = self.round_caps()?;
         self.fg(1.0);
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawRoundedRectangle(
                 &rounded(rect(cx - 6.0, cy - 3.2, 12.0, 9.4), 2.6),
@@ -952,12 +951,12 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Kipas Wi-Fi: titik + tiga busur; busur di atas `lit` diredupkan. Terputus: redup dan dicoret.
+    /// Wi-Fi fan: dot + three arcs; arcs above `lit` are dimmed. Disconnected: dimmed and struck through.
     fn fan(&self, cx: f32, cy: f32, lit: u8, offline: bool) -> Result<()> {
         let (cx, base) = (self.snap(cx), self.snap(cy) + 5.5);
         let caps = self.round_caps()?;
         let dim = 0.3;
-        // SAFETY: path dibuat dan ditutup sebelum digambar.
+        // SAFETY: the path is created and closed before drawing.
         unsafe {
             self.fg(if offline { dim } else { 1.0 });
             self.dc.FillEllipse(
@@ -1007,7 +1006,7 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Baterai 21×11 dengan tonjolan kutub; tanda petir/steker dipotong dari badan dengan celah.
+    /// 21×11 battery with a terminal nub; the bolt or plug mark is cut out of the body with a gap.
     fn battery(&self, x: f32, cy: f32, status: &Status) -> Result<()> {
         let (level, tint, badge) = battery::look(status);
         let (x, top) = (self.snap(x), self.snap(cy - 5.5));
@@ -1044,7 +1043,7 @@ impl Painter<'_> {
                 cy,
             )?),
         };
-        // SAFETY: PushLayer dipasangkan dengan PopLayer; mask dilepas setelah dipakai.
+        // SAFETY: PushLayer is paired with PopLayer; the mask is released after use.
         unsafe {
             if let Some(shape) = &shape {
                 let mask =
@@ -1089,9 +1088,9 @@ impl Painter<'_> {
         Ok(())
     }
 
-    /// Bentuk dari poligon tertutup, relatif terhadap (cx, cy).
+    /// Shape from a closed polygon, relative to (cx, cy).
     fn polygons(&self, figures: &[&[(f32, f32)]], cx: f32, cy: f32) -> Result<ID2D1PathGeometry> {
-        // SAFETY: sink ditutup sebelum path dipakai.
+        // SAFETY: the sink is closed before the path is used.
         unsafe {
             let path = self.factory.CreatePathGeometry()?;
             let sink = path.Open()?;
@@ -1108,9 +1107,9 @@ impl Painter<'_> {
         }
     }
 
-    /// `area` dikurangi pinggiran `shape` setebal ±1.3 px: celah di sekeliling tanda.
+    /// `area` minus a ±1.3 px rim around `shape`: the gap around the mark.
     fn halo_mask(&self, shape: &ID2D1PathGeometry, area: D2D_RECT_F) -> Result<ID2D1Geometry> {
-        // SAFETY: setiap sink ditutup sebelum path-nya dipakai.
+        // SAFETY: every sink is closed before its path is used.
         unsafe {
             let outline = self.factory.CreatePathGeometry()?;
             let sink = outline.Open()?;
@@ -1156,7 +1155,7 @@ mod startup_tests {
     use super::*;
     use crate::theme::Material;
 
-    /// Keadaan kiri bar setelah boot: tanpa jendela aktif (dulu kosong) vs dengan fallback desktop.
+    /// Left side of the bar after boot: no active window (formerly empty) vs with the desktop fallback.
     fn view(with_fallback: bool) -> View {
         let mut apps = super::super::app::Apps::default();
         if with_fallback {
@@ -1205,7 +1204,7 @@ mod startup_tests {
         assert!(s.iter().any(|s| matches!(s.item, Item::Title(_))));
     }
 
-    /// Dua keadaan bar ke PNG: `./build.sh test --release -- --ignored render_bar --nocapture`
+    /// Two bar states to PNG: `./build.sh test --release -- --ignored render_bar --nocapture`
     #[test]
     #[ignore]
     fn render_bar_startup_states() {
@@ -1237,7 +1236,7 @@ mod startup_tests {
                     scale: 1.0,
                     clock_in_notch: false,
                 };
-                // SAFETY: transform digeser untuk baris ke-i lalu dikembalikan.
+                // SAFETY: the transform is shifted for row i and then restored.
                 unsafe {
                     let mut base = Matrix3x2::default();
                     dc.GetTransform(&mut base);
@@ -1249,8 +1248,8 @@ mod startup_tests {
         });
     }
 
-    /// Frame reveal 0..420 ms (kolom kiri Classic/acrylic, kanan Clear tanpa latar). Latar sudah penuh sejak
-    /// frame pertama; blur/acrylic sungguhan tidak ada offscreen (disimulasikan sebagai lapisan warna).
+    /// Reveal frames 0..420 ms (left column Classic/acrylic, right Clear without background). The background
+    /// is full from the first frame; real blur/acrylic does not exist offscreen (simulated as a color layer).
     /// `./build.sh test --release -- --ignored render_reveal --nocapture`
     #[test]
     #[ignore]
@@ -1345,7 +1344,7 @@ mod startup_tests {
         });
     }
 
-    /// Kiri bar (logo Windows) terang/gelap x Classic/Clear:
+    /// Bar left side (Windows logo) light/dark x Classic/Clear:
     /// `./build.sh test --release -- --ignored render_logo --nocapture`
     #[test]
     #[ignore]
@@ -1405,8 +1404,8 @@ mod startup_tests {
         });
     }
 
-    /// Bar utama dengan semua ikon pada DPI 100/125/150 (gelap lalu terang), ke PNG, untuk
-    /// memeriksa ketebalan garis ikon: `./build.sh test --release -- --ignored render_bar_icon_dpi`
+    /// Main bar with all icons at DPI 100/125/150 (dark then light), to PNG, for checking
+    /// icon line weight: `./build.sh test --release -- --ignored render_bar_icon_dpi`
     #[test]
     #[ignore]
     fn render_bar_icon_dpi() {
@@ -1474,7 +1473,7 @@ mod startup_tests {
         );
     }
 
-    /// Ikon robot AI di bar (terang/gelap, tanpa dan dengan kapsul Clear), ke PNG.
+    /// AI robot icon in the bar (light/dark, without and with the Clear capsule), to PNG.
     /// `./build.sh test --release -- --ignored render_ai_icon --nocapture`
     #[test]
     #[ignore]

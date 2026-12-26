@@ -1,4 +1,4 @@
-//! Baterai: GetSystemPowerStatus, diperbarui oleh WM_POWERBROADCAST (tanpa polling).
+//! Battery: GetSystemPowerStatus, refreshed by WM_POWERBROADCAST (no polling).
 
 use windows::core::GUID;
 use windows::Win32::Foundation::{HANDLE, HWND};
@@ -12,38 +12,38 @@ use windows::Win32::System::SystemServices::{
 };
 use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
 
-/// Penghemat energi Windows 11 (24H2+); belum ada di crate `windows`.
+/// Windows 11 energy saver (24H2+); not in the `windows` crate yet.
 const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
-/// Kecerahan layar (0..=100) dari power setting notification (event-driven, tanpa polling).
+/// Screen brightness (0..=100) from power setting notifications (event-driven, no polling).
 const GUID_VIDEO_BRIGHTNESS: GUID = GUID::from_u128(0xaded5e82_b909_4619_9949_f5d71dac0bcb);
 
-/// Ekstrak persen kecerahan (0..=100) bila lparam PBT_POWERSETTINGCHANGE adalah GUID_VIDEO_BRIGHTNESS.
+/// Brightness percent (0..=100) if the PBT_POWERSETTINGCHANGE lparam is GUID_VIDEO_BRIGHTNESS.
 pub fn brightness_from_lparam(lparam: isize) -> Option<u8> {
     if lparam == 0 {
         return None;
     }
-    // SAFETY: lparam dari WM_POWERBROADCAST(PBT_POWERSETTINGCHANGE) menunjuk POWERBROADCAST_SETTING.
+    // SAFETY: the WM_POWERBROADCAST(PBT_POWERSETTINGCHANGE) lparam points to a POWERBROADCAST_SETTING.
     let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
     if setting.PowerSetting != GUID_VIDEO_BRIGHTNESS || setting.DataLength < 4 {
         return None;
     }
-    // SAFETY: DataLength >= 4 menjamin 4 byte tersedia pada field Data.
+    // SAFETY: DataLength >= 4 guarantees 4 bytes are available in the Data field.
     let val = unsafe { std::ptr::read_unaligned(setting.Data.as_ptr() as *const u32) };
     Some(val.min(100) as u8)
 }
 
-/// Status layar (0 mati, 1 menyala, 2 redup) bila lparam PBT_POWERSETTINGCHANGE adalah
+/// Display state (0 off, 1 on, 2 dimmed) if the PBT_POWERSETTINGCHANGE lparam is
 /// GUID_CONSOLE_DISPLAY_STATE.
 pub fn display_from_lparam(lparam: isize) -> Option<u32> {
     if lparam == 0 {
         return None;
     }
-    // SAFETY: lparam dari WM_POWERBROADCAST(PBT_POWERSETTINGCHANGE) menunjuk POWERBROADCAST_SETTING.
+    // SAFETY: the WM_POWERBROADCAST(PBT_POWERSETTINGCHANGE) lparam points to a POWERBROADCAST_SETTING.
     let setting = unsafe { &*(lparam as *const POWERBROADCAST_SETTING) };
     if setting.PowerSetting != GUID_CONSOLE_DISPLAY_STATE || setting.DataLength < 4 {
         return None;
     }
-    // SAFETY: DataLength >= 4 menjamin 4 byte tersedia pada field Data.
+    // SAFETY: DataLength >= 4 guarantees 4 bytes are available in the Data field.
     Some(unsafe { std::ptr::read_unaligned(setting.Data.as_ptr() as *const u32) })
 }
 
@@ -69,7 +69,7 @@ pub enum Badge {
     Plug,
 }
 
-/// (isi 0..1, warna isi, tanda di atas badan baterai)
+/// (fill 0..1, fill color, mark on top of the battery body)
 pub fn look(s: &Status) -> (f32, Tint, Badge) {
     let tint = if s.percent <= 20 && !s.charging {
         Tint::Low
@@ -86,10 +86,10 @@ pub fn look(s: &Status) -> (f32, Tint, Badge) {
     (s.percent.min(100) as f32 / 100.0, tint, badge)
 }
 
-/// None kalau tidak ada baterai (PC desktop) atau statusnya tidak diketahui.
+/// None if there is no battery (desktop PC) or its status is unknown.
 pub fn read() -> Option<Status> {
     let mut p = SYSTEM_POWER_STATUS::default();
-    // SAFETY: struct keluaran.
+    // SAFETY: output struct.
     unsafe { GetSystemPowerStatus(&mut p) }.ok()?;
     from_raw(&p)
 }
@@ -109,7 +109,7 @@ fn from_raw(p: &SYSTEM_POWER_STATUS) -> Option<Status> {
     })
 }
 
-/// Langganan perubahan daya ke jendela bar; dilepas saat di-drop.
+/// Power change subscription for the bar window; unregistered on drop.
 pub struct Watch(Vec<HPOWERNOTIFY>);
 
 impl Watch {
@@ -125,7 +125,7 @@ impl Watch {
         let handles = guids
             .iter()
             .filter_map(|g| {
-                // SAFETY: hwnd milik kita; GUID hidup selama panggilan.
+                // SAFETY: the hwnd is ours; the GUID lives for the duration of the call.
                 unsafe {
                     RegisterPowerSettingNotification(HANDLE(hwnd.0), g, DEVICE_NOTIFY_WINDOW_HANDLE)
                 }
@@ -139,7 +139,7 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         for h in self.0.drain(..) {
-            // SAFETY: handle dari RegisterPowerSettingNotification.
+            // SAFETY: handle from RegisterPowerSettingNotification.
             unsafe {
                 let _ = UnregisterPowerSettingNotification(h);
             }

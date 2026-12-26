@@ -1,5 +1,5 @@
-//! Panel "AI Usage": ringkasan pemakaian alat AI lokal dari snapshot pembaca log. Spesifikasi
-//! dibangun murni dari `Snapshot` (mudah diuji dan dirender offscreen).
+//! "AI Usage" panel: summary of local AI tool usage from the log reader's snapshot. The spec
+//! is built purely from a `Snapshot` (easy to test and render offscreen).
 
 use crate::ai::model::{self, Snapshot, Tool, ToolSummary};
 use crate::ai::Reader;
@@ -55,7 +55,7 @@ pub fn spec(enabled: bool, snap: &Snapshot, now_ms: i64) -> PanelSpec {
     frame(w)
 }
 
-/// Pesan keadaan (kosong/dilewati): judul jelas + keterangan opsional.
+/// State message (empty or skipped): clear title + optional explanation.
 fn message(w: &mut Vec<Widget>, title: &str, hint: Option<&str>) {
     w.push(Widget::Heading {
         label: title.into(),
@@ -138,7 +138,7 @@ fn frame(widgets: Vec<Widget>) -> PanelSpec {
     }
 }
 
-/// Keadaan panel selama terbuka: membaca snapshot terbaru tiap pembaruan berkala.
+/// Panel state while open: reads the latest snapshot on each periodic update.
 pub struct AiPanel {
     reader: Option<Reader>,
     open_settings: Notify,

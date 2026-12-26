@@ -1,4 +1,4 @@
-//! Jam: format ala strftime dengan nama hari/bulan dari bahasa Windows pengguna.
+//! Clock: strftime-style format with day and month names in the user's Windows language.
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::SYSTEMTIME;
@@ -31,7 +31,7 @@ pub struct Moment {
     pub millis: u16,
 }
 
-/// %a %A %d %e %b %B %m %Y %H %M %S %I %p %%; kode lain ditulis apa adanya.
+/// %a %A %d %e %b %B %m %Y %H %M %S %I %p %%; other codes are written as they are.
 pub fn format(pattern: &str, m: &Moment, name: &dyn Fn(Name) -> String) -> String {
     let mut out = String::with_capacity(pattern.len() + 16);
     let mut chars = pattern.chars();
@@ -72,9 +72,9 @@ pub fn format(pattern: &str, m: &Moment, name: &dyn Fn(Name) -> String) -> Strin
     out
 }
 
-/// Pecah pola jam menjadi (tanggal, jam) tanpa mengubah teks pola pengguna: bagian jam = dari kode
-/// jam pertama (%H %I %M %S %p) sampai yang terakhir, sisanya (dirapikan) = tanggal. Tanpa kode jam
-/// -> jam bawaan `%H:%M`; tanpa kode tanggal -> tanggal bawaan `%a %d %b`.
+/// Splits a clock pattern into (date, time) without changing the user's pattern text: the time part spans
+/// the first time code (%H %I %M %S %p) through the last one, the rest (trimmed) = date. No time code
+/// -> default time `%H:%M`; no date code -> default date `%a %d %b`.
 pub fn split(pattern: &str) -> (String, String) {
     let chars: Vec<char> = pattern.chars().collect();
     let (mut first, mut last) = (None, None);
@@ -122,7 +122,7 @@ pub fn shows_seconds(pattern: &str) -> bool {
     false
 }
 
-/// Milidetik sampai pergantian menit (atau detik) berikutnya, plus sedikit cadangan.
+/// Milliseconds until the next minute (or second) change, plus a small margin.
 pub fn until_next(m: &Moment, seconds: bool) -> u32 {
     let into = m.millis as u32 + if seconds { 0 } else { m.second as u32 * 1000 };
     let period = if seconds { 1000 } else { 60_000 };
@@ -130,7 +130,7 @@ pub fn until_next(m: &Moment, seconds: bool) -> u32 {
 }
 
 pub fn now() -> (Moment, SYSTEMTIME) {
-    // SAFETY: tanpa prasyarat.
+    // SAFETY: no preconditions.
     let t = unsafe { GetLocalTime() };
     let m = Moment {
         year: t.wYear,
@@ -144,13 +144,13 @@ pub fn now() -> (Moment, SYSTEMTIME) {
     (m, t)
 }
 
-/// Teks jam sekarang dengan nama dari bahasa pengguna.
+/// Current clock text with names in the user's language.
 pub fn text(pattern: &str) -> String {
     let (m, t) = now();
     format(pattern, &m, &|n| locale_name(n, &t))
 }
 
-/// "Desember 2026": nama bulan dari bahasa Windows pengguna + tahun. Untuk tab Calendar.
+/// "Desember 2026": month name in the user's Windows language + year. For the Calendar tab.
 pub fn month_title(year: i32, month: u32) -> String {
     let t = SYSTEMTIME {
         wYear: year.clamp(1601, 9999) as u16,
@@ -179,10 +179,10 @@ pub fn month_title(year: i32, month: u32) -> String {
     format!("{name} {year}")
 }
 
-/// Nama hari singkat dari bahasa Windows pengguna; `weekday` 0 = Minggu .. 6 = Sabtu.
+/// Short day name in the user's Windows language; `weekday` 0 = Sunday .. 6 = Saturday.
 pub fn weekday_name(weekday: u32) -> String {
     let weekday = weekday.min(6);
-    // 1 Januari 2023 = Minggu; Windows menghitung hari dalam pekan dari tanggalnya.
+    // 1 January 2023 = Sunday; Windows derives the weekday from the date.
     let t = SYSTEMTIME {
         wYear: 2023,
         wMonth: 1,
@@ -198,10 +198,10 @@ pub fn weekday_name(weekday: u32) -> String {
     }
 }
 
-/// Awal pekan menurut Windows (`LOCALE_IFIRSTDAYOFWEEK`): 0 = Senin .. 6 = Minggu; None bila gagal.
+/// Start of the week per Windows (`LOCALE_IFIRSTDAYOFWEEK`): 0 = Monday .. 6 = Sunday; None on failure.
 pub fn first_day_of_week() -> Option<u32> {
     let mut out = [0u16; 8];
-    // SAFETY: buffer lokal; locale null = bawaan pengguna.
+    // SAFETY: local buffer; null locale = user default.
     let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut out)) };
     if n <= 0 {
         return None;
@@ -211,7 +211,7 @@ pub fn first_day_of_week() -> Option<u32> {
 
 fn locale_name(name: Name, t: &SYSTEMTIME) -> String {
     let mut buffer = [0u16; 64];
-    // SAFETY: buffer dan SYSTEMTIME hidup selama panggilan; locale null = bawaan pengguna.
+    // SAFETY: the buffer and SYSTEMTIME live for the duration of the call; null locale = user default.
     let n = unsafe {
         match name {
             Name::Meridiem => GetTimeFormatEx(

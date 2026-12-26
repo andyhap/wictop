@@ -1,5 +1,5 @@
-//! Sel statistik sistem opsional di bar: CPU, MEM, SSD, dan kecepatan jaringan.
-//! Semua bawaan mati; hanya disampel 1 Hz saat minimal satu aktif dan bar terlihat.
+//! Optional system stat cells in the bar: CPU, MEM, SSD, and network speed.
+//! All off by default; sampled at 1 Hz only while at least one is on and the bar is visible.
 
 use windows::core::w;
 use windows::Win32::Foundation::FILETIME;
@@ -60,7 +60,7 @@ impl Sampler {
             snap.mem = Some(read_mem_pct());
         }
         if want_disk {
-            // Kapasitas disk berubah lambat: cukup baca tiap 10 detik.
+            // Disk capacity changes slowly: reading every 10 seconds is enough.
             if self.last_disk.is_none() || self.disk_tick == 0 {
                 self.last_disk = read_disk_pct();
             }
@@ -132,7 +132,7 @@ fn read_cpu_times() -> Option<(u64, u64, u64)> {
         FILETIME::default(),
         FILETIME::default(),
     );
-    // SAFETY: struct keluaran lokal.
+    // SAFETY: local output struct.
     unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.ok()?;
     Some((ft_to_u64(idle), ft_to_u64(kernel), ft_to_u64(user)))
 }
@@ -142,7 +142,7 @@ fn read_mem_pct() -> u8 {
         dwLength: size_of::<MEMORYSTATUSEX>() as u32,
         ..Default::default()
     };
-    // SAFETY: struct keluaran dengan dwLength yang benar.
+    // SAFETY: output struct with the correct dwLength.
     if unsafe { GlobalMemoryStatusEx(&mut mem) }.is_ok() {
         mem.dwMemoryLoad.min(100) as u8
     } else {
@@ -152,14 +152,14 @@ fn read_mem_pct() -> u8 {
 
 fn read_disk_pct() -> Option<u8> {
     let (mut free, mut total) = (0u64, 0u64);
-    // SAFETY: variabel keluaran lokal.
+    // SAFETY: local output variables.
     unsafe { GetDiskFreeSpaceExW(w!("C:\\"), None, Some(&mut total), Some(&mut free)) }.ok()?;
     Some(disk_used_percent(total, free))
 }
 
 fn read_net_octets() -> Option<(u64, u64)> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
-    // SAFETY: table dibebaskan oleh FreeMibTable sebelum keluar.
+    // SAFETY: the table is freed by FreeMibTable before returning.
     unsafe {
         GetIfTable2(&mut table).ok().ok()?;
         if table.is_null() {

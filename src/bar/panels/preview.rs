@@ -1,11 +1,11 @@
-//! Pratinjau offscreen tiga gaya (Classic, Clear, Frosted): menu dropdown, Pusat Notifikasi, dan
-//! Pusat Kontrol, terang dan gelap, di atas latar wallpaper berwarna. Hanya tes manual:
-//! `./build.sh test --release -- --ignored render_theme --nocapture`; PNG ditulis ke %TEMP%.
+//! Offscreen preview of the three looks (Classic, Clear, Frosted): dropdown menu, Notification Center, and
+//! Control Center, light and dark, over a colored wallpaper background. Manual test only:
+//! `./build.sh test --release -- --ignored render_theme --nocapture`; PNGs are written to %TEMP%.
 //!
-//! Batas tiruan: render WIC tidak punya blur/saturasi backdrop DWM (host brush). Yang digambar asli
-//! adalah tint, tepi (rim/bevel/sheen/dispersi), radius, dan isi. Backdrop ditiru dengan bercak warna
-//! halus yang dibedakan per gaya (Clear lebih jenuh, Frosted lebih pucat dan melebar) sebagai
-//! perkiraan efek blur+saturasi; kedalaman blur sebenarnya tidak terlihat di sini.
+//! Mock limits: a WIC render has no DWM backdrop blur/saturation (host brush). What is drawn for real
+//! is the tint, edges (rim/bevel/sheen/dispersion), radius, and contents. The backdrop is faked with soft
+//! color blobs that differ per look (Clear more saturated, Frosted paler and wider) to
+//! approximate the blur+saturation effect; the real blur depth is not visible here.
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_GRADIENT_STOP, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
@@ -44,7 +44,7 @@ fn sys(dark: bool) -> Theme {
 }
 
 thread_local! {
-    /// Pilihan aksen untuk pratinjau (warna `[menu] highlight`, aksen Windows). Bawaan = Blue.
+    /// Accent choices for the preview (`[menu] highlight` color, Windows accent). Default = Blue.
     static ACCENT: std::cell::Cell<(Highlight, Rgb)> =
         const { std::cell::Cell::new((Highlight::Blue, Rgb(0, 120, 215))) };
 }
@@ -76,7 +76,7 @@ fn saturate(c: (u8, u8, u8), k: f32) -> (u8, u8, u8) {
     (f(c.0), f(c.1), f(c.2))
 }
 
-/// Latar berwarna untuk satu sel; `look` membedakan perkiraan blur + saturasi host.
+/// Colored background for one cell; `look` varies the approximation of host blur + saturation.
 unsafe fn backdrop(dc: &ID2D1DeviceContext, cell: D2D_RECT_F, dark: bool, look: LookStyle) {
     let (w, h) = (cell.right - cell.left, cell.bottom - cell.top);
     let (sat, spread) = match look {
@@ -139,7 +139,7 @@ unsafe fn backdrop(dc: &ID2D1DeviceContext, cell: D2D_RECT_F, dark: bool, look: 
     }
 }
 
-/// Satu sel per gaya: latar, lalu `paint` pada koordinat sel (digeser ke asal sel).
+/// One cell per look: background, then `paint` in cell coordinates (shifted to the cell origin).
 fn grid(
     name: &str,
     dark: bool,
@@ -200,7 +200,7 @@ fn draw_spec_focus(
     draw_card(dc, spec, look, dark, focus, None);
 }
 
-/// Seperti `draw_spec_focus`, dengan `hover_id` (id klik yang sedang disorot pointer).
+/// Like `draw_spec_focus`, with `hover_id` (click id currently under the pointer).
 fn draw_card(
     dc: &ID2D1DeviceContext,
     spec: PanelSpec,
@@ -212,8 +212,8 @@ fn draw_card(
     draw_card_with(dc, spec, look, dark, focus, hover_id, true, 1.0);
 }
 
-/// `floating` = modul kaca terpisah (Pusat Kontrol/Notifikasi); false = wadah biasa seperti panel
-/// Baterai/Background Apps/AI. `scale` = DPI (1.0, 1.25, 1.5).
+/// `floating` = separate glass modules (Control/Notification Center); false = ordinary container like the
+/// Battery/Background Apps/AI panels. `scale` = DPI (1.0, 1.25, 1.5).
 #[allow(clippy::too_many_arguments)]
 fn draw_card_with(
     dc: &ID2D1DeviceContext,
@@ -230,7 +230,7 @@ fn draw_card_with(
     spec.radius = crate::menu::panel::effective_radius(spec.radius, panel_min_radius(look));
     let fonts = widgets::PanelFonts::new("Segoe UI", 13.0).expect("font");
     let lay = layout(&spec);
-    // Potongan animasi masuk berurutan (tes `render_cc_enter_frames`): ms sejak panel dibuka.
+    // Frames of the staggered enter animation (test `render_cc_enter_frames`): ms since the panel opened.
     let cells: Vec<crate::menu::anim::RowFx> = ENTER_MS
         .with(|t| t.get())
         .map(|t| {
@@ -357,8 +357,8 @@ fn render_theme_menus() {
     }
 }
 
-/// Pilihan warna aksen (Blue, Windows Accent gelap/terang, Custom): menu Edit dan Pusat Kontrol, gelap
-/// dan terang. Berkas `accent1-<menu|cc>-<kasus>-<gelap|terang>.png` di %TEMP%.
+/// Accent color choices (Blue, Windows Accent dark/light, Custom): Edit menu and Control Center, dark
+/// and light. Files `accent1-<menu|cc>-<case>-<gelap|terang>.png` in %TEMP%.
 #[test]
 #[ignore]
 fn render_accent_choices() {
@@ -456,8 +456,9 @@ fn render_theme_control_center() {
     }
 }
 
-/// Potongan animasi masuk berurutan Pusat Kontrol (kolom = 50, 130, 220 ms sejak dibuka; latar kolom
-/// mengikuti urutan gaya, jadi lihat kolom Clear/Frosted). `cc-enter-<t>-<gelap|terang>.png` di %TEMP%.
+/// Control Center staggered enter animation frames (column = 50, 130, 220 ms after opening; column
+/// backgrounds follow the look order, so see the Clear/Frosted columns). `cc-enter-<t>-<gelap|terang>.png`
+/// in %TEMP%.
 #[test]
 #[ignore]
 fn render_cc_enter_frames() {
@@ -473,7 +474,7 @@ fn render_cc_enter_frames() {
     ENTER_MS.with(|c| c.set(None));
 }
 
-/// Pratinjau Wi-Fi: daftar, Connecting, password (kosong, terisi bertopeng, galat), Location mati.
+/// Wi-Fi preview: list, Connecting, password (empty, filled and masked, error), Location off.
 #[test]
 #[ignore]
 fn render_wifi_states() {
@@ -512,7 +513,7 @@ fn render_wifi_states() {
     textedit::clear_all();
 }
 
-/// Pratinjau Bluetooth: dua bagian, Connecting, 4 layar pairing (+ menunggu), Forget, Bluetooth mati.
+/// Bluetooth preview: two sections, Connecting, 4 pairing screens (+ waiting), Forget, Bluetooth off.
 #[test]
 #[ignore]
 fn render_bt_states() {
@@ -552,7 +553,7 @@ fn render_bt_states() {
             });
         }
     }
-    // Pratinjau "searching": rows hanya yang terpasang.
+    // "searching" preview: rows contain only paired devices.
     for dark in [true, false] {
         let h = LOOKS
             .iter()
@@ -570,7 +571,7 @@ fn render_bt_states() {
     textedit::clear_all();
 }
 
-/// Filmstrip animasi: `old` -> `new` pada t = 0, 25, 50, 75, 100 % (satu look, gelap atau terang).
+/// Animation filmstrip: `old` -> `new` at t = 0, 25, 50, 75, 100 % (one look, dark or light).
 fn film(
     name: &str,
     dark: bool,
@@ -625,7 +626,7 @@ fn film(
                 hover: None,
                 hover_id: None,
                 offset: 0.0,
-                // Tinggi kartu yang terlihat berinterpolasi dari tinggi lama ke baru.
+                // The visible card height interpolates from the old height to the new one.
                 view: anim::card_height(lo.height, ln.height, el),
                 margin: MARGIN,
                 look: &pl,
@@ -731,9 +732,9 @@ fn render_anim2_filmstrips() {
     textedit::clear_all();
 }
 
-// ---- cc1: Pusat Kontrol Clear/Frosted fungsional ----
+// cc1: functional Clear/Frosted Control Center
 
-/// Panel Pusat Kontrol deterministik (tanpa radio asli) dengan `setup` hanya untuk gaya kaca.
+/// Deterministic Control Center panel (no real radios) with `setup` for the glass looks only.
 fn cc_with(look: LookStyle, setup: impl Fn(&mut ControlCenterPanel)) -> PanelSpec {
     let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
     let mut p = ControlCenterPanel::new(None, Some(70), FocusMode::Off, n, n, 0);
@@ -909,7 +910,7 @@ fn matrix_spec() -> PanelSpec {
         top_pad: 10.0,
         bottom_pad: 10.0,
         widgets: vec![
-            // Semua mati, tanpa media.
+            // Everything off, no media.
             grid(
                 [
                     conn_row("\u{E701}", "Wi-Fi", "Off", false),
@@ -920,7 +921,7 @@ fn matrix_spec() -> PanelSpec {
                 Some(media("", "", false)),
                 ["Multitasking", "Project", "Dark Mode", "Screenshot"],
             ),
-            // Tersambung, perangkat, Focus aktif, media panjang sedang memutar.
+            // Connected, devices, Focus on, long media playing.
             grid(
                 [
                     conn_row("\u{E701}", "Wi-Fi", "Not Connected", true),
@@ -940,7 +941,7 @@ fn matrix_spec() -> PanelSpec {
                     "Calculator",
                 ],
             ),
-            // Teks panjang di semua kapsul, kisi tanpa media.
+            // Long text in every capsule, grid without media.
             grid(
                 [
                     conn_row(
@@ -998,7 +999,7 @@ fn render_cc1_text_matrix() {
     }
 }
 
-/// Sampul sintetis 128x128 BGRA premultiplied: gradien diagonal berwarna dengan kotak terang.
+/// Synthetic 128x128 premultiplied BGRA cover: colored diagonal gradient with a light box.
 fn synthetic_art() -> std::sync::Arc<Vec<u8>> {
     let side = 128usize;
     let mut px = Vec::with_capacity(side * side * 4);
@@ -1055,7 +1056,7 @@ fn render_cc2_now_playing_art() {
     }
 }
 
-// ---- settings2: panel Cuaca dengan header lokasi dan mode Lokasi ----
+// settings2: Weather panel with location header and Location mode
 
 fn sample_weather() -> crate::system::weather::WeatherData {
     use crate::system::weather::{HourForecast, WeatherData};
@@ -1165,7 +1166,7 @@ fn render_settings2_weather_location() {
     textedit::clear_all();
 }
 
-/// Pratinjau panel AI Usage dengan data sintetis: terisi (Claude + Codex + WSL mati), kosong, dan mati.
+/// AI Usage panel preview with synthetic data: filled (Claude + Codex + WSL off), empty, and off.
 #[test]
 #[ignore]
 fn render_ai_panel() {
@@ -1241,7 +1242,7 @@ fn render_ai_panel() {
                 draw_card_with(dc, mk(), look, dark, None, None, false, 1.0)
             });
             if name == "data" {
-                // DPI 150%: seluruh kanvas dan transformasi diskalakan.
+                // 150% DPI: the whole canvas and the transforms are scaled.
                 let sc = 1.5_f32;
                 let file = format!("ai2-{name}-150-{}.png", if dark { "dark" } else { "light" });
                 grid(&file, dark, (w * sc, h * sc), |dc, look| unsafe {
@@ -1265,7 +1266,7 @@ fn render_ai_panel() {
     }
 }
 
-/// Pratinjau Baterai dan Cuaca (data sintetis) untuk perbandingan kontras teks sekunder.
+/// Battery and Weather preview (synthetic data) for comparing secondary text contrast.
 #[test]
 #[ignore]
 fn render_battery_weather() {
@@ -1305,7 +1306,7 @@ fn render_battery_weather() {
     }
 }
 
-/// Pratinjau panel Suara: radius dasar lama (10) dan baru (12), gelap, semua gaya.
+/// Sound panel preview: old (10) and new (12) base radius, dark, all looks.
 #[test]
 #[ignore]
 fn render_sound_radius() {

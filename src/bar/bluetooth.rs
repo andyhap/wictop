@@ -1,7 +1,7 @@
-//! Manajer Bluetooth bersama panel Bluetooth dan halaman Bluetooth Pusat Kontrol: daftar dua bagian
-//! (My Devices / Other Devices), sambung/putus, pairing dengan upacara PIN inline, dan lupakan.
-//! Keputusan ada di `system::bt_model` (murni); WinRT di `system::btdev` (thread pekerja).
-//! Nama, alamat, dan PIN tidak pernah dicatat; PIN hanya di `textedit` dan ditimpa nol.
+//! Bluetooth manager shared by the Bluetooth panel and the Control Center Bluetooth page: a two-section
+//! list (My Devices / Other Devices), connect/disconnect, pairing with an inline PIN ceremony, and forget.
+//! Decisions live in `system::bt_model` (pure); WinRT in `system::btdev` (worker thread).
+//! Names, addresses, and PINs are never logged; the PIN lives only in `textedit` and is zeroed.
 
 use std::collections::HashMap;
 
@@ -29,7 +29,7 @@ pub const ID_MORE: u32 = 8;
 pub const ID_ROW_BASE: u32 = 100;
 pub const ID_FORGET_BASE: u32 = 400;
 const MAX_ROWS: usize = 250;
-/// Jumlah watcher (klasik/LE x terpasang/belum) yang harus selesai enumerasi awal.
+/// Number of watchers (classic/LE x paired/not) that must finish initial enumeration.
 const WATCHERS: u8 = 4;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +46,7 @@ pub struct BtManager {
     rows: Vec<Dev>,
     enumerated: u8,
     search_failed: bool,
-    /// Pencarian aktif (sesi hidup dan belum semua watcher selesai enumerasi awal).
+    /// Active search (session alive and not all watchers done with initial enumeration).
     scanning: bool,
     link: Link,
     pairing: Pairing,
@@ -97,7 +97,7 @@ impl BtManager {
         }
     }
 
-    /// Pencarian hanya berjalan selama manajer hidup dan radio menyala.
+    /// Searching only runs while the manager is alive and the radio is on.
     fn start_search(&mut self) {
         if self.base.radio == RadioPower::On && self.session.is_none() {
             self.enumerated = 0;
@@ -120,17 +120,17 @@ impl BtManager {
 
     fn rebuild(&mut self) {
         let mut all: Vec<Dev> = self.by_id.values().cloned().collect();
-        // Urutan tetap bagi entri sama-kunci: id klasik dulu agar id utama stabil.
+        // Fixed order for entries with the same key: classic ids first so the primary id stays stable.
         all.sort_by(|a, b| a.le.cmp(&b.le).then_with(|| a.id.cmp(&b.id)));
         let mut rows = normalize(all);
         rows.truncate(MAX_ROWS);
         self.rows = rows;
     }
 
-    /// Pesan dari pekerja/notifikasi atau perubahan radio.
+    /// Messages from the worker/notifications or a radio change.
     pub fn refresh(&mut self) {
         let before = self.base.radio;
-        // Hanya status radio dibaca ulang (daftar perangkat datang dari watcher, bukan polling).
+        // Only the radio state is re-read (the device list comes from the watchers, not polling).
         self.base.radio = radios::bluetooth_radio();
         if self.base.radio != RadioPower::On {
             if self.session.is_some() || before == RadioPower::On {
@@ -180,8 +180,8 @@ impl BtManager {
                 }
             }
             Evt::Remove { id, paired_watcher } => {
-                // Saat perangkat berpindah dari "belum" ke "terpasang", watcher lama melaporkan Removed
-                // setelah yang baru Added: hanya buang bila entri memang berasal dari watcher itu.
+                // When a device moves from "not paired" to "paired", the old watcher reports Removed
+                // after the new one reports Added: drop it only if the entry really came from that watcher.
                 if self
                     .by_id
                     .get(&id)
@@ -226,7 +226,7 @@ impl BtManager {
                 self.mode = Mode::List;
                 self.notice = None;
                 if let (Some(d), Some(s)) = (self.pair_dev.clone(), self.session.clone()) {
-                    // Coba sambung otomatis setelah berhasil dipasangkan.
+                    // Try to connect automatically after a successful pairing.
                     self.link.start(d.id.clone(), true, now());
                     s.link(&d, true);
                 }
@@ -258,9 +258,6 @@ impl BtManager {
         }
     }
 
-    // -----------------------------------------------------------------------------------------
-    // Spec
-
     pub fn spec(&self) -> PanelSpec {
         let widgets = match &self.mode {
             Mode::List => self.list_widgets(),
@@ -286,7 +283,7 @@ impl BtManager {
         let screen = match &self.mode {
             Mode::List => 0,
             Mode::Forget { .. } => 1,
-            // Menunggu perangkat (1) lalu layar upacara (2): maju selagi pairing berlangsung.
+            // Waiting for the device (1), then the ceremony screen (2): advance while pairing is in progress.
             Mode::Pair => match self.pairing.phase {
                 PairPhase::Prompt { .. } => 2,
                 _ => 1,
@@ -480,7 +477,7 @@ impl BtManager {
                     v
                 }
             },
-            // Menunggu perangkat/Windows (Starting) atau hasil (Working).
+            // Waiting for the device/Windows (Starting) or the result (Working).
             _ => vec![
                 title(format!("Pairing with “{name}”")),
                 Widget::Subtitle {
@@ -490,9 +487,6 @@ impl BtManager {
             ],
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    // Aksi
 
     fn set_radio(&mut self) {
         let target_on = self.base.radio != RadioPower::On;
@@ -612,7 +606,7 @@ impl BtManager {
             }
             Event::Changed(ID_PIN_FIELD) => {
                 self.pin_error = None;
-                // Hanya angka.
+                // Digits only.
                 let mut t = textedit::text(ID_PIN_FIELD);
                 if !t.chars().all(|c| c.is_ascii_digit()) {
                     let digits: String = t.chars().filter(char::is_ascii_digit).collect();
@@ -646,7 +640,7 @@ impl BtManager {
         Outcome::Update(self.spec())
     }
 
-    /// Pairing berjalan: layar upacara terbuka.
+    /// Pairing in progress: the ceremony screen is open.
     #[cfg(test)]
     fn link_phase(&self) -> &crate::system::bt_model::LinkPhase {
         &self.link.phase
@@ -655,7 +649,7 @@ impl BtManager {
 
 impl Drop for BtManager {
     fn drop(&mut self) {
-        // Panel/halaman ditutup: batalkan pairing dan hentikan pencarian (sesi di-drop); PIN ditimpa.
+        // Panel/page closed: cancel pairing and stop searching (session dropped); the PIN is overwritten.
         if let Some(s) = &self.session {
             if self.pairing.active() {
                 s.cancel_pair();
@@ -665,7 +659,7 @@ impl Drop for BtManager {
     }
 }
 
-/// Spesifikasi contoh untuk pratinjau offscreen (tes manual).
+/// Sample spec for the offscreen preview (manual test).
 #[cfg(test)]
 pub(crate) fn preview_spec(kind: &str) -> PanelSpec {
     let mut m = tests::sample();
@@ -715,7 +709,7 @@ pub(crate) fn preview_spec(kind: &str) -> PanelSpec {
         _ => {}
     }
     let spec = m.spec();
-    // Drop menimpa kolom PIN; pratinjau mengisinya sendiri sebelum menggambar.
+    // Drop overwrites the PIN field; the preview fills it in itself before drawing.
     std::mem::forget(m);
     spec
 }
@@ -814,7 +808,7 @@ mod tests {
         );
         assert!(s.widgets.iter().any(|w| matches!(w, Widget::DeviceRow { label, status, active: true, forget_id, .. } if label == "AirPods Pro" && status == "Connected · 82%" && *forget_id != 0)));
         assert!(s.widgets.iter().any(|w| matches!(w, Widget::DeviceRow { label, status, active: false, .. } if label == "Keyboard K380" && status == "Not Connected")));
-        // Perangkat belum terpasang: tanpa status dan tanpa tombol lupakan.
+        // Device not paired: no status and no forget button.
         assert!(s.widgets.iter().any(|w| matches!(w, Widget::DeviceRow { label, status, forget_id: 0, .. } if label == "Soundbar" && status.is_empty())));
         assert!(!has_sub(&s, "Searching…"));
     }
@@ -831,7 +825,7 @@ mod tests {
                 devices: Vec::new(),
             },
         );
-        // Tanpa sesi: bukan "mencari".
+        // No session: not "searching".
         assert!(has_sub(&m.spec(), "No Paired Devices"));
         assert!(has_sub(&m.spec(), "No Other Devices Found"));
         m.search_failed = true;
@@ -911,7 +905,7 @@ mod tests {
         });
         m.rebuild();
         assert!(m.spec().widgets.iter().any(|w| matches!(w, Widget::DeviceRow { label, status, .. } if label == "Keyboard K380" && status == "Connected · 40%")));
-        // Removed dari watcher "belum terpasang" untuk perangkat yang sudah terpasang diabaikan.
+        // Removed from the "not paired" watcher is ignored for a device that is already paired.
         m.on_event(Evt::Remove {
             id: "kb".into(),
             paired_watcher: false,
@@ -922,7 +916,7 @@ mod tests {
             paired_watcher: false,
         });
         assert!(!m.by_id.contains_key("sp"));
-        // Unpair: watcher terpasang melepas perangkat.
+        // Unpair: the paired watcher releases the device.
         m.on_event(Evt::Remove {
             id: "kb".into(),
             paired_watcher: true,
@@ -957,7 +951,7 @@ mod tests {
 
     #[test]
     fn click_paired_without_session_is_safe_and_with_pair_modes() {
-        // Tanpa sesi (panel tidak punya WinRT di tes) klik tidak berbuat apa-apa dan tidak crash.
+        // Without a session (the panel has no WinRT in tests) a click does nothing and does not crash.
         let mut m = sample();
         assert!(matches!(
             m.handle(Event::Click(ID_ROW_BASE)),
@@ -1057,13 +1051,13 @@ mod tests {
         let s = m.spec();
         assert_eq!(title(&s), "Pairing with “Pixel 8”");
         assert!(has_sub(&s, "Waiting for the device…"));
-        // Gagal: kembali ke daftar dengan pesan.
+        // Failure: back to the list with a message.
         m.on_event(Evt::PairResult(Err(PairFail::Failed)));
         assert!(m.in_list_mode());
         assert!(m.spec().widgets.iter().any(
             |w| matches!(w, Widget::Paragraph { text, error: true } if text == "Pairing failed.")
         ));
-        // Berhasil: daftar tanpa galat.
+        // Success: list without an error.
         m.notice = None;
         m.pairing.begin("ph".into(), 0);
         m.mode = Mode::Pair;
@@ -1083,7 +1077,7 @@ mod tests {
         m.handle(Event::Click(ID_PAIR_CANCEL));
         assert!(m.in_list_mode());
         assert!(m.notice.is_none());
-        // Hasil susulan dari pekerja tidak memunculkan galat.
+        // A late result from the worker does not raise an error.
         m.on_event(Evt::PairResult(Err(PairFail::Cancelled)));
         assert!(m.notice.is_none());
         assert!(!m.pairing.active());
@@ -1098,7 +1092,7 @@ mod tests {
         });
         m.handle(Event::Changed(ID_PIN_FIELD));
         assert_eq!(textedit::text(ID_PIN_FIELD), "1234");
-        // Pair tanpa PIN: galat inline, tetap di layar.
+        // Pair without a PIN: inline error, stays on screen.
         textedit::clear(ID_PIN_FIELD);
         m.handle(Event::Click(ID_PAIR_OK));
         assert!(matches!(m.pairing.phase, PairPhase::Prompt { .. }));
@@ -1120,7 +1114,7 @@ mod tests {
         assert!(matches!(m.mode, Mode::Forget { .. }));
         m.handle(Event::Click(ID_FORGET_YES));
         assert!(m.in_list_mode());
-        // Perangkat belum terpasang tidak bisa dilupakan.
+        // A device that is not paired cannot be forgotten.
         let j = m.rows.iter().position(|d| d.name == "Soundbar").unwrap();
         m.handle(Event::RightClick(ID_ROW_BASE + j as u32));
         assert!(m.in_list_mode());
@@ -1142,7 +1136,7 @@ mod tests {
         let s = m.spec();
         assert!(!crate::menu::widgets::spins(&s));
         assert!(s.widgets.iter().any(|w| matches!(w, Widget::Paragraph { text, .. } if text == "Couldn't connect. Make sure the device is on and nearby.")));
-        // Putus yang gagal punya pesan sendiri.
+        // A failed disconnect has its own message.
         m.notice = None;
         m.link.start("buds".into(), false, 0);
         m.on_event(Evt::LinkResult {

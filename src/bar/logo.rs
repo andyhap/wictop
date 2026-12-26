@@ -1,8 +1,8 @@
-//! Logo kustom menu bar dari berkas gambar (`[bar] logo_path`). Decode lewat WIC SEKALI saat path
-//! berubah (bukan per frame, tanpa polling berkas), diskalakan ke kotak `BOX_PX` dengan aspek
-//! terjaga, dan disimpan sebagai piksel PBGRA. Bitmap Direct2D dibuat saat menggambar (kecil,
-//! 64x64 maks.) agar tak terikat satu perangkat gambar. Gagal apa pun = None = logo Windows,
-//! tanpa log (path pengguna tidak pernah dicatat).
+//! Custom menu bar logo from an image file (`[bar] logo_path`). Decoded via WIC ONCE when the path
+//! changes (not per frame, no file polling), scaled into a `BOX_PX` box keeping the aspect
+//! ratio, and stored as PBGRA pixels. The Direct2D bitmap is created at draw time (small,
+//! 64x64 max) so it is not tied to one render device. Any failure = None = Windows logo,
+//! with no log entry (user paths are never recorded).
 
 use std::sync::{Arc, Mutex};
 
@@ -15,15 +15,15 @@ use windows::Win32::Graphics::Imaging::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 
-/// Sisi kotak piksel hasil decode.
+/// Side of the decoded pixel box.
 pub const BOX_PX: u32 = 64;
-/// Batas berkas dan gambar: terlalu besar = ditolak (jatuh ke logo Windows).
+/// File and image limits: too large = rejected (falls back to the Windows logo).
 pub const MAX_BYTES: u64 = 8 * 1024 * 1024;
 pub const MAX_PIXELS: u64 = 4_000_000;
-/// Jenis berkas yang diterima (huruf kecil, tanpa titik).
+/// Accepted file types (lowercase, without the dot).
 pub const EXTENSIONS: [&str; 6] = ["png", "ico", "jpg", "jpeg", "bmp", "gif"];
 
-/// Gambar siap gambar: piksel PBGRA `w`×`h`.
+/// Image ready to draw: PBGRA pixels, `w`×`h`.
 pub struct Image {
     pub w: u32,
     pub h: u32,
@@ -40,7 +40,6 @@ static STATE: Mutex<State> = Mutex::new(State {
     image: None,
 });
 
-/// Ekstensi diterima?
 pub fn extension_ok(path: &str) -> bool {
     std::path::Path::new(path)
         .extension()
@@ -48,12 +47,11 @@ pub fn extension_ok(path: &str) -> bool {
         .is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Ukuran berkas dan gambar dalam batas?
 pub fn size_ok(bytes: u64, w: u32, h: u32) -> bool {
     bytes > 0 && bytes <= MAX_BYTES && w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS
 }
 
-/// Ukuran hasil skala `w`×`h` agar muat di kotak `max` (aspek terjaga, tak diperbesar).
+/// Size of `w`×`h` scaled to fit a `max` box (aspect kept, never enlarged).
 pub fn fit_size(w: u32, h: u32, max: u32) -> (u32, u32) {
     if w <= max && h <= max {
         return (w, h);
@@ -71,8 +69,8 @@ pub fn fit_size(w: u32, h: u32, max: u32) -> (u32, u32) {
     }
 }
 
-/// Persegi tujuan (kiri, atas, kanan, bawah) untuk gambar `w`×`h` di kotak `side` berpusat di
-/// (cx, cy): aspect fit, diperbesar atau dikecilkan sampai sisi terpanjang = `side`.
+/// Destination rect (left, top, right, bottom) for a `w`×`h` image in a box of `side` centered at
+/// (cx, cy): aspect fit, scaled up or down until the longer side = `side`.
 pub fn fit_rect(cx: f32, cy: f32, side: f32, w: u32, h: u32) -> (f32, f32, f32, f32) {
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
     let k = side / w.max(h);
@@ -80,13 +78,13 @@ pub fn fit_rect(cx: f32, cy: f32, side: f32, w: u32, h: u32) -> (f32, f32, f32, 
     (cx - dw / 2.0, cy - dh / 2.0, cx + dw / 2.0, cy + dh / 2.0)
 }
 
-/// Gambar logo kustom saat ini (None = pakai logo Windows).
+/// Current custom logo (None = use the Windows logo).
 pub fn current() -> Option<Arc<Image>> {
     STATE.lock().ok().and_then(|s| s.image.clone())
 }
 
-/// Selaraskan dengan `logo_path` config: decode ulang hanya bila path berubah (atau sebelumnya
-/// gagal), bebaskan bila dikosongkan. Dipanggil dari thread UI saat config dimuat.
+/// Syncs with the `logo_path` config: re-decodes only when the path changed (or failed before),
+/// frees it when cleared. Called from the UI thread when the config is loaded.
 pub fn sync(path: &str) {
     let Ok(mut s) = STATE.lock() else { return };
     if s.path == path && (path.is_empty() || s.image.is_some()) {
@@ -105,7 +103,7 @@ fn load(path: &str) -> Option<Image> {
         return None;
     }
     let bytes = std::fs::metadata(path).ok().filter(|m| m.is_file())?.len();
-    // SAFETY: objek WIC lokal; COM sudah aktif di thread UI.
+    // SAFETY: local WIC objects; COM is already initialized on the UI thread.
     unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -194,7 +192,7 @@ mod tests {
     fn missing_or_bad_path_falls_back_without_panicking() {
         assert!(load(r"C:\tidak\ada\logo.png").is_none());
         assert!(load("logo.txt").is_none());
-        // Dalam tes tak ada COM; sync() dengan path hilang tetap None dan tak crash.
+        // No COM in tests; sync() with a missing path stays None and does not crash.
         sync("");
         assert!(current().is_none());
     }

@@ -1,5 +1,5 @@
-//! Isi dan logika panel status Baterai dan Suara.
-//! Dibangun di atas widget bersama di `crate::menu::widgets` dan host `crate::menu::panel`.
+//! Contents and logic of the Battery and Sound status panels.
+//! Built on the shared widgets in `crate::menu::widgets` and the `crate::menu::panel` host.
 
 use std::rc::Rc;
 
@@ -76,7 +76,7 @@ const ID_CC_SOUND_OUTPUT_BTN: u32 = 1014;
 const ID_CC_MEDIA_PLAY: u32 = 1015;
 const ID_CC_MEDIA_NEXT: u32 = 1016;
 const ID_CC_EDIT: u32 = 1017;
-/// Tombol "Windows Controls": buka Quick Settings bawaan Windows.
+/// "Windows Controls" button: opens the built-in Windows Quick Settings.
 const ID_CC_WINDOWS: u32 = 1034;
 const ID_CC_SCREENSHOT: u32 = 1018;
 const ID_CC_DARK_MODE: u32 = 1019;
@@ -89,7 +89,7 @@ const ID_CC_FOCUS_WORK: u32 = 1031;
 const ID_CC_FOCUS_SLEEP: u32 = 1032;
 const ID_CC_FOCUS_REDUCE: u32 = 1033;
 const ID_CC_MON_SLIDER_BASE: u32 = 1100;
-// Mode sunting Pusat Kontrol (di atas 1100 + jumlah monitor).
+// Control Center edit mode (above 1100 + number of monitors).
 const ID_EDIT_OK: u32 = 1200;
 const ID_EDIT_RESET: u32 = 1201;
 const ID_PICK_CANCEL: u32 = 1202;
@@ -100,7 +100,7 @@ const ID_EDIT_SLIDER_BASE: u32 = 1230;
 const ID_EDIT_SLIDER_REMOVE_BASE: u32 = 1240;
 const ID_EDIT_ADD_BASE: u32 = 1250;
 const ID_PICK_BASE: u32 = 1300;
-/// Kontrol katalog yang hanya meluncurkan sesuatu: ACT_BASE + indeks katalog.
+/// Catalog controls that only launch something: ACT_BASE + catalog index.
 const ID_CC_ACT_BASE: u32 = 1400;
 const FOCUS_TINT: Rgb = Rgb(125, 92, 245);
 
@@ -125,7 +125,7 @@ const ID_NC_CLOSE_BASE: u32 = 200;
 const ID_TRAY_APP_BASE: u32 = 100;
 const ID_TRAY_SETTINGS: u32 = 1;
 
-/// Panel Baterai: lebar 320, tinggi 90, radius 12 (Classic).
+/// Battery panel: width 320, height 90, radius 12 (Classic).
 pub fn battery_spec(status: Option<battery::Status>) -> PanelSpec {
     let right = status
         .map(|s| format!("{}%", s.percent))
@@ -172,7 +172,7 @@ pub fn handle_battery(ev: Event) -> Outcome {
     }
 }
 
-/// Keadaan panel Suara selama terbuka.
+/// Sound panel state while open.
 pub struct SoundState {
     volume: Rc<Volume>,
     level: f32,
@@ -290,7 +290,7 @@ impl SoundState {
     }
 }
 
-/// Bangun spesifikasi panel Suara (murni, bisa dites tanpa COM).
+/// Builds the Sound panel spec (pure, testable without COM).
 pub fn sound_spec(
     level: f32,
     muted: bool,
@@ -379,7 +379,7 @@ pub use super::wifi::WifiManager as WifiPanel;
 
 pub use super::bluetooth::BtManager as BtPanel;
 
-/// Mode Focus aktif (persisten selama proses berjalan, siap untuk Tahap 11).
+/// Active Focus mode (persists while the process runs, ready for Stage 11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FocusMode {
     #[default]
@@ -412,13 +412,13 @@ pub enum CcPage {
     Sound,
 }
 
-/// State panel Pusat Kontrol Classic.
+/// State of the Classic Control Center panel.
 pub struct ControlCenterPanel {
     page: CcPage,
     wifi: WifiState,
-    /// Manajer Wi-Fi hanya hidup selama halaman Wi-Fi terbuka.
+    /// The Wi-Fi manager only lives while the Wi-Fi page is open.
     wifi_mgr: Option<WifiPanel>,
-    /// Manajer Bluetooth hanya hidup selama halaman Bluetooth terbuka (pencarian ikut berhenti).
+    /// The Bluetooth manager only lives while the Bluetooth page is open (searching stops with it).
     bt_mgr: Option<BtPanel>,
     bt: BtState,
     focus: FocusMode,
@@ -431,25 +431,25 @@ pub struct ControlCenterPanel {
     notify: Notify,
     open_settings: Notify,
     tag: usize,
-    /// Clear/Frosted: halaman utama memakai kisi modul kaca (`CcGrid`).
+    /// Clear/Frosted: the main page uses the glass module grid (`CcGrid`).
     glass: bool,
-    /// Susunan kontrol Clear/Frosted (dari `[control_center]`).
+    /// Clear/Frosted control arrangement (from `[control_center]`).
     cfg: CcConfig,
-    /// Mode sunting aktif (hanya Clear/Frosted, halaman utama).
+    /// Edit mode active (Clear/Frosted only, main page).
     edit: Option<EditState>,
-    /// Mode Pesawat menurut radio (None = tak ada radio).
+    /// Airplane Mode according to the radios (None = no radio).
     airplane: Option<bool>,
-    /// Mobile Hotspot (dibaca saat panel dibuka/disegarkan; tanpa polling).
+    /// Mobile Hotspot (read when the panel opens or refreshes; no polling).
     hotspot: Hotspot,
-    /// Operasi hotspot terakhir gagal (klik berikutnya membuka Settings).
+    /// The last hotspot operation failed (the next click opens Settings).
     hotspot_failed: bool,
-    /// Night Light (None = kunci tak ada / bentuk tak dikenali).
+    /// Night Light (None = key missing or format not recognized).
     night_light: Option<bool>,
-    /// Dikirim setelah susunan tersimpan agar Bar menyegarkan `control_center` di config memori.
+    /// Sent after the arrangement is saved so Bar refreshes `control_center` in its in-memory config.
     saved: Option<Notify>,
 }
 
-/// Keadaan mode sunting: slot yang sedang dipilih ulang (daftar "Choose a control").
+/// Edit mode state: the slot being reassigned ("Choose a control" list).
 #[derive(Clone, Copy, Debug, Default)]
 struct EditState {
     pick: Option<Slot>,
@@ -503,12 +503,12 @@ impl ControlCenterPanel {
         self.saved = Some(n);
     }
 
-    /// Pasang susunan dari config.toml (sudah divalidasi lewat `CcConfig::from_raw`).
+    /// Applies the arrangement from config.toml (already validated through `CcConfig::from_raw`).
     pub fn set_config(&mut self, cfg: CcConfig) {
         self.cfg = cfg;
     }
 
-    /// Pakai tata letak Clear/Frosted untuk halaman utama.
+    /// Use the Clear/Frosted layout for the main page.
     pub fn set_glass(&mut self, glass: bool) {
         self.glass = glass;
     }
@@ -621,8 +621,8 @@ impl ControlCenterPanel {
     pub fn spec(&self) -> PanelSpec {
         let mut spec = self.page_spec();
         if self.glass {
-            // Layar untuk animasi pergantian: utama 0, sunting 1, pilih 2, halaman lain 1 (+ layar
-            // dalam manajer Wi-Fi/Bluetooth).
+            // Screen id for the transition animation: main 0, edit 1, pick 2, other pages 1 (+ screens
+            // inside the Wi-Fi/Bluetooth managers).
             spec.anim.screen = Some(match (self.page, &self.edit) {
                 (CcPage::Main, None) => 0,
                 (CcPage::Main, Some(e)) => 1 + u8::from(e.pick.is_some()),
@@ -652,9 +652,9 @@ impl ControlCenterPanel {
         }
     }
 
-    /// Tata letak Pusat Kontrol Clear/Frosted dari isi Classic yang sama dan
-    /// susunan `cfg`: kisi kapsul + Now Playing + tombol bulat, slider, lalu "Edit Controls".
-    /// Mode sunting dan daftar pilih memakai widget yang sama dengan penanda sunting.
+    /// Clear/Frosted Control Center layout built from the same Classic contents and the
+    /// `cfg` arrangement: capsule grid + Now Playing + round buttons, sliders, then "Edit Controls".
+    /// Edit mode and the picker list use the same widgets with edit markers.
     fn glass_main_spec(&self, spec: PanelSpec) -> PanelSpec {
         let mut media = None;
         let mut sliders = Vec::new();
@@ -809,7 +809,7 @@ impl ControlCenterPanel {
         }
     }
 
-    /// Daftar "Choose a control": kontrol sekelas untuk slot yang dipilih, yang sekarang bercentang.
+    /// "Choose a control" list: controls of the selected slot's class, the current one checked.
     fn pick_spec(&self, base: PanelSpec) -> PanelSpec {
         let slot = self.edit.and_then(|e| e.pick);
         let mut widgets = vec![Widget::CcEditHeader {
@@ -842,7 +842,7 @@ impl ControlCenterPanel {
         }
     }
 
-    /// Satu kapsul kisi menurut id katalog. Di mode sunting semua id menjadi id slot.
+    /// One grid capsule by catalog id. In edit mode every id becomes a slot id.
     fn capsule_row(&self, id: &str, slot: usize, edit: bool) -> CcConnRow {
         let info = cc_layout::find(id);
         let (icon, title) = info.map_or(("", String::new()), |i| {
@@ -955,7 +955,7 @@ impl ControlCenterPanel {
         let on = self.airplane != Some(true);
         self.airplane = Some(on);
         if on {
-            // Tampilan segera: radio akan mati; status asli dibaca ulang saat Notify kembali.
+            // Shown right away: radios are about to turn off; the real state is re-read when Notify returns.
             self.wifi.radio = RadioPower::Off;
             self.bt.radio = RadioPower::Off;
         }
@@ -963,7 +963,7 @@ impl ControlCenterPanel {
         Outcome::Update(self.spec())
     }
 
-    /// Klik tile Hotspot: nyalakan/matikan di thread pekerja, atau buka Settings bila tak tersedia.
+    /// Hotspot tile click: turn it on or off on a worker thread, or open Settings if unavailable.
     fn click_hotspot(&mut self) -> Outcome {
         match hotspot::click_plan(self.hotspot, self.hotspot_failed) {
             hotspot::Click::Set(on) => {
@@ -980,7 +980,7 @@ impl ControlCenterPanel {
         }
     }
 
-    /// Klik tile Night Light: tulis blob bila dikenali, kalau tidak buka Settings.
+    /// Night Light tile click: write the blob if recognized, otherwise open Settings.
     fn click_night_light(&mut self) -> Outcome {
         let Some(now) = self.night_light else {
             system::open("ms-settings:nightlight", None);
@@ -995,7 +995,7 @@ impl ControlCenterPanel {
         }
     }
 
-    /// Jalankan aksi kontrol katalog yang hanya meluncurkan sesuatu.
+    /// Runs the action of a catalog control that only launches something.
     fn run_action(&mut self, id: &str) -> Outcome {
         match cc_layout::action(id) {
             Act::Open(target) => {
@@ -1014,7 +1014,7 @@ impl ControlCenterPanel {
         }
     }
 
-    /// Simpan susunan ke config.toml (atomik lewat persist). Tak menyentuh disk saat pengujian.
+    /// Saves the arrangement to config.toml (atomic, via persist). Does not touch the disk in tests.
     fn persist(&self) {
         #[cfg(not(test))]
         {
@@ -1165,7 +1165,7 @@ impl ControlCenterPanel {
                     left_small: CcSmallTile {
                         id: ID_CC_STAGE,
                         icon: ICON_STAGE,
-                        // Satu kata terlalu lebar untuk ubin kecil: dipecah dua baris.
+                        // A single word too wide for the small tile: split over two lines.
                         label: "Multi-\ntasking".into(),
                         active: false,
                     },
@@ -1251,7 +1251,7 @@ impl ControlCenterPanel {
             };
         };
         let mut base = m.spec();
-        // Mode daftar memakai header kembali; mode password/tersembunyi/lupakan tetap judulnya sendiri.
+        // List mode uses the back header; password, hidden, and forget modes keep their own title.
         if let Some(Widget::Title { toggle, .. }) = base.widgets.first().cloned() {
             if m.in_list_mode() {
                 base.widgets[0] = Widget::BackHeader {
@@ -1284,7 +1284,7 @@ impl ControlCenterPanel {
             };
         };
         let mut base = m.spec();
-        // Mode daftar memakai header kembali; layar pairing/lupakan tetap judulnya sendiri.
+        // List mode uses the back header; pairing and forget screens keep their own title.
         if let Some(Widget::Title { toggle, .. }) = base.widgets.first().cloned() {
             if m.in_list_mode() {
                 base.widgets[0] = Widget::BackHeader {
@@ -1487,7 +1487,7 @@ impl ControlCenterPanel {
         if self.edit.is_some() && self.page == CcPage::Main {
             return self.handle_edit(ev);
         }
-        // Halaman Wi-Fi: manajer bersama menangani semuanya kecuali tombol kembali.
+        // Wi-Fi page: the shared manager handles everything except the back button.
         if self.page == CcPage::Wifi && ev != Event::Click(ID_CC_BACK) {
             if let Some(m) = self.wifi_mgr.as_mut() {
                 return match m.handle(ev) {
@@ -1714,13 +1714,13 @@ impl ControlCenterPanel {
     }
 }
 
-/// Status Focus lengkap beserta batas waktu otomatis (bila dipilih).
+/// Full Focus status including the automatic time limit (if one was picked).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct FocusState {
     pub mode: FocusMode,
-    /// Jam:menit lokal berakhirnya Focus (ditampilkan sebagai "Until HH:MM").
+    /// Local hour:minute when Focus ends (shown as "Until HH:MM").
     pub until_hm: Option<(u8, u8)>,
-    /// Batas waktu dalam ms monotonic (`GetTickCount64`) untuk matikan otomatis.
+    /// Deadline in monotonic ms (`GetTickCount64`) for turning off automatically.
     pub until_tick: Option<u64>,
 }
 
@@ -1740,7 +1740,7 @@ impl FocusState {
     }
 }
 
-/// Hitung `(hh, mm, durasi_ms)` untuk durasi Focus: 1 jam, sampai 19:00, atau sampai 07:00 besok.
+/// Computes `(hh, mm, duration_ms)` for a Focus duration: 1 hour, until 19:00, or until 07:00 tomorrow.
 pub fn focus_deadline(now_h: u8, now_m: u8, kind: u32) -> (u8, u8, u64) {
     let now_min = u32::from(now_h) * 60 + u32::from(now_m);
     let (target_min, wait_min) = match kind {
@@ -1769,7 +1769,7 @@ pub fn focus_deadline(now_h: u8, now_m: u8, kind: u32) -> (u8, u8, u64) {
     )
 }
 
-/// Panel Focus dari ikon bar (lebar 295, margin 13).
+/// Focus panel from the bar icon (width 295, margin 13).
 pub fn focus_spec(s: &FocusState) -> PanelSpec {
     let mut widgets = vec![
         Widget::Title {
@@ -1872,7 +1872,7 @@ impl FocusPanel {
     }
 }
 
-/// Tampilan cuaca (lebar 330, suhu 34 pt, 5 kolom per jam; ganti lokasi lewat nama kota).
+/// Weather view (width 330, 34 pt temperature, 5 hourly columns; change location by city name).
 pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
     let mut widgets = Vec::new();
     match data {
@@ -1932,7 +1932,7 @@ pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
             widgets.push(Widget::Subtitle {
                 text: "Loading weather…".into(),
             });
-            // Tetap bisa pindah lokasi bila pemuatan gagal atau lambat.
+            // The location can still be changed when loading fails or is slow.
             widgets.push(Widget::Separator);
             widgets.push(Widget::ActionRow {
                 id: ID_WEATHER_LOC,
@@ -1956,10 +1956,10 @@ pub fn weather_spec(data: Option<&WeatherData>, cfg: &WeatherCfg) -> PanelSpec {
     }
 }
 
-/// Keadaan pencarian di mode Lokasi.
+/// Search state in Location mode.
 #[derive(Clone, Debug, PartialEq)]
 enum Search {
-    /// Belum mencari (menunggu Enter).
+    /// Not searched yet (waiting for Enter).
     Idle,
     Searching,
     Found(Vec<Place>),
@@ -1967,8 +1967,8 @@ enum Search {
     Failed,
 }
 
-/// Panel Cuaca dengan mode "Lokasi": nama kota diklik -> kolom "Search city" (cari hanya saat Enter),
-/// hasil, dan lokasi tersimpan. Memilih lokasi menulis `[weather]` ke config.toml.
+/// Weather panel with "Location" mode: clicking the city name -> "Search city" field (searches only on
+/// Enter), results, and saved locations. Picking a location writes `[weather]` to config.toml.
 pub struct WeatherPanel {
     cfg: WeatherCfg,
     data: Option<WeatherData>,
@@ -1995,7 +1995,7 @@ impl WeatherPanel {
         }
     }
 
-    /// Data/konfigurasi cuaca terbaru dari Bar; mode Lokasi yang sedang terbuka tidak terganggu.
+    /// Latest weather data/config from Bar; an open Location mode is not disturbed.
     pub fn set_data(&mut self, data: Option<WeatherData>, cfg: &WeatherCfg) {
         self.data = data;
         self.cfg = cfg.clone();
@@ -2088,7 +2088,7 @@ impl WeatherPanel {
         textedit::clear(ID_LOC_FIELD);
     }
 
-    /// Hasil pencarian `seq` siap (dari WM_GEOCODE). True bila tampilan berubah.
+    /// Results of search `seq` are ready (from WM_GEOCODE). True if the view changed.
     pub fn on_geo_done(&mut self, seq: u64) -> bool {
         if seq != self.seq || self.search != Search::Searching {
             return false;
@@ -2113,7 +2113,7 @@ impl WeatherPanel {
         self.persist();
     }
 
-    /// Simpan lokasi ke config.toml (atomik); setelah berhasil Bar menyegarkan bagian cuaca.
+    /// Saves the location to config.toml (atomic); on success Bar refreshes the weather section.
     fn persist(&self) {
         if save_weather(&self.cfg.city, self.cfg.lat, self.cfg.lon, &self.recent) {
             self.saved.post(0);
@@ -2175,8 +2175,8 @@ impl WeatherPanel {
     }
 }
 
-/// Tulis `[weather]` ke config.toml lewat jalur atomik yang sama dengan Pusat Kontrol. Tidak menyentuh
-/// disk saat pengujian.
+/// Writes `[weather]` to config.toml through the same atomic path as Control Center. Does not touch
+/// the disk in tests.
 fn save_weather(city: &str, lat: f64, lon: f64, recent: &[Place]) -> bool {
     #[cfg(not(test))]
     {
@@ -2194,7 +2194,7 @@ fn save_weather(city: &str, lat: f64, lon: f64, recent: &[Place]) -> bool {
     }
 }
 
-/// Nilai kunci `[weather]` yang ditulis saat lokasi berganti (lat/lon 4 desimal).
+/// `[weather]` key values written when the location changes (lat/lon with 4 decimals).
 fn weather_toml_values(
     city: &str,
     lat: f64,
@@ -2209,28 +2209,28 @@ fn weather_toml_values(
     ]
 }
 
-/// Panel Notification Center (kartu 344 + margin 10 = 364, tumpukan per app, widget Calendar & Clock).
+/// Notification Center panel (344 card + 10 margin = 364, per-app stacks, Calendar & Clock widget).
 pub struct NotificationCenterPanel {
     snap: NoticeSnapshot,
     expanded_app: Option<String>,
     group_apps: Vec<String>,
     close_ids: Vec<u32>,
-    /// Clear/Frosted: modul kaca tanpa wadah (tanpa judul, "Clear" pill, gear Settings).
+    /// Clear/Frosted: glass modules without a container (no title, "Clear" pill, Settings gear).
     glass: bool,
-    /// Versi snapshot notifikasi yang terakhir dilihat panel dan kapan terakhir disegarkan penuh:
-    /// timer panel berdetak cepat, tetapi isi hanya dibangun ulang bila snapshot berubah (mis. logo
-    /// baru selesai dimuat) atau tiap `FULL_REFRESH_MS` (jam dan kalender di widget).
+    /// Version of the notification snapshot the panel last saw, and when it was last fully refreshed:
+    /// the panel timer ticks fast, but the contents are rebuilt only when the snapshot changes (e.g. a logo
+    /// finished loading) or every `FULL_REFRESH_MS` (clock and calendar in the widget).
     seen_version: u64,
     last_full: std::time::Instant,
 }
 
-/// Selang tetap segar penuh untuk widget jam; timer panel sendiri lebih rapat (`NC_TICK_MS`).
+/// Full refresh interval for the clock widget; the panel timer itself is tighter (`NC_TICK_MS`).
 const NC_FULL_REFRESH_MS: u128 = 2000;
-/// Detak timer Notification Center; murah karena hanya membandingkan versi snapshot.
+/// Notification Center timer tick; cheap because it only compares the snapshot version.
 pub const NC_TICK_MS: u32 = 300;
 
-/// Perlu membangun ulang isi Notification Center: snapshot berubah (daftar atau logo baru) atau sudah
-/// `NC_FULL_REFRESH_MS` sejak refresh penuh terakhir.
+/// The Notification Center contents need rebuilding: the snapshot changed (new list or logo) or
+/// `NC_FULL_REFRESH_MS` have passed since the last full refresh.
 fn nc_refresh_due(seen: u64, current: u64, elapsed_ms: u128) -> bool {
     seen != current || elapsed_ms >= NC_FULL_REFRESH_MS
 }
@@ -2242,7 +2242,7 @@ impl NotificationCenterPanel {
 
     pub fn new() -> Self {
         notices::want_logos();
-        // Versi dibaca SEBELUM snapshot: yang terbit di antaranya membuat panel menyegarkan diri lagi.
+        // The version is read BEFORE the snapshot: one published in between makes the panel refresh again.
         let seen_version = notices::snapshot_version();
         let mut s = Self {
             snap: notices::snapshot(),
@@ -2472,8 +2472,8 @@ fn unix_now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Waktu notifikasi ringkas: "now", "5m ago", "3h ago", lalu "Yesterday" / jumlah hari.
-/// `ticks` = UniversalTime WinRT (100 ns sejak 1601), `now` = detik Unix.
+/// Short notification time: "now", "5m ago", "3h ago", then "Yesterday" / number of days.
+/// `ticks` = WinRT UniversalTime (100 ns since 1601), `now` = Unix seconds.
 fn relative_time(ticks: i64, now: i64) -> String {
     if ticks <= 0 {
         return String::new();
@@ -2489,7 +2489,7 @@ fn relative_time(ticks: i64, now: i64) -> String {
     }
 }
 
-/// Panel overflow ikon tray (`»` di bar saat `[items] tray_icons = "grouped"`).
+/// Tray icon overflow panel (`»` in the bar when `[items] tray_icons = "grouped"`).
 pub struct TrayPanel {
     apps: Vec<TrayApp>,
 }
@@ -2521,14 +2521,14 @@ impl TrayPanel {
                 } else {
                     trayui::Action::Left
                 };
-                // UIA memblokir hingga ~1 s dan butuh loop pesan sendiri: jalankan di thread pekerja
-                // setelah dropdown tertutup (menu konteks aplikasi butuh fokus).
+                // UIA blocks for up to ~1 s and needs its own message loop: run it on a worker thread
+                // after the dropdown closes (app context menus need focus).
                 let _ = std::thread::Builder::new()
                     .name("wictop-tray-action".into())
                     .spawn(move || {
                         let out = trayui::perform(&app.hints(), action);
-                        // Ikon tidak terjangkau lewat area notifikasi: klik kiri tetap membuka
-                        // jendela/exe aplikasi; klik kanan tidak punya padanan yang jujur.
+                        // Icon unreachable through the notification area: left-click still opens the
+                        // app window or exe; right-click has no honest equivalent.
                         if out == trayui::Outcome::NotFound && action == trayui::Action::Left {
                             tray::activate(&app);
                         }
@@ -2581,7 +2581,8 @@ pub fn tray_spec(apps: &[TrayApp]) -> PanelSpec {
     }
 }
 
-/// Judul kapsul: nama pendek agar muat di kapsul 138 px tanpa elipsis (daftar pilih memakai nama penuh).
+/// Capsule title: a short name so it fits the 138 px capsule without an ellipsis (the picker list uses
+/// the full name).
 fn capsule_title(id: &str, name: &'static str) -> &'static str {
     match id {
         "airplane" => "Airplane",
@@ -2593,7 +2594,7 @@ fn capsule_title(id: &str, name: &'static str) -> &'static str {
     }
 }
 
-/// Indeks kontrol di katalog (untuk id aksi `ID_CC_ACT_BASE + indeks`).
+/// Index of a control in the catalog (for action id `ID_CC_ACT_BASE + index`).
 fn action_index(id: &str) -> u32 {
     cc_layout::CATALOG
         .iter()
@@ -2601,7 +2602,7 @@ fn action_index(id: &str) -> u32 {
         .unwrap_or(0) as u32
 }
 
-/// Nilai kunci `[control_center]` untuk config.toml.
+/// `[control_center]` key values for config.toml.
 fn cc_toml_values(cfg: &CcConfig) -> Vec<(&'static str, String)> {
     let arr = |v: &[String]| {
         let items: Vec<String> = v.iter().map(|x| format!("\"{x}\"")).collect();
@@ -2625,7 +2626,7 @@ mod relative_time_tests {
 
     #[test]
     fn notification_ages_are_short() {
-        let now = 1_766_300_000; // detik Unix
+        let now = 1_766_300_000; // Unix seconds
         let at = |age: i64| (now - age + 11_644_473_600) * 10_000_000;
         assert_eq!(relative_time(at(5), now), "now");
         assert_eq!(relative_time(at(5 * 60), now), "5m ago");
@@ -2641,8 +2642,8 @@ mod tests {
     use super::*;
     use crate::menu::widgets;
 
-    /// Logo yang selesai dimuat tepat setelah panel dibuka (versi snapshot naik) harus tampil di
-    /// detak berikutnya, tidak menunggu refresh berkala; tanpa perubahan, isi tidak dibangun ulang.
+    /// A logo that finishes loading right after the panel opens (snapshot version goes up) must show on
+    /// the next tick, without waiting for the periodic refresh; without a change nothing is rebuilt.
     #[test]
     fn notification_center_refreshes_on_new_snapshot_or_after_two_seconds() {
         assert!(nc_refresh_due(3, 4, 0), "snapshot baru (logo/daftar)");
@@ -2714,7 +2715,7 @@ mod tests {
         );
         let l = widgets::layout(&spec);
         assert_eq!(l.width, 320.0);
-        // Slider utama berada di y=30..58 (tengah y=44, dekat spesifikasi y=46).
+        // The main slider is at y=30..58 (center y=44, close to the y=46 in the spec).
         let (top, bottom) = l.rows[1];
         let mid = (top + bottom) / 2.0;
         assert!((mid - 44.0).abs() <= 2.5, "slider mid={mid}");
@@ -2726,7 +2727,7 @@ mod tests {
             .widgets
             .iter()
             .any(|w| matches!(w, Widget::SectionHeader { label } if label == "Apps")));
-        // Tanpa aplikasi: bagian Apps tidak muncul.
+        // With no apps the Apps section does not appear.
         let no_apps = sound_spec(0.5, true, &outputs, &[]);
         assert!(!no_apps
             .widgets
@@ -2799,7 +2800,7 @@ mod tests {
             .any(|w| matches!(w, Widget::WeatherHourly { hours } if hours.len() == 1)));
     }
 
-    // ---- Pusat Kontrol Clear/Frosted: mode sunting (konfigurasi di memori, tanpa disk) ----
+    // Clear/Frosted Control Center: edit mode (in-memory config, no disk)
 
     fn glass_cc() -> ControlCenterPanel {
         let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
@@ -2861,7 +2862,7 @@ mod tests {
         assert!(matches!(spec.widgets[0], Widget::CcEditHeader { .. }));
         assert_eq!((spec.anim.screen, spec.anim.esc_cancel), (Some(1), true));
         assert_eq!(spec.enter_id, Some(ID_EDIT_OK));
-        // Klik slot kapsul 0 membuka daftar pilih sekelas, yang sekarang bercentang di atas.
+        // Clicking capsule slot 0 opens the same-class picker, the current one checked at the top.
         p.handle(Event::Click(ID_EDIT_CAP_BASE));
         let pick = p.spec();
         assert_eq!(pick.anim.screen, Some(2));
@@ -2876,10 +2877,10 @@ mod tests {
         assert_eq!(rows[0], ("Wi-Fi", ListMark::Check));
         assert!(rows.iter().skip(1).all(|r| r.1 == ListMark::None));
         assert_eq!(rows.len(), p.cfg.choices(Slot::Capsule(0)).len());
-        // Esc keluar dari daftar saja, lalu dari mode sunting; panel tidak ditutup.
+        // Esc leaves only the list, then edit mode; the panel is not closed.
         assert!(matches!(p.handle(Event::Cancel), Outcome::Update(_)));
         assert!(p.edit.is_some() && p.edit.unwrap().pick.is_none());
-        // Memilih kontrol yang sudah dipakai slot lain menukar keduanya.
+        // Picking a control already used by another slot swaps the two.
         p.handle(Event::Click(ID_EDIT_CAP_BASE));
         let want = p
             .cfg
@@ -2906,7 +2907,7 @@ mod tests {
             w,
             Widget::CcListRow { name, mark: ListMark::Plus, .. } if name == "Display"
         )));
-        // Mode sunting menambah baris "All Controls", tetapi tanpa mode sunting panel jelas lebih pendek.
+        // Edit mode adds the "All Controls" row; without edit mode the panel is clearly shorter.
         p.handle(Event::Click(ID_EDIT_OK));
         let one_slider = height(&p);
         p.handle(Event::Click(ID_CC_EDIT));
@@ -2918,7 +2919,7 @@ mod tests {
             "{full} {one_slider} {no_media}"
         );
         assert!(!p.cfg.media);
-        // Tambah kembali dari "All Controls" (Display lebih dulu, lalu Now Playing).
+        // Adding back from "All Controls" (Display first, then Now Playing).
         p.handle(Event::Click(ID_CC_EDIT));
         p.handle(Event::Click(ID_EDIT_ADD_BASE));
         assert_eq!(p.cfg.sliders, vec!["sound", "display"]);
@@ -2934,7 +2935,7 @@ mod tests {
             })
             .height
         );
-        // Reset kembali ke bawaan.
+        // Reset goes back to the default.
         p.handle(Event::Click(ID_CC_EDIT));
         p.handle(Event::Click(ID_EDIT_SLIDER_REMOVE_BASE));
         p.handle(Event::Click(ID_EDIT_RESET));
@@ -2962,7 +2963,7 @@ mod tests {
                 );
             }
         }
-        // Event slider di mode sunting diabaikan.
+        // Slider events in edit mode are ignored.
         assert!(matches!(
             p.handle(Event::Slide(ID_CC_DISPLAY_SLIDER, 0.3)),
             Outcome::Keep
@@ -2993,11 +2994,11 @@ mod tests {
         for (i, c) in cc_layout::CATALOG.iter().enumerate() {
             assert_eq!(action_index(c.id), i as u32);
         }
-        // Id peluncur tidak bertabrakan dengan id sunting/pilih.
+        // Launcher ids do not collide with edit or picker ids.
         const { assert!(ID_CC_ACT_BASE > ID_PICK_BASE + 64) };
     }
 
-    // ---- Panel Cuaca: mode Lokasi (tanpa jaringan dan tanpa tulis disk di tes) ----
+    // Weather panel: Location mode (no network and no disk writes in tests)
 
     fn wx_panel() -> WeatherPanel {
         let n = Notify::new(windows::Win32::Foundation::HWND::default(), 0);
@@ -3037,7 +3038,7 @@ mod tests {
             }
         )));
         assert_eq!(spec.anim.screen, Some(0));
-        // Saat memuat, lokasi tetap bisa diganti.
+        // The location can still be changed while loading.
         let loading = weather_spec(None, &WeatherCfg::default());
         assert!(loading.widgets.iter().any(|w| matches!(
             w,
@@ -3062,7 +3063,7 @@ mod tests {
             Widget::TextField { placeholder, masked: false, .. } if placeholder == "Search city"
         ));
         assert_eq!((spec.anim.screen, spec.anim.esc_cancel), (Some(1), true));
-        // Idle: petunjuk + lokasi tersimpan (entri rusak diabaikan).
+        // Idle: hint + saved locations (broken entries ignored).
         let texts = |sp: &PanelSpec| -> Vec<String> {
             sp.widgets
                 .iter()
@@ -3080,13 +3081,13 @@ mod tests {
             texts(&spec),
             ["Type a city and press Enter.", "Saved Locations", "Bandung"]
         );
-        // Query terlalu pendek: tidak mencari.
+        // Query too short: no search.
         assert!(matches!(
             p.handle(Event::Submit(ID_LOC_FIELD)),
             Outcome::Keep
         ));
         assert_eq!(p.search, Search::Idle);
-        // Keadaan hasil.
+        // Result states.
         for (state, want) in [
             (Search::Searching, "Searching…"),
             (Search::NoResults, "No results"),
@@ -3105,7 +3106,7 @@ mod tests {
             ["Results", "Surabaya, East Java", "Surabaya, Country"],
             "hasil tanpa 'Saved Locations'"
         );
-        // Memilih hasil: kembali ke tampilan cuaca, kota baru, data dikosongkan, recent bertambah.
+        // Picking a result: back to the weather view, new city, data cleared, recent grows.
         assert!(matches!(
             p.handle(Event::Click(ID_LOC_RESULT_BASE)),
             Outcome::Update(_)
@@ -3120,7 +3121,7 @@ mod tests {
             w,
             Widget::Title { label, .. } if label == "Surabaya"
         )));
-        // Pindah cepat lewat lokasi tersimpan; Esc/Back kembali ke cuaca.
+        // Quick switch through saved locations; Esc/Back returns to the weather.
         p.handle(Event::Click(ID_WEATHER_LOC));
         assert!(matches!(
             p.handle(Event::Click(ID_LOC_RECENT_BASE + 1)),
@@ -3131,7 +3132,7 @@ mod tests {
         p.handle(Event::Click(ID_WEATHER_LOC));
         assert!(matches!(p.handle(Event::Cancel), Outcome::Update(_)));
         assert!(!p.location);
-        // Klik hasil basi/di luar jangkauan tidak melakukan apa pun.
+        // Clicking a stale or out-of-range result does nothing.
         p.handle(Event::Click(ID_WEATHER_LOC));
         assert!(matches!(
             p.handle(Event::Click(ID_LOC_RESULT_BASE + 3)),
@@ -3153,7 +3154,7 @@ mod tests {
             ("Jakarta", -6.2088, 106.8456)
         );
         assert_eq!(geocode::parse_recent(&c.weather.recent).len(), 1);
-        // config.toml bawaan tetap valid dan recent kosong.
+        // The default config.toml is still valid and recent is empty.
         let d = crate::config::Config::parse(include_str!("../../config.toml")).unwrap();
         assert!(d.weather.recent.is_empty());
     }

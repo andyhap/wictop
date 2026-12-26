@@ -1,9 +1,9 @@
-//! Jaga agar jendela biasa tidak tertinggal sebagian di bawah menu bar (puncaknya tak terjangkau).
-//! Keputusan murni di `clamp_top`; pemanggilnya hanya mengumpulkan fakta jendela.
+//! Keeps ordinary windows from sitting partly under the menu bar (their top would be unreachable).
+//! The decision is pure in `clamp_top`; the caller only collects facts about the window.
 
 use windows::Win32::Foundation::{HWND, RECT};
 
-/// Fakta jendela yang menentukan boleh tidaknya dipindah.
+/// Window facts that decide whether it may be moved.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Flags {
     pub visible: bool,
@@ -13,12 +13,12 @@ pub struct Flags {
     pub tool_window: bool,
     pub own_process: bool,
     pub shell: bool,
-    /// Sedang diseret/diubah ukurannya (GUI_INMOVESIZE).
+    /// Being dragged or resized (GUI_INMOVESIZE).
     pub dragging: bool,
 }
 
-/// Puncak baru (koordinat layar) bila jendela perlu diturunkan ke bawah bar, selain itu `None`.
-/// `mon` = rect monitor jendela, `work` = area kerjanya (bar sudah dikurangkan). Ukuran tidak berubah.
+/// New top (screen coordinates) if the window must be moved down below the bar, otherwise `None`.
+/// `mon` = rect of the window's monitor, `work` = its work area (bar already excluded). Size is unchanged.
 pub fn clamp_top(win: RECT, mon: RECT, work: RECT, f: Flags) -> Option<i32> {
     if !f.visible
         || f.iconic
@@ -31,11 +31,11 @@ pub fn clamp_top(win: RECT, mon: RECT, work: RECT, f: Flags) -> Option<i32> {
     {
         return None;
     }
-    // Monitor tanpa bar di atas: area kerja mulai di tepi monitor.
+    // Monitor without a bar at the top: the work area starts at the monitor edge.
     if work.top <= mon.top {
         return None;
     }
-    // Menutup seluruh monitor = fullscreen.
+    // Covering the whole monitor = fullscreen.
     if win.left <= mon.left
         && win.top <= mon.top
         && win.right >= mon.right
@@ -43,7 +43,7 @@ pub fn clamp_top(win: RECT, mon: RECT, work: RECT, f: Flags) -> Option<i32> {
     {
         return None;
     }
-    // Hanya bila sebagian besar jendela ada di monitor ini (pusatnya di dalam).
+    // Only when most of the window is on this monitor (its center is inside).
     let (cx, cy) = ((win.left + win.right) / 2, (win.top + win.bottom) / 2);
     if cx < mon.left || cx >= mon.right || cy < mon.top || cy >= mon.bottom {
         return None;
@@ -51,8 +51,8 @@ pub fn clamp_top(win: RECT, mon: RECT, work: RECT, f: Flags) -> Option<i32> {
     (win.top < work.top).then_some(work.top)
 }
 
-/// Pembatas laju: jendela yang sama tidak dipindah lebih dari sekali per `MIN_GAP_MS`
-/// (mencegah tarik-menarik dengan aplikasi yang memaksa posisinya).
+/// Rate limiter: the same window is moved at most once per `MIN_GAP_MS`
+/// (avoids a tug-of-war with apps that force their position).
 pub const MIN_GAP_MS: u64 = 500;
 
 pub fn rate_ok(last: Option<(isize, u64)>, hwnd: HWND, now: u64) -> bool {
@@ -157,14 +157,14 @@ mod tests {
 
     #[test]
     fn centre_rule_for_windows_half_off_monitor() {
-        // Pusat di dalam monitor: dikoreksi.
+        // Center inside the monitor: corrected.
         assert_eq!(
             clamp_top(r(1500, -20, 2300, 600), MON, WORK, ok()),
             Some(24)
         );
-        // Pusat di monitor sebelah kanan: dibiarkan.
+        // Center on the monitor to the right: left alone.
         assert_eq!(clamp_top(r(1800, -20, 3000, 600), MON, WORK, ok()), None);
-        // Pusat di atas monitor (monitor lain di atas): dibiarkan.
+        // Center above the monitor (another monitor on top): left alone.
         assert_eq!(clamp_top(r(100, -900, 900, -10), MON, WORK, ok()), None);
     }
 

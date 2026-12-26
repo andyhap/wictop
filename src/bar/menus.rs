@@ -1,6 +1,6 @@
-//! Isi menu bar (label Inggris) dan aksinya: logo, nama aplikasi (tebal), judul menu
-//! aplikasi, bahasa input, volume. Menu dibangun saat dibuka; aksi dijalankan `bar` setelah menu
-//! tertutup.
+//! Menu bar contents (English labels) and their actions: logo, app name (bold), app menu
+//! titles, input language, volume. Menus are built when opened; `bar` runs the action after the menu
+//! closes.
 
 use std::path::PathBuf;
 
@@ -30,12 +30,12 @@ pub enum Power {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// ShellExecute (URI, program, atau file) dengan argumen.
+    /// ShellExecute (URI, program, or file) with arguments.
     Open(String, Option<String>),
     Power(Power),
     AboutWictop,
     OpenSettings,
-    /// Pindai ulang log pemakaian AI sekarang.
+    /// Rescan the AI usage logs now.
     AiRefresh,
     OpenConfig,
     Reload,
@@ -55,33 +55,33 @@ pub enum Action {
     BringAllToFront,
     Activate(isize),
     ToggleHidden,
-    /// Kombinasi tombol ke aplikasi aktif.
+    /// Key combination to the active app.
     Keys(Chord),
-    /// WM_COMMAND ke jendela aplikasi aktif (menu Win32 asli).
+    /// WM_COMMAND to the active app's window (native Win32 menu).
     Command(u32),
-    /// Buka Windows Quick Settings (Win+A).
+    /// Open Windows Quick Settings (Win+A).
     QuickSettings,
-    /// Buka Windows Notification Center (Win+N).
+    /// Open the Windows Notification Center (Win+N).
     WinNotifications,
-    /// Fokuskan atau buka aplikasi tray.
+    /// Focus or open a tray app.
     TrayOpen(TrayApp),
-    /// Tutup aplikasi tray secara sopan (WM_CLOSE).
+    /// Close a tray app politely (WM_CLOSE).
     TrayQuit(u32),
 }
 
-/// Aplikasi aktif yang menjadi sasaran menu.
+/// The active app the menus act on.
 #[derive(Clone, Default)]
 pub struct Target {
-    /// Jendela akar (pemilik teratas).
+    /// Root window (topmost owner).
     pub window: HWND,
-    /// Jendela yang benar-benar di depan sebelum menu dibuka (bisa dialog milik `window`).
+    /// The window that was really in front before the menu opened (may be a dialog owned by `window`).
     pub focus: HWND,
     pub pid: u32,
     pub name: String,
     pub path: String,
 }
 
-/// Pengumpul aksi: id baris = posisi aksi + 1.
+/// Action collector: row id = action position + 1.
 #[derive(Default)]
 pub struct Builder {
     pub actions: Vec<Action>,
@@ -102,7 +102,7 @@ fn open(uri: &str) -> Action {
     Action::Open(uri.into(), None)
 }
 
-/// Menu logo (dengan padanan Windows) plus menu wictop sendiri.
+/// Logo menu (Windows equivalents) plus wictop's own menu.
 pub fn logo(b: &mut Builder) -> Menu {
     let recent = recent_items();
     let recent = if recent.is_empty() {
@@ -156,7 +156,7 @@ pub fn logo(b: &mut Builder) -> Menu {
     ])
 }
 
-/// 10 item terbaru folder Recent Windows (dibaca saat menu dibuka).
+/// The 10 newest items in the Windows Recent folder (read when the menu opens).
 fn recent_items() -> Vec<(String, PathBuf)> {
     let Some(dir) =
         std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\Windows\Recent"))
@@ -189,7 +189,7 @@ fn recent_items() -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Menu nama aplikasi. `hidden` = ada jendela yang disembunyikan Hide/Hide Others.
+/// App name menu. `hidden` = some window was hidden by Hide/Hide Others.
 pub fn app(b: &mut Builder, t: &Target, hidden: bool) -> Menu {
     let name = if t.name.is_empty() { "App" } else { &t.name };
     let settings = Chord {
@@ -213,9 +213,9 @@ pub fn app(b: &mut Builder, t: &Target, hidden: bool) -> Menu {
     ])
 }
 
-/// Baris Window bersama: Minimize, Zoom, Bring All to Front, lalu jendela aplikasi (maks 20).
+/// Shared Window rows: Minimize, Zoom, Bring All to Front, then the app's windows (max 20).
 fn window_rows(b: &mut Builder, t: &Target) -> Vec<Row> {
-    // SAFETY: jendela boleh sudah hilang; fungsi hanya membaca.
+    // SAFETY: the window may already be gone; these functions only read.
     let (style, zoomed) = unsafe {
         if IsWindow(Some(t.window)).as_bool() {
             (
@@ -248,7 +248,7 @@ fn window_rows(b: &mut Builder, t: &Target) -> Vec<Row> {
     rows
 }
 
-/// Jendela milik aplikasi sasaran (jendela UWP berbagi proses bingkai: hanya jendela itu sendiri).
+/// Windows of the target app (UWP windows share the frame host process: only the window itself).
 pub fn app_windows(t: &Target) -> Vec<HWND> {
     if t.pid == 0 {
         return Vec::new();
@@ -260,12 +260,12 @@ pub fn app_windows(t: &Target) -> Vec<HWND> {
     all
 }
 
-/// Menu Window wictop (untuk aplikasi dengan menu Win32 asli tanpa menu Window).
+/// wictop's Window menu (for apps with a native Win32 menu that lacks a Window menu).
 pub fn window_menu(b: &mut Builder, t: &Target) -> Menu {
     Menu::new(window_rows(b, t)).tidy()
 }
 
-/// Menu judul ke-`index` dari tabel palsu `kind`.
+/// Menu for title number `index` from the fake table for `kind`.
 pub fn fake(b: &mut Builder, t: &Target, kind: appmenu::Kind, index: usize) -> Option<Menu> {
     let (_, rows) = appmenu::table(kind).get(index)?;
     let mut out = Vec::new();
@@ -292,7 +292,7 @@ pub fn fake(b: &mut Builder, t: &Target, kind: appmenu::Kind, index: usize) -> O
     Some(Menu::new(out).tidy())
 }
 
-/// Indeks judul `index` di menu bar asli (melewati "Window" yang disisipkan wictop).
+/// Index of title `index` in the real menu bar (skipping the "Window" entry wictop inserted).
 pub fn real_index(menus: &AppMenus, index: usize, real_titles: usize) -> Option<usize> {
     let inserted = menus.titles.len() > real_titles;
     let window_at = menus.titles.iter().position(|t| t == "Window");
@@ -303,8 +303,8 @@ pub fn real_index(menus: &AppMenus, index: usize, real_titles: usize) -> Option<
     }
 }
 
-/// Isi submenu Win32 asli: satu tingkat submenu dipertahankan, yang lebih dalam diratakan
-/// dengan pemisah. Item tanpa teks (digambar pemiliknya) dilewati.
+/// Contents of a native Win32 submenu: one level of submenus is kept, deeper ones are flattened
+/// with separators. Items without text (owner-drawn) are skipped.
 pub fn real(b: &mut Builder, menu: HMENU, depth: u32) -> Menu {
     let mut rows = Vec::new();
     for item in appmenu::items(menu) {
@@ -338,7 +338,7 @@ pub fn real(b: &mut Builder, menu: HMENU, depth: u32) -> Menu {
     Menu::new(rows).tidy()
 }
 
-/// Bahasa input: satu baris per layout "<badge>   <nama>".
+/// Input language: one row per layout, "<badge>   <name>".
 pub fn input(b: &mut Builder, target: HWND, label: InputLabel) -> Menu {
     let current = keyboard::current(target);
     let mut rows: Vec<Row> = keyboard::installed()
@@ -367,7 +367,7 @@ pub fn volume(b: &mut Builder, muted: bool) -> Menu {
     ])
 }
 
-/// Menu klik kanan ikon AI: segarkan pemakaian atau buka Settings.
+/// Right-click menu of the AI icon: refresh usage or open Settings.
 pub fn ai_context(b: &mut Builder) -> Menu {
     Menu::new(vec![
         b.item("Refresh", Action::AiRefresh),
@@ -376,7 +376,7 @@ pub fn ai_context(b: &mut Builder) -> Menu {
     ])
 }
 
-/// Menu klik kanan jam: tanggal panjang, Date & Time Settings, Windows Notification Center.
+/// Right-click menu of the clock: long date, Date & Time Settings, Windows Notification Center.
 pub fn clock_context(b: &mut Builder, long_date: &str) -> Menu {
     Menu::new(vec![
         Row::header(long_date),
@@ -386,7 +386,7 @@ pub fn clock_context(b: &mut Builder, long_date: &str) -> Menu {
     ])
 }
 
-/// Menu klik kanan Control Center: aplikasi tray tersembunyi + Windows Quick Settings.
+/// Right-click menu of Control Center: hidden tray apps + Windows Quick Settings.
 pub fn control_context(b: &mut Builder, tray_apps: &[TrayApp]) -> Menu {
     let mut rows = Vec::new();
     if tray_apps.is_empty() {
@@ -411,12 +411,12 @@ pub fn control_context(b: &mut Builder, tray_apps: &[TrayApp]) -> Menu {
 const ADVANCED: windows::core::PCWSTR =
     windows::core::w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
 
-/// Explorer menampilkan file tersembunyi?
+/// Is Explorer showing hidden files?
 pub fn hidden_files() -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     let mut value = 0u32;
     let mut size = 4u32;
-    // SAFETY: keluaran ke variabel lokal dengan ukuran yang benar.
+    // SAFETY: output goes to a local variable of the correct size.
     let ok = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -432,12 +432,12 @@ pub fn hidden_files() -> bool {
     ok && value == 1
 }
 
-/// Balik "Show Hidden Files" lalu minta jendela Explorer menyegarkan tampilannya.
+/// Toggles "Show Hidden Files", then asks Explorer windows to refresh their view.
 pub fn toggle_hidden_files() {
     use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD};
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     let value: u32 = if hidden_files() { 2 } else { 1 };
-    // SAFETY: data lokal 4 byte.
+    // SAFETY: 4 bytes of local data.
     unsafe {
         let _ = RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(real_index(&m, 1, 3), Some(1));
         assert_eq!(real_index(&m, 2, 3), None);
         assert_eq!(real_index(&m, 3, 3), Some(2));
-        // Aplikasi punya Window sendiri: tidak ada sisipan.
+        // The app has its own Window menu: nothing inserted.
         assert_eq!(real_index(&m, 2, 4), Some(2));
     }
 

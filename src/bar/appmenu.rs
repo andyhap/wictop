@@ -1,11 +1,11 @@
-//! Judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi aktif.
+//! App menu titles (File, Edit, View, ...) after the active app name.
 //!
-//! 1. Menu Win32 asli: kalau jendela aplikasi punya menu bar (GetMenu) yang semua judulnya berteks.
-//!    Sebelum isinya dibaca, aplikasi diberi WM_INITMENU/WM_INITMENUPOPUP di thread lain (dengan
-//!    batas waktu, supaya aplikasi macet tidak menahan bar) agar centang dan baris nonaktif terkini.
-//!    Pilihan dikirim sebagai WM_COMMAND ke jendela itu.
-//! 2. Selain itu tabel per aplikasi (nama exe) dengan kombinasi tombol yang dikirim ke aplikasi.
-//! 3. Menu Window selalu dari wictop: Minimize, Zoom, Bring All to Front, daftar jendela.
+//! 1. Native Win32 menu: when the app window has a menu bar (GetMenu) whose titles all have text.
+//!    Before its contents are read, the app gets WM_INITMENU/WM_INITMENUPOPUP on another thread (with
+//!    a timeout, so a hung app does not stall the bar) so checks and disabled rows are current.
+//!    The choice is sent to that window as WM_COMMAND.
+//! 2. Otherwise a per-app table (by exe name) of key combinations sent to the app.
+//! 3. The Window menu always comes from wictop: Minimize, Zoom, Bring All to Front, window list.
 
 use std::ffi::c_void;
 
@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::system::{from_wide, keys, Notify};
 
-/// Jenis aplikasi untuk tabel menu palsu.
+/// App kind for the fake menu table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Browser,
@@ -34,7 +34,7 @@ pub enum Kind {
     Unknown,
 }
 
-/// Pilih tabel dari nama exe (tanpa .exe, huruf bebas). `shell` = jendela Explorer/desktop.
+/// Picks the table from the exe name (no .exe, any case). `shell` = Explorer window or desktop.
 pub fn kind(exe: &str, shell: bool) -> Kind {
     if shell {
         return Kind::Explorer;
@@ -51,12 +51,12 @@ pub fn kind(exe: &str, shell: bool) -> Kind {
     }
 }
 
-/// Baris tabel: (teks, kombinasi tombol atau aksi khusus "@..."); teks "-" = pemisah.
+/// Table row: (text, key combination or special "@..." action); text "-" = separator.
 pub type Rows = &'static [(&'static str, &'static str)];
 pub type Table = &'static [(&'static str, Rows)];
 
 const SEP: (&str, &str) = ("-", "");
-/// Baris Window bersama (diisi wictop: Minimize, Zoom, Bring All to Front, daftar jendela).
+/// Shared Window rows (filled by wictop: Minimize, Zoom, Bring All to Front, window list).
 pub const WINDOW: &str = "@window";
 
 const EDIT: Rows = &[
@@ -424,17 +424,17 @@ pub fn table(kind: Kind) -> Table {
     }
 }
 
-/// Isi kolom kedua tabel.
+/// Second column of the table.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Spec {
     Keys(keys::Chord),
-    /// Baris Window bersama.
+    /// Shared Window rows.
     Window,
-    /// Baris nonaktif ("No Items").
+    /// Disabled row ("No Items").
     Disabled,
-    /// Centang "Show Hidden Files" Explorer.
+    /// Explorer "Show Hidden Files" checkmark.
     Hidden,
-    /// Jalankan program/URI: "program argumen".
+    /// Run a program or URI: "program arguments".
     Open(String),
 }
 
@@ -450,24 +450,24 @@ pub fn spec(text: &str) -> Option<Spec> {
     }
 }
 
-/// Sumber menu aplikasi aktif.
+/// Source of the active app's menus.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum Source {
     #[default]
     None,
-    /// Menu bar Win32 milik jendela (handle sebagai isize supaya Send).
+    /// The window's Win32 menu bar (handle as isize so it is Send).
     Real(isize),
     Fake(Kind),
 }
 
-/// Judul yang ditampilkan dan sumber isinya.
+/// Titles shown and where their contents come from.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct AppMenus {
     pub titles: Vec<String>,
     pub source: Source,
 }
 
-/// "&File" -> "File", "&&" -> "&"; teks setelah tab dibuang (lihat `split`).
+/// "&File" -> "File", "&&" -> "&"; text after a tab is dropped (see `split`).
 pub fn strip_mnemonic(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -484,7 +484,7 @@ pub fn strip_mnemonic(text: &str) -> String {
     out
 }
 
-/// Teks item menu Win32 "&Save\tCtrl+S" -> ("Save", "Ctrl+S").
+/// Win32 menu item text "&Save\tCtrl+S" -> ("Save", "Ctrl+S").
 pub fn split(text: &str) -> (String, String) {
     let (label, key) = text.split_once('\t').unwrap_or((text, ""));
     (
@@ -493,12 +493,12 @@ pub fn split(text: &str) -> (String, String) {
     )
 }
 
-/// Judul menu untuk jendela `window` (aplikasi dengan nama exe `exe`).
+/// Menu titles for window `window` (app with exe name `exe`).
 pub fn detect(window: HWND, exe: &str, shell: bool) -> AppMenus {
     if let Some((menu, titles)) = real_titles(window) {
         let mut titles = titles;
         if !titles.iter().any(|t| t.eq_ignore_ascii_case("window")) {
-            // Menu Window wictop disisipkan sebelum Help (atau di akhir).
+            // wictop's Window menu is inserted before Help (or at the end).
             let at = titles
                 .iter()
                 .position(|t| t.eq_ignore_ascii_case("help"))
@@ -517,10 +517,10 @@ pub fn detect(window: HWND, exe: &str, shell: bool) -> AppMenus {
     }
 }
 
-/// Satu item menu Win32.
+/// One Win32 menu item.
 pub struct RawItem {
     pub separator: bool,
-    /// Kosong untuk item yang digambar pemiliknya (teksnya tidak bisa dibaca).
+    /// Empty for owner-drawn items (their text cannot be read).
     pub text: String,
     pub id: u32,
     pub disabled: bool,
@@ -529,7 +529,7 @@ pub struct RawItem {
 }
 
 pub fn items(menu: HMENU) -> Vec<RawItem> {
-    // SAFETY: handle menu boleh milik proses lain (objek USER); buffer lokal.
+    // SAFETY: the menu handle may belong to another process (USER object); local buffer.
     unsafe {
         let n = GetMenuItemCount(Some(menu));
         (0..n.max(0) as u32)
@@ -560,9 +560,9 @@ pub fn items(menu: HMENU) -> Vec<RawItem> {
     }
 }
 
-/// Menu bar Win32 yang bisa ditampilkan: ada, tidak macet, semua judul berteks.
+/// A displayable Win32 menu bar: present, not hung, every title has text.
 fn real_titles(window: HWND) -> Option<(HMENU, Vec<String>)> {
-    // SAFETY: jendela/menu boleh sudah hilang; fungsi hanya membaca.
+    // SAFETY: the window or menu may already be gone; these functions only read.
     unsafe {
         if window.is_invalid() || IsHungAppWindow(window).as_bool() {
             return None;
@@ -580,15 +580,15 @@ fn real_titles(window: HWND) -> Option<(HMENU, Vec<String>)> {
     }
 }
 
-/// Minta aplikasi menyiapkan submenu ke-`index` (centang, nonaktif) di thread lain; `done`
-/// dikirim setelah selesai atau batas waktu habis.
+/// Asks the app to prepare submenu `index` (checks, disabled state) on another thread; `done`
+/// is sent once it finishes or the timeout expires.
 pub fn prepare(window: HWND, menu: isize, index: usize, done: Notify) {
     let window = window.0 as isize;
     std::thread::spawn(move || {
         let window = HWND(window as *mut c_void);
         let menu = HMENU(menu as *mut c_void);
         let send = |msg: u32, wparam: usize, lparam: isize| {
-            // SAFETY: pesan tanpa pointer; batas waktu mencegah menunggu aplikasi macet.
+            // SAFETY: message without pointers; the timeout avoids waiting on a hung app.
             unsafe {
                 SendMessageTimeoutW(
                     window,
@@ -614,7 +614,7 @@ pub fn prepare(window: HWND, menu: isize, index: usize, done: Notify) {
     });
 }
 
-/// Submenu judul ke-`index` dari menu bar (judul = item bukan pemisah) dan posisinya di menu.
+/// Submenu of title number `index` in the menu bar (titles = non-separator items) and its menu position.
 pub fn submenu(menu: isize, index: usize) -> Option<(usize, HMENU)> {
     let menu = HMENU(menu as *mut c_void);
     items(menu)
@@ -625,7 +625,7 @@ pub fn submenu(menu: isize, index: usize) -> Option<(usize, HMENU)> {
         .and_then(|(position, item)| item.submenu.map(|s| (position, s)))
 }
 
-/// Jendela tingkat atas milik proses `pid` yang tampil di Alt+Tab, urut depan ke belakang.
+/// Top-level windows of process `pid` shown in Alt+Tab, ordered front to back.
 pub fn windows_of(pid: u32) -> Vec<HWND> {
     alt_tab_windows()
         .into_iter()
@@ -635,19 +635,19 @@ pub fn windows_of(pid: u32) -> Vec<HWND> {
 
 pub fn process_of(hwnd: HWND) -> u32 {
     let mut pid = 0;
-    // SAFETY: keluaran ke variabel lokal.
+    // SAFETY: output goes to a local variable.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
     pid
 }
 
-/// Semua jendela tingkat atas yang terlihat, berjudul, tanpa pemilik, bukan tool window, tidak
-/// disembunyikan DWM (urutan z: depan dulu).
+/// All visible, titled, unowned top-level windows that are not tool windows and not
+/// cloaked by DWM (z-order: front first).
 pub fn alt_tab_windows() -> Vec<HWND> {
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        // SAFETY: lparam menunjuk Vec milik pemanggil selama enumerasi.
+        // SAFETY: lparam points to the caller's Vec during enumeration.
         let list = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
         let mut cloaked = 0u32;
-        // SAFETY: hanya membaca atribut jendela.
+        // SAFETY: only reads window attributes.
         let shown = unsafe {
             IsWindowVisible(hwnd).as_bool()
                 && GetWindow(hwnd, GW_OWNER).is_err()
@@ -668,7 +668,7 @@ pub fn alt_tab_windows() -> Vec<HWND> {
         true.into()
     }
     let mut list: Vec<HWND> = Vec::new();
-    // SAFETY: `list` hidup selama enumerasi yang sinkron.
+    // SAFETY: `list` lives for the duration of the synchronous enumeration.
     unsafe {
         let _ = EnumWindows(Some(visit), LPARAM(&mut list as *mut Vec<HWND> as isize));
     }
@@ -677,13 +677,13 @@ pub fn alt_tab_windows() -> Vec<HWND> {
 
 pub fn title_of(hwnd: HWND) -> String {
     let mut buffer = [0u16; 256];
-    // SAFETY: buffer lokal.
+    // SAFETY: local buffer.
     let n = unsafe { GetWindowTextW(hwnd, &mut buffer) }.max(0) as usize;
     String::from_utf16_lossy(&buffer[..n])
 }
 
-/// Lebar judul yang muat sebelum `limit`: judul dari kiri dipertahankan, sisanya disembunyikan
-/// (tidak pernah dipotong di tengah). `widths` sudah termasuk padding.
+/// Title widths that fit before `limit`: titles are kept from the left, the rest hidden
+/// (never cut in the middle). `widths` already include padding.
 pub fn fit(widths: &[f32], start: f32, limit: f32) -> usize {
     let mut x = start;
     widths
@@ -738,7 +738,7 @@ mod tests {
                     }
                     let parsed = spec(chord);
                     assert!(parsed.is_some(), "{k:?} {title} {label}: {chord}");
-                    // Teks tampilan sama dengan teks di tabel (tidak ada ejaan ganda).
+                    // Display text equals the table text (no double spelling).
                     if let Some(Spec::Keys(c)) = parsed {
                         assert_eq!(keys::label(&c), *chord, "{k:?} {title} {label}");
                     }

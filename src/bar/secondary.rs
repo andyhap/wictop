@@ -1,8 +1,8 @@
-//! Jendela bantu bar di thread UI yang sama:
-//! - `EdgeTrigger` (`WictopEdge`): strip 1 px tak terlihat di tepi atas monitor saat bar
-//!   tersembunyi (auto-hide / hide_on_maximized); memicu tampil tanpa polling mouse.
-//! - `SecondaryBar` (`WictopBarSecondary`): bar tambahan untuk monitor selain utama saat
-//!   `all_monitors = true`, masing-masing dengan AppBar, DPI, dan backdrop sendiri.
+//! Helper windows of the bar on the same UI thread:
+//! - `EdgeTrigger` (`WictopEdge`): invisible 1 px strip at the monitor's top edge while the bar is
+//!   hidden (auto-hide / hide_on_maximized); shows it again without polling the mouse.
+//! - `SecondaryBar` (`WictopBarSecondary`): extra bar for non-primary monitors when
+//!   `all_monitors = true`, each with its own AppBar, DPI, and backdrop.
 
 use std::cell::{Cell, OnceCell};
 
@@ -27,24 +27,24 @@ use crate::theme::BarLook;
 pub const CLASS_EDGE: PCWSTR = w!("WictopEdge");
 pub const CLASS_SECONDARY: PCWSTR = w!("WictopBarSecondary");
 
-/// Pesan dari EdgeTrigger ke bar utama.
+/// Message from the EdgeTrigger to the main bar.
 pub const WM_EDGE_ENTER: u32 = WM_APP + 50;
 pub const WM_EDGE_LEAVE: u32 = WM_APP + 51;
-/// Pesan dari SecondaryBar ke bar utama: wparam = HWND bar sekunder, lparam = x klien (piksel).
+/// Message from a SecondaryBar to the main bar: wparam = secondary bar HWND, lparam = client x (pixels).
 pub const WM_SEC_DOWN: u32 = WM_APP + 52;
 pub const WM_SEC_UP: u32 = WM_APP + 53;
-/// Klik kanan di SecondaryBar: wparam = HWND bar sekunder, lparam = lparam WM_CONTEXTMENU asli.
+/// Right-click on a SecondaryBar: wparam = secondary bar HWND, lparam = original WM_CONTEXTMENU lparam.
 pub const WM_SEC_CONTEXT: u32 = WM_APP + 54;
-/// AppBar callback di SecondaryBar: wparam = HWND bar sekunder.
+/// AppBar callback on a SecondaryBar: wparam = secondary bar HWND.
 pub const WM_SEC_APPBAR: u32 = WM_APP + 55;
-/// ABN_FULLSCREENAPP di SecondaryBar: minta bar utama membaca ulang fullscreen per monitor.
+/// ABN_FULLSCREENAPP on a SecondaryBar: asks the main bar to re-read fullscreen state per monitor.
 pub const WM_SEC_FULLSCREEN: u32 = WM_APP + 56;
 
 fn register_classes() {
     thread_local! { static DONE: OnceCell<()> = const { OnceCell::new() }; }
     DONE.with(|d| {
         d.get_or_init(|| {
-            // SAFETY: pendaftaran kelas jendela biasa.
+            // SAFETY: ordinary window class registration.
             unsafe {
                 let Ok(module) = GetModuleHandleW(None) else {
                     return;
@@ -69,7 +69,7 @@ fn register_classes() {
     });
 }
 
-/// Strip 1 px transparan di tepi atas layar yang membangunkan bar tersembunyi (0% CPU saat diam).
+/// Transparent 1 px strip at the top edge of the screen that wakes the hidden bar (0% CPU while idle).
 pub struct EdgeTrigger {
     hwnd: HWND,
 }
@@ -77,7 +77,7 @@ pub struct EdgeTrigger {
 impl EdgeTrigger {
     pub fn new(owner: HWND) -> Option<Self> {
         register_classes();
-        // SAFETY: kelas sudah terdaftar; alpha 1/255 tak terlihat namun menerima WM_MOUSEMOVE.
+        // SAFETY: the class is registered; alpha 1/255 is invisible yet still receives WM_MOUSEMOVE.
         unsafe {
             let module = GetModuleHandleW(None).ok()?;
             let hwnd = CreateWindowExW(
@@ -102,7 +102,7 @@ impl EdgeTrigger {
     }
 
     pub fn show(&self, monitor: RECT) {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -117,7 +117,7 @@ impl EdgeTrigger {
     }
 
     pub fn hide(&self) {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
@@ -126,14 +126,14 @@ impl EdgeTrigger {
 
 impl Drop for EdgeTrigger {
     fn drop(&mut self) {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
     }
 }
 
-/// Bar tambahan pada monitor selain utama (saat `all_monitors = true`).
+/// Extra bar on a non-primary monitor (when `all_monitors = true`).
 pub struct SecondaryBar {
     pub hwnd: HWND,
     pub device: String,
@@ -141,14 +141,14 @@ pub struct SecondaryBar {
     pub appbar: AppBar,
     canvas: Option<Canvas>,
     pub slots: Vec<Slot>,
-    /// Ada aplikasi fullscreen di monitor ini: bar turun di bawah jendela (z-order), tidak dihapus.
+    /// A fullscreen app is on this monitor: the bar goes below the window (z-order), it is not removed.
     covered: Cell<Option<HWND>>,
 }
 
 impl SecondaryBar {
     pub fn new(owner: HWND, gpu: &Gpu, device: String, monitor: RECT) -> Option<Self> {
         register_classes();
-        // SAFETY: kelas sudah terdaftar; GWLP_USERDATA menyimpan owner HWND.
+        // SAFETY: the class is registered; GWLP_USERDATA stores the owner HWND.
         unsafe {
             let module = GetModuleHandleW(None).ok()?;
             let hwnd = CreateWindowExW(
@@ -182,17 +182,17 @@ impl SecondaryBar {
     }
 
     pub fn scale(&self) -> f32 {
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0
     }
 
-    /// Jendela fullscreen yang sedang dilacak di monitor ini (None = tidak ada).
+    /// Fullscreen window currently tracked on this monitor (None = none).
     pub fn covered_by(&self) -> Option<HWND> {
         self.covered.get()
     }
 
-    /// Nyalakan/matikan mode "ada aplikasi fullscreen di monitor ini": bar mundur ke dasar urutan z
-    /// (tertutup aplikasi) atau kembali di atas. Mengembalikan true bila keadaan berubah.
+    /// Turns "a fullscreen app is on this monitor" mode on or off: the bar drops to the bottom of the z-order
+    /// (covered by the app) or comes back on top. Returns true if the state changed.
     pub fn set_covered(&self, window: Option<HWND>) -> bool {
         let was = self.covered.replace(window);
         if was.is_some() == window.is_some() {
@@ -203,7 +203,7 @@ impl SecondaryBar {
         } else {
             HWND_TOPMOST
         };
-        // SAFETY: hwnd milik kita; hanya urutan z.
+        // SAFETY: the hwnd is ours; z-order only.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -222,7 +222,7 @@ impl SecondaryBar {
         backdrop::apply(self.hwnd, look, rounded);
     }
 
-    /// Animasi muncul: opasitas + geser isi bar sekunder (latar sudah terpasang penuh).
+    /// Appear animation: opacity + slide of the secondary bar content (the background is already fully set).
     pub fn reveal(&mut self, gpu: &Gpu, items: f32, offset_y: f32) {
         if self.canvas.is_none() {
             self.canvas = Canvas::new(gpu, self.hwnd).ok();
@@ -232,11 +232,11 @@ impl SecondaryBar {
         }
     }
 
-    /// Posisikan bar sekunder; bila `hidden` = true, lepas AppBar dan sembunyikan jendela.
+    /// Positions the secondary bar; if `hidden` = true, removes the AppBar and hides the window.
     pub fn place(&self, config: &Config, hidden: bool) {
         if hidden {
             self.appbar.remove();
-            // SAFETY: hwnd milik kita.
+            // SAFETY: the hwnd is ours.
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
@@ -258,7 +258,7 @@ impl SecondaryBar {
         } else {
             HWND_TOPMOST
         };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -282,7 +282,7 @@ impl SecondaryBar {
         order: &[Item],
     ) {
         let mut rect = RECT::default();
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         if unsafe { GetClientRect(self.hwnd, &mut rect) }.is_err()
             || rect.right <= 0
             || rect.bottom <= 0
@@ -291,7 +291,7 @@ impl SecondaryBar {
         }
         let (w, h, scale) = (rect.right as u32, rect.bottom as u32, self.scale());
         let (width, height) = (w as f32 / scale, h as f32 / scale);
-        // Monitor sekunder tidak memiliki pill di tengah.
+        // Secondary monitors have no pill in the middle.
         let slots = paint::arrange(fonts, config, view, order, width, 0.0, false);
         let frame = Frame {
             config,
@@ -327,7 +327,7 @@ impl SecondaryBar {
 impl Drop for SecondaryBar {
     fn drop(&mut self) {
         self.appbar.remove();
-        // SAFETY: hwnd milik kita.
+        // SAFETY: the hwnd is ours.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
         }
@@ -379,7 +379,7 @@ unsafe extern "system" fn sec_wndproc(
             LRESULT(0)
         }
         WM_NCACTIVATE => DefWindowProcW(hwnd, msg, WPARAM(1), lparam),
-        // Sama seperti bar utama: klik tidak boleh mengaktifkan/mengangkat bar di atas pill.
+        // Same as the main bar: a click must not activate or raise the bar above the pill.
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
             if !owner.is_invalid() {
@@ -403,8 +403,8 @@ unsafe extern "system" fn sec_wndproc(
         }
         WM_SEC_APPBAR => {
             if wparam.0 as u32 == ABN_FULLSCREENAPP {
-                // Pemberitahuan bisa terlambat atau palsu: bar utama membaca keadaan nyata
-                // (`sync_secondary_fullscreen`) dan menaikkan/menurunkan bar ini.
+                // The notification can be late or false: the main bar reads the real state
+                // (`sync_secondary_fullscreen`) and raises or lowers this bar.
                 if !owner.is_invalid() {
                     let _ = PostMessageW(Some(owner), WM_SEC_FULLSCREEN, WPARAM(0), LPARAM(0));
                 }

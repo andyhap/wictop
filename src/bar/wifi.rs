@@ -1,7 +1,7 @@
-//! Manajer Wi-Fi bersama panel Wi-Fi dan halaman Wi-Fi Pusat Kontrol: daftar jaringan, sambung
-//! (profil tersimpan, terbuka, password inline, jaringan tersembunyi), putus, lupakan, dan status
-//! khusus. Logika keputusan ada di `system::wifi_model` (murni); panggilan WLAN di `system::wlan`
-//! (thread pekerja). Password tidak pernah dicatat; hanya ada di `textedit` dan ditimpa nol.
+//! Wi-Fi manager shared by the Wi-Fi panel and the Control Center Wi-Fi page: network list, connect
+//! (saved profile, open, inline password, hidden network), disconnect, forget, and special
+//! states. Decision logic is in `system::wifi_model` (pure); WLAN calls in `system::wlan`
+//! (worker thread). Passwords are never logged; they live only in `textedit` and are zeroed.
 
 use std::sync::Mutex;
 
@@ -37,16 +37,16 @@ pub const ID_PORTAL: u32 = 16;
 pub const ID_DISCONNECT: u32 = 17;
 pub const ID_ROW_BASE: u32 = 100;
 pub const ID_FORGET_BASE: u32 = 400;
-/// Baris terbanyak yang disimpan (ID_ROW_BASE..ID_FORGET_BASE).
+/// Maximum rows stored (ID_ROW_BASE..ID_FORGET_BASE).
 const MAX_ROWS: usize = 250;
 
 const LOCATION_MSG: &str =
     "Location permission is off — Windows blocks apps from listing nearby Wi-Fi networks.";
 const NEEDS_SIGN_IN: &str = "This network needs sign-in. Opening Windows settings.";
-/// Pembacaan ulang berkala bila notifikasi scan tidak datang.
+/// Periodic re-read in case the scan notification never arrives.
 const FALLBACK_SCAN_MS: u64 = 8000;
 
-/// Hasil `Wlan::open` dari thread pekerja, diambil thread UI (per generasi manajer).
+/// Result of `Wlan::open` from the worker thread, taken by the UI thread (per manager generation).
 static OPENED: Mutex<Vec<(u32, Result<Wlan, OpenError>)>> = Mutex::new(Vec::new());
 static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
@@ -81,7 +81,7 @@ enum Captive {
     Portal,
 }
 
-/// Percobaan sambung yang sedang/terakhir berjalan.
+/// The current or most recent connection attempt.
 #[derive(Clone, Debug, PartialEq)]
 struct Target {
     security: Security,
@@ -97,10 +97,10 @@ pub struct WifiManager {
     conn: Conn,
     target: Option<Target>,
     mode: Mode,
-    /// Naik tiap password/isian salah: kolom teks bergetar sekali.
+    /// Goes up on every wrong password or input: the text field shakes once.
     shake: u32,
     expanded: bool,
-    /// (pesan, galat?) satu baris di bawah daftar.
+    /// (message, error?) a single line below the list.
     notice: Option<(String, bool)>,
     captive: Captive,
     last_scan: u64,
@@ -108,9 +108,9 @@ pub struct WifiManager {
     gen: u32,
     notify: Notify,
     tag: usize,
-    /// Panel Wi-Fi (bukan halaman Pusat Kontrol): tutup sendiri setelah tersambung.
+    /// Wi-Fi panel (not the Control Center page): closes itself after connecting.
     close_on_connect: bool,
-    /// Waktu (frame::now_ms) panel boleh menutup sendiri; None = tidak ada jadwal.
+    /// Time (frame::now_ms) at which the panel may close itself; None = nothing scheduled.
     close_due: Option<u64>,
     close_scheduled: bool,
 }
@@ -120,7 +120,7 @@ fn now() -> u64 {
 }
 
 impl WifiManager {
-    /// Panel Wi-Fi (maks 8 jaringan lain) atau halaman Pusat Kontrol (`max_other` = 6).
+    /// Wi-Fi panel (max 8 other networks) or the Control Center page (`max_other` = 6).
     pub fn new(notify: Notify, tag: usize) -> Self {
         Self::with_limit(notify, tag, MAX_VISIBLE_OTHER)
     }
@@ -131,14 +131,14 @@ impl WifiManager {
         m
     }
 
-    /// Bentuk panel Wi-Fi sendiri: menutup otomatis setelah tersambung.
+    /// The standalone Wi-Fi panel variant: closes automatically after connecting.
     pub fn for_panel(notify: Notify, tag: usize) -> Self {
         let mut m = Self::new(notify, tag);
         m.close_on_connect = true;
         m
     }
 
-    /// Satu kali setelah jadwal tutup dibuat: sisa ms sampai waktunya (untuk timer bar).
+    /// Once, after the close is scheduled: ms left until it is due (for the bar timer).
     pub fn take_close_delay(&mut self) -> Option<u32> {
         let due = self.close_due?;
         if self.close_scheduled {
@@ -148,7 +148,7 @@ impl WifiManager {
         Some(due.saturating_sub(now()).min(u64::from(u32::MAX)) as u32)
     }
 
-    /// Dipanggil saat timer tutup berbunyi: true bila panel harus ditutup sekarang.
+    /// Called when the close timer fires: true if the panel must close now.
     pub fn close_if_due(&mut self) -> bool {
         let busy = self.mode != Mode::List;
         let step = wifi_model::auto_close(self.close_due, now(), busy);
@@ -184,7 +184,7 @@ impl WifiManager {
         }
     }
 
-    /// Buka WLAN di thread pekerja bila radio menyala.
+    /// Opens WLAN on a worker thread if the radio is on.
     fn start_open(&mut self) {
         if self.base.radio != RadioPower::On || self.wlan.is_some() {
             return;
@@ -201,7 +201,7 @@ impl WifiManager {
 
     fn take_opened(&mut self) {
         let got = OPENED.lock().ok().and_then(|mut slot| {
-            // Hasil milik manajer yang sudah ditutup dibuang (Wlan-nya ikut dilepas).
+            // A result belonging to an already closed manager is discarded (its Wlan is released with it).
             slot.retain(|(g, _)| *g >= self.gen);
             let at = slot.iter().position(|(g, _)| *g == self.gen)?;
             Some(slot.remove(at).1)
@@ -219,7 +219,7 @@ impl WifiManager {
         }
     }
 
-    /// Dipanggil saat pesan dari thread pekerja/notifikasi tiba (atau radio berubah).
+    /// Called when a message from the worker thread or a notification arrives (or the radio changes).
     pub fn refresh(&mut self) {
         let radio_before = self.base.radio;
         self.base = radios::read_wifi();
@@ -343,7 +343,7 @@ impl WifiManager {
         }
     }
 
-    /// Timer 1 dtk: batas waktu koneksi dan pemindaian cadangan.
+    /// 1 s timer: connection timeout and fallback scanning.
     fn tick(&mut self) {
         let t = now();
         if self.conn.tick(t) == Act::DeleteProfile {
@@ -363,9 +363,6 @@ impl WifiManager {
             }
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    // Spec
 
     fn connecting_ssid(&self) -> Option<&[u8]> {
         self.conn
@@ -641,9 +638,6 @@ impl WifiManager {
         w
     }
 
-    // -----------------------------------------------------------------------------------------
-    // Aksi
-
     fn set_radio(&mut self) {
         let target_on = self.base.radio != RadioPower::On;
         self.base.radio = if target_on {
@@ -698,7 +692,7 @@ impl WifiManager {
             self.conn.start(n.ssid_raw.clone(), false, now());
             w.connect_profile(profile, n.ssid_raw);
         } else {
-            // Jaringan terbuka tanpa profil: buat profil terbuka lalu sambung.
+            // Open network without a profile: create an open profile, then connect.
             self.conn.start(n.ssid_raw.clone(), true, now());
             w.connect_new(n.ssid_raw, Security::Open, String::new(), false);
         }
@@ -717,7 +711,7 @@ impl WifiManager {
                         had_profile: t.had_profile,
                     });
                     self.conn.start(t.ssid_raw.clone(), !t.had_profile, now());
-                    // Dipindahkan ke pekerja, yang menimpanya setelah WlanSetProfile.
+                    // Handed to the worker, which overwrites it after WlanSetProfile.
                     w.connect_new(t.ssid_raw, t.security, std::mem::take(&mut pw), false);
                 }
                 textedit::clear(ID_PW_FIELD);
@@ -786,7 +780,7 @@ impl WifiManager {
     }
 
     pub fn handle(&mut self, ev: Event) -> Outcome {
-        // Interaksi pengguna membatalkan tutup otomatis.
+        // User interaction cancels the auto close.
         if !matches!(ev, Event::Refresh) {
             self.close_due = None;
             self.close_scheduled = false;
@@ -847,7 +841,7 @@ impl WifiManager {
                 _ => {}
             },
             Event::Changed(_) => {
-                // Mengetik menghapus galat inline.
+                // Typing clears the inline error.
                 match &mut self.mode {
                     Mode::Password(t) => t.error = None,
                     Mode::Hidden { error, .. } => *error = None,
@@ -918,7 +912,7 @@ fn forget_widgets(name: &str) -> Vec<Widget> {
 
 impl Drop for WifiManager {
     fn drop(&mut self) {
-        // Panel/halaman ditutup: hasil yang masih berjalan diabaikan; kolom password ditimpa nol.
+        // Panel/page closed: in-flight results are ignored; the password field is zeroed.
         self.conn.cancel();
         textedit::clear(ID_PW_FIELD);
         textedit::clear(ID_HID_NAME);
@@ -926,7 +920,7 @@ impl Drop for WifiManager {
     }
 }
 
-/// Spesifikasi contoh untuk pratinjau offscreen (tes manual).
+/// Sample spec for the offscreen preview (manual test).
 #[cfg(test)]
 pub(crate) fn preview_spec(kind: &str) -> PanelSpec {
     let mut m = tests::sample();
@@ -952,7 +946,7 @@ pub(crate) fn preview_spec(kind: &str) -> PanelSpec {
         _ => {}
     }
     let spec = m.spec();
-    // Drop menimpa kolom password; pratinjau mengisinya sendiri sebelum menggambar.
+    // Drop overwrites the password field; the preview fills it in itself before drawing.
     std::mem::forget(m);
     spec
 }
@@ -1061,7 +1055,7 @@ mod tests {
         assert!(has_action(&s, "Windows Wi-Fi List"));
         assert!(has_action(&s, "Location Settings"));
         assert!(labels(&s).is_empty());
-        // Akses ditolak saat membuka handle: pesan yang sama.
+        // Access denied when opening the handle: same message.
         let mut m = sample();
         m.open_err = Some(OpenError::Denied);
         assert!(has_action(&m.spec(), "Location Settings"));
@@ -1102,7 +1096,7 @@ mod tests {
         assert!(has_action(&s, "Disconnect"));
         assert!(has_action(&s, "Join Other Network"));
         assert!(has_action(&s, "Wi-Fi Settings"));
-        // Baris Known punya tombol lupakan; yang tersambung dan yang bukan Known tidak.
+        // Known rows have a forget button; the connected one and non-Known ones do not.
         let forgets: Vec<(String, u32)> = s
             .widgets
             .iter()
@@ -1116,7 +1110,7 @@ mod tests {
         assert_eq!(forgets[0].1, 0);
         assert_ne!(forgets[1].1, 0);
         assert_eq!(forgets[2].1, 0);
-        // Gembok sesuai keamanan, ceklis pada yang tersambung.
+        // Lock according to security, checkmark on the connected one.
         assert!(s.widgets.iter().any(
             |w| matches!(w, Widget::WifiRow { label, locked: false, .. } if label == "Cafe Guest")
         ));
@@ -1166,7 +1160,7 @@ mod tests {
             |w| matches!(w, Widget::WifiRow { label, busy: true, .. } if label == "Cafe Guest")
         ));
         assert!(crate::menu::widgets::spins(&s));
-        // Gagal jangkauan: pesan ramah, spinner berhenti.
+        // Unreachable: friendly message, spinner stops.
         m.target = Some(Target {
             security: Security::Open,
             had_profile: false,
@@ -1229,7 +1223,7 @@ mod tests {
                 ..
             }
         )));
-        // Connect aktif setelah password sah; Cancel kembali ke daftar.
+        // Connect is enabled once the password is valid; Cancel returns to the list.
         textedit::with(ID_PW_FIELD, |t| {
             t.insert("longenough1");
         });
@@ -1298,8 +1292,8 @@ mod tests {
             .iter()
             .position(|r| r.name() == "Corp 802.1X")
             .unwrap();
-        // Tidak benar-benar membuka Pengaturan di tes: begin_connect memanggil system::open, jadi
-        // cukup periksa keputusan keamanan yang mendasarinya.
+        // Does not really open Settings in tests: begin_connect calls system::open, so
+        // checking the underlying security decision is enough.
         assert!(!m.rows[i].security.supported());
         assert!(m.in_list_mode());
     }
@@ -1319,7 +1313,7 @@ mod tests {
             .any(|w| matches!(w, Widget::ButtonPair { ok_label, .. } if ok_label == "Forget")));
         m.handle(Event::Click(ID_FORGET_NO));
         assert!(m.in_list_mode());
-        // Klik kanan membuka konfirmasi yang sama; yang tersambung/tak dikenal tidak.
+        // Right-click opens the same confirmation; the connected and unknown ones do not.
         m.handle(Event::RightClick(ID_ROW_BASE + i as u32));
         assert!(matches!(m.mode, Mode::Forget { .. }));
         m.handle(Event::Click(ID_FORGET_YES));
@@ -1359,7 +1353,7 @@ mod tests {
                 ..
             }
         )));
-        // Password terlalu pendek: galat inline, tetap di formulir.
+        // Password too short: inline error, stays on the form.
         textedit::with(ID_HID_PASS, |t| {
             t.insert("abc");
         });

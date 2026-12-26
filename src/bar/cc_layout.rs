@@ -1,25 +1,25 @@
-//! Model murni tata letak Pusat Kontrol Clear/Frosted yang bisa disunting: katalog kontrol,
-//! kelas ukuran slot, validasi konfigurasi (`[control_center]` di config.toml), dan operasi tukar.
-//! Tanpa Win32 sehingga seluruhnya bisa diuji.
+//! Pure model of the editable Clear/Frosted Control Center layout: control catalog,
+//! slot size classes, config validation (`[control_center]` in config.toml), and the swap operation.
+//! No Win32, so all of it is testable.
 
-/// Kelas ukuran slot: kontrol hanya bisa ditaruh di slot sekelas.
+/// Slot size class: a control can only go in a slot of the same class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-    /// Kapsul lebar 138 x 62 (tiga di kolom kiri + satu kapsul Focus).
+    /// 138 x 62 wide capsule (three in the left column + one Focus capsule).
     Capsule,
-    /// Tombol bulat 62.
+    /// 62 round button.
     Circle,
-    /// Ubin slider selebar panel.
+    /// Full panel width slider tile.
     Slider,
 }
 
-/// Satu kontrol di katalog.
+/// One control in the catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
     pub id: &'static str,
     pub class: Class,
     pub name: &'static str,
-    /// Keterangan satu baris di daftar pilih.
+    /// One-line description in the picker list.
     pub desc: &'static str,
     pub icon: &'static str,
 }
@@ -40,7 +40,7 @@ const fn info(
     }
 }
 
-/// Katalog final: hanya kontrol yang benar-benar bisa dilakukan di Windows 11.
+/// Final catalog: only controls that Windows 11 can actually perform.
 pub const CATALOG: &[Info] = &[
     info(
         "wifi",
@@ -195,10 +195,10 @@ pub fn find(id: &str) -> Option<&'static Info> {
     CATALOG.iter().find(|i| i.id == id)
 }
 
-/// Satu slot yang bisa disunting.
+/// One editable slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
-    /// 0..=2 kapsul kolom kiri, 3 = kapsul Focus.
+    /// 0..=2 left column capsules, 3 = Focus capsule.
     Capsule(usize),
     Circle(usize),
     Slider(usize),
@@ -218,10 +218,10 @@ pub const CAPSULES: usize = 4;
 pub const CIRCLES: usize = 4;
 pub const MAX_SLIDERS: usize = 2;
 
-/// Susunan Pusat Kontrol: id kontrol per slot.
+/// Control Center arrangement: a control id per slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CcConfig {
-    /// Tiga kapsul kiri lalu kapsul Focus.
+    /// The three left capsules, then the Focus capsule.
     pub capsules: [&'static str; CAPSULES],
     pub circles: [&'static str; CIRCLES],
     pub sliders: Vec<&'static str>,
@@ -239,7 +239,7 @@ impl Default for CcConfig {
     }
 }
 
-/// Semua id ada di katalog, sekelas `class`, dan tidak ada yang kembar.
+/// Every id is in the catalog, of class `class`, with no duplicates.
 fn valid_group(ids: &[String], class: Class, len: Option<usize>) -> Option<Vec<&'static str>> {
     if len.is_some_and(|n| n != ids.len()) {
         return None;
@@ -256,8 +256,8 @@ fn valid_group(ids: &[String], class: Class, len: Option<usize>) -> Option<Vec<&
 }
 
 impl CcConfig {
-    /// Dari nilai mentah config.toml. Setiap kelompok yang salah (id tak dikenal, kembar, kelas
-    /// salah, jumlah salah) jatuh ke bawaan tanpa error.
+    /// From raw config.toml values. Each invalid group (unknown id, duplicate, wrong
+    /// class, wrong count) falls back to the default without an error.
     pub fn from_raw(
         capsules: &[String],
         focus_slot: &str,
@@ -285,12 +285,12 @@ impl CcConfig {
         cfg
     }
 
-    /// Dari bagian `[control_center]` yang sudah dimuat (divalidasi seperti `from_raw`).
+    /// From the already loaded `[control_center]` section (validated like `from_raw`).
     pub fn from_section(c: &crate::config::ControlCenter) -> Self {
         Self::from_raw(&c.capsules, &c.focus_slot, &c.circles, &c.sliders, c.media)
     }
 
-    /// Bagian `[control_center]` setara dengan susunan ini (yang ditulis ke config.toml).
+    /// The `[control_center]` section equivalent to this arrangement (what gets written to config.toml).
     pub fn to_section(&self) -> crate::config::ControlCenter {
         let (capsules, focus_slot, circles, sliders, media) = self.to_raw();
         crate::config::ControlCenter {
@@ -302,7 +302,7 @@ impl CcConfig {
         }
     }
 
-    /// Nilai untuk config.toml: (capsules, focus_slot, circles, sliders, media).
+    /// Values for config.toml: (capsules, focus_slot, circles, sliders, media).
     pub fn to_raw(&self) -> (Vec<String>, String, Vec<String>, Vec<String>, bool) {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         (
@@ -330,7 +330,7 @@ impl CcConfig {
         }
     }
 
-    /// Kontrol yang cocok untuk `slot` (sekelas), kontrol saat ini lebih dulu.
+    /// Controls that fit `slot` (same class), the current one first.
     pub fn choices(&self, slot: Slot) -> Vec<&'static Info> {
         let current = self.at(slot);
         let mut v: Vec<&'static Info> =
@@ -339,8 +339,8 @@ impl CcConfig {
         v
     }
 
-    /// Pasang `id` ke `slot`. Bila kontrol itu sudah dipakai slot lain, kedua slot bertukar.
-    /// False bila id tak dikenal, kelasnya salah, atau slot tak ada.
+    /// Puts `id` into `slot`. If another slot already uses that control, the two slots swap.
+    /// False if the id is unknown, the class is wrong, or the slot does not exist.
     pub fn assign(&mut self, slot: Slot, id: &str) -> bool {
         let Some(new) = find(id).filter(|i| i.class == slot.class()) else {
             return false;
@@ -357,7 +357,7 @@ impl CcConfig {
         let mut cells = self.cells(slot.class());
         match cells.iter().position(|c| **c == new.id) {
             Some(other) => {
-                // Menukar isi sel, bukan referensinya.
+                // Swaps the cell contents, not the references.
                 let (a, b) = (*cells[index], *cells[other]);
                 *cells[index] = b;
                 *cells[other] = a;
@@ -376,7 +376,7 @@ impl CcConfig {
         }
     }
 
-    /// Kontrol yang sedang tidak tampil dan bisa ditambahkan kembali (slider dan Now Playing).
+    /// Controls not currently shown that can be added back (sliders and Now Playing).
     pub fn removed(&self) -> Vec<Removed> {
         let mut v: Vec<Removed> = CATALOG
             .iter()
@@ -406,7 +406,7 @@ impl CcConfig {
     }
 }
 
-/// Kontrol yang bisa ditambahkan kembali dari "All Controls".
+/// Controls that can be added back from "All Controls".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removed {
     Slider(&'static Info),
@@ -436,18 +436,18 @@ impl Removed {
     }
 }
 
-/// Apa yang terjadi saat kontrol diklik.
+/// What happens when a control is clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
-    /// Ditangani panel sendiri (Wi-Fi, Bluetooth, Airplane, Focus, Dark Mode, slider).
+    /// Handled by the panel itself (Wi-Fi, Bluetooth, Airplane, Focus, Dark Mode, sliders).
     Internal,
-    /// Buka URI/aplikasi lewat ShellExecute lalu tutup panel.
+    /// Opens a URI or app via ShellExecute, then closes the panel.
     Open(&'static str),
     Lock,
     ShowDesktop,
 }
 
-/// Aksi per kontrol katalog dan pemetaan URI yang dipakai.
+/// Action per catalog control and the URI mapping in use.
 pub fn action(id: &str) -> Act {
     match id {
         "screenshot" => Act::Open("ms-screenclip:"),
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn edited_layout_round_trips_through_the_config_section() {
-        // Susunan hasil edit -> bagian config -> panel baru: harus persis sama (termasuk Reset).
+        // Edited arrangement -> config section -> new panel: must be identical (Reset included).
         let mut c = CcConfig::default();
         c.assign(Slot::Capsule(1), "hotspot");
         c.assign(Slot::Capsule(3), "wifi");
@@ -556,7 +556,7 @@ mod tests {
     #[test]
     fn invalid_groups_fall_back_to_defaults_independently() {
         let d = CcConfig::default();
-        // Tak dikenal.
+        // Unknown.
         let c = CcConfig::from_raw(
             &s(&["nope", "wifi", "airplane"]),
             "focus",
@@ -567,7 +567,7 @@ mod tests {
         assert_eq!(c.capsules, d.capsules);
         assert_eq!(c.circles[0], "lock");
         assert_eq!(c.sliders, vec!["display"]);
-        // Kembar antara kapsul dan slot Focus.
+        // Duplicate across a capsule and the Focus slot.
         let c = CcConfig::from_raw(
             &s(&["wifi", "bluetooth", "focus"]),
             "focus",
@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(c.capsules, d.capsules);
         assert_eq!(c.circles, d.circles);
         assert!(c.sliders.is_empty(), "daftar slider kosong sah");
-        // Jumlah salah, kelas salah.
+        // Wrong count, wrong class.
         let c = CcConfig::from_raw(
             &s(&["wifi", "bluetooth"]),
             "focus",
@@ -589,7 +589,7 @@ mod tests {
         assert_eq!(c.capsules, d.capsules);
         assert_eq!(c.circles, d.circles);
         assert_eq!(c.sliders, d.sliders);
-        // Kembar di slider.
+        // Duplicate among sliders.
         let c = CcConfig::from_raw(
             &d.capsules[..3]
                 .iter()
@@ -606,25 +606,25 @@ mod tests {
     #[test]
     fn assign_replaces_or_swaps() {
         let mut c = CcConfig::default();
-        // Kontrol baru: mengganti, yang lama keluar.
+        // A new control: replaces, the old one leaves.
         assert!(c.assign(Slot::Capsule(0), "hotspot"));
         assert_eq!(c.capsules, ["hotspot", "bluetooth", "airplane", "focus"]);
-        // Kontrol yang dipakai slot lain: bertukar (juga dengan slot Focus).
+        // A control used by another slot: they swap (with the Focus slot too).
         assert!(c.assign(Slot::Capsule(1), "focus"));
         assert_eq!(c.capsules, ["hotspot", "focus", "airplane", "bluetooth"]);
-        // Sama dengan sekarang: tidak berubah.
+        // Same as now: unchanged.
         assert!(c.assign(Slot::Capsule(0), "hotspot"));
-        // Kelas salah / tak dikenal: ditolak, tak berubah.
+        // Wrong class or unknown: rejected, unchanged.
         let before = c.clone();
         assert!(!c.assign(Slot::Capsule(0), "dark_mode"));
         assert!(!c.assign(Slot::Circle(0), "wifi"));
         assert!(!c.assign(Slot::Circle(0), "zzz"));
         assert!(!c.assign(Slot::Slider(5), "display"));
         assert_eq!(c, before);
-        // Slider bertukar.
+        // Sliders swap.
         assert!(c.assign(Slot::Slider(0), "sound"));
         assert_eq!(c.sliders, vec!["sound", "display"]);
-        // Tidak pernah ada duplikat setelah operasi apa pun.
+        // Never any duplicate after any operation.
         for ids in [&c.capsules[..], &c.circles[..]] {
             for (n, a) in ids.iter().enumerate() {
                 assert!(ids[n + 1..].iter().all(|b| b != a));
@@ -661,7 +661,7 @@ mod tests {
         let display = find("display").unwrap();
         assert!(c.add(Removed::Slider(display)));
         assert_eq!(c.sliders, vec!["sound", "display"]);
-        // Penuh: tidak menambah lagi.
+        // Full: nothing more is added.
         assert!(!c.add(Removed::Slider(display)));
     }
 }

@@ -1,8 +1,8 @@
-//! Jaringan: Wi-Fi (kuat sinyal), kabel, atau terputus. Thread sendiri yang tidur sampai
-//! NotifyIpInterfaceChange atau notifikasi WLAN membangunkannya; hasilnya dikirim ke bar lewat pesan.
+//! Network: Wi-Fi (signal strength), wired, or disconnected. A dedicated thread sleeps until
+//! NotifyIpInterfaceChange or a WLAN notification wakes it; results go to the bar as messages.
 //!
-//! Kuat sinyal dibaca dari profil koneksi WinRT, bukan WlanQueryInterface: sejak Windows 11 24H2
-//! WLAN API menolak tanpa izin lokasi, sedangkan jumlah bar sinyal tetap boleh dibaca.
+//! Signal strength comes from the WinRT connection profile, not WlanQueryInterface: since Windows 11 24H2
+//! the WLAN API refuses without location permission, but reading the number of signal bars is still allowed.
 
 use std::ffi::c_void;
 use std::sync::mpsc::{channel, Sender};
@@ -30,11 +30,11 @@ pub enum Net {
     #[default]
     Offline,
     Wired,
-    /// Jumlah busur yang menyala: 1..=3.
+    /// Number of lit arcs: 1..=3.
     Wifi(u8),
 }
 
-/// Bar sinyal Windows (0..=5) ke jumlah busur.
+/// Windows signal bars (0..=5) to number of arcs.
 pub fn arcs(bars: u8) -> u8 {
     match bars {
         0..=1 => 1,
@@ -61,21 +61,21 @@ pub fn decode(value: usize) -> Net {
 
 static WAKE: OnceLock<Sender<()>> = OnceLock::new();
 
-/// Mulai pengamat (sekali saja); setiap perubahan dikirim ke `notify` dengan `encode(net)`.
+/// Starts the watcher (once only); every change is sent to `notify` as `encode(net)`.
 pub fn start(notify: Notify) {
     let (sender, receiver) = channel();
     if WAKE.set(sender).is_err() {
         return refresh();
     }
     std::thread::spawn(move || {
-        // SAFETY: inisialisasi COM untuk thread ini (WinRT).
+        // SAFETY: initializes COM for this thread (WinRT).
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        // Hanya untuk dibangunkan; handle hidup sampai proses selesai.
+        // Only used to wake the thread; the handle lives until the process exits.
         let _wlan = open_wlan();
         let mut handle = HANDLE::default();
-        // SAFETY: callback statis; handle hidup sampai proses selesai.
+        // SAFETY: static callback; the handle lives until the process exits.
         unsafe {
             let _ = NotifyIpInterfaceChange(AF_UNSPEC, Some(on_ip), None, false, &mut handle);
         }
@@ -89,14 +89,14 @@ pub fn start(notify: Notify) {
             if receiver.recv().is_err() {
                 return;
             }
-            // Perubahan jaringan datang beruntun: gabungkan jadi satu pembacaan.
+            // Network changes arrive in bursts: coalesce them into one read.
             std::thread::sleep(Duration::from_millis(1000));
             while receiver.try_recv().is_ok() {}
         }
     });
 }
 
-/// Minta pembacaan ulang (mis. setelah bangun dari tidur).
+/// Requests a re-read (e.g. after waking from sleep).
 pub fn refresh() {
     if let Some(wake) = WAKE.get() {
         let _ = wake.send(());
@@ -112,11 +112,11 @@ unsafe extern "system" fn on_ip(
 }
 
 unsafe extern "system" fn on_wlan(data: *mut L2_NOTIFICATION_DATA, _: *mut c_void) {
-    // SAFETY: data dari WLAN API, valid selama callback.
+    // SAFETY: data from the WLAN API, valid for the duration of the callback.
     let Some(data) = (unsafe { data.as_ref() }) else {
         return;
     };
-    // Hasil pemindaian berkala tidak mengubah koneksi.
+    // Periodic scan results do not change the connection.
     const SCANS: [u32; 5] = [7, 8, 18, 19, 26];
     if data.NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM
         && SCANS.contains(&data.NotificationCode)
@@ -128,7 +128,7 @@ unsafe extern "system" fn on_wlan(data: *mut L2_NOTIFICATION_DATA, _: *mut c_voi
 
 fn open_wlan() -> Option<HANDLE> {
     let (mut version, mut handle) = (0, HANDLE::default());
-    // SAFETY: keluaran ke variabel lokal; callback statis.
+    // SAFETY: output goes to a local variable; static callback.
     unsafe {
         if WlanOpenHandle(2, None, &mut version, &mut handle) != 0 {
             return None;
@@ -157,7 +157,7 @@ fn query() -> Net {
     }
 }
 
-/// Bar sinyal Wi-Fi yang tersambung (terkuat kalau lebih dari satu).
+/// Signal bars of the connected Wi-Fi (the strongest if there are several).
 fn wifi_bars() -> Option<u8> {
     let profiles = NetworkInformation::GetConnectionProfiles().ok()?;
     profiles
@@ -167,14 +167,14 @@ fn wifi_bars() -> Option<u8> {
             p.GetNetworkConnectivityLevel()
                 .is_ok_and(|l| l != NetworkConnectivityLevel::None)
         })
-        // Tersambung tanpa angka sinyal: anggap penuh.
+        // Connected without a signal value: assume full.
         .map(|p| p.GetSignalBars().and_then(|b| b.Value()).unwrap_or(5))
         .max()
 }
 
-/// Ada kartu Ethernet fisik yang tersambung? (Adaptor virtual seperti vEthernet WSL diabaikan.)
+/// Is a physical Ethernet adapter connected? (Virtual adapters such as WSL's vEthernet are ignored.)
 pub(crate) fn wired() -> bool {
-    // SAFETY: tabel dibebaskan dengan FreeMibTable; indeks dibatasi NumEntries.
+    // SAFETY: the table is freed with FreeMibTable; indices are bounded by NumEntries.
     unsafe {
         let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
         if GetIfTable2(&mut table).is_err() || table.is_null() {
