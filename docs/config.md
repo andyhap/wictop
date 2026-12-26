@@ -150,6 +150,14 @@ di bawah bar, `ear` = lebar lengkung cekung di sudut atas, `bottom` = radius sud
 | `confirm` | bool | true | | ya | alert kaca untuk Restart/Shut Down/Log Out; false = langsung |
 | `confirm_timeout_s` | angka | 60 | 0 = tanpa hitung mundur | ya (Off/30/60/120 s) | habis = aksi dijalankan |
 
+## [corners]
+
+| Kunci | Tipe | Bawaan | Nilai sah | Settings | Keterangan |
+|---|---|---|---|---|---|
+| `enabled` | bool | false | | ya (Appearance > Screen Corners) | keempat sudut tiap monitor dibulatkan (overlay hitam tembus klik) |
+| `radius` | angka | 12 | dijepit 2..48 (piksel logis) | ya (kolom angka px) | diskalakan DPI tiap monitor; maksimum separuh sisi pendek monitor |
+| `fullscreen` | teks | `"hide"` | `"hide"`, `"keep"` | ya | per monitor: `hide` = sudut monitor yang menampilkan aplikasi/game fullscreen disembunyikan; `keep` = tetap tampil (game di monitor itu bisa kehilangan VRR/independent flip, +1 frame latensi) |
+
 ## [control_center]
 
 Dikelola mode "Edit Controls" di panel (Tahoe/Golden Gate); setiap perubahan disimpan atomik. Id yang

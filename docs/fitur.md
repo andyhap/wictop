@@ -198,6 +198,17 @@ Semuanya mati secara bawaan.
 - `[ai] enabled`/`show_in_bar`: panel "AI Usage" dari log Claude Code dan Codex lokal (klik ikon robot; klik kanan = Refresh/Settings). Mati bawaan; lihat [modul/ai-usage.md](modul/ai-usage.md).
 - `[items] stats_cpu`, `stats_mem`, `stats_disk`, `stats_net`: sel statistik di bar (klik = Task Manager).
 
+## Sudut layar membulat
+
+`[corners] enabled` (Settings > Appearance > Screen Corners, mati bawaan): keempat sudut setiap monitor
+dibulatkan dengan overlay hitam kecil. Radius diketik dalam px (2–48, diskalakan DPI tiap monitor); nilai
+sah langsung diterapkan. Overlay tembus klik, tidak pernah mengambil fokus, tidak tampil di taskbar/Alt+Tab,
+dan tidak menyentuh jendela atau proses lain. Selama aplikasi atau game fullscreen tampil di sebuah monitor, sudut di
+monitor itu saja disembunyikan (bawaan `fullscreen = "hide"`); monitor lain tetap bulat. Fullscreen dikenali
+seperti bar monitor kedua, ditambah jendela tanpa title bar yang persis seukuran monitor (fullscreen web,
+game borderless). Sudut kembali langsung saat keluar dari fullscreen. Mode `"keep"` membiarkan sudut di atas
+game, dengan risiko VRR hilang dan tambahan sekitar satu frame latensi.
+
 ## Sapaan awal ("hello")
 
 Saat wictop mulai, notch menulis "hello" (outline font skrip sistem, Segoe Script, ditelusuri huruf demi

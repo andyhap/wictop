@@ -8,6 +8,7 @@ mod autostart;
 mod backdrop;
 mod bar;
 mod config;
+mod corners;
 mod crashlog;
 mod frame;
 mod fullscreen;

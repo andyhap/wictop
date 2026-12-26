@@ -63,6 +63,7 @@ const MENU_CLASS: &str = "#32768";
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static MESSAGE: AtomicU32 = AtomicU32::new(0);
 static MOVED: AtomicU32 = AtomicU32::new(0);
+static WINDOW_MOVED: AtomicU32 = AtomicU32::new(0);
 
 /// Langganan WinEvent; dilepas saat di-drop.
 pub struct Hooks(Vec<HWINEVENTHOOK>);
@@ -128,6 +129,62 @@ pub fn watch_moves(hwnd: HWND, message: u32) -> Hooks {
         )
     };
     Hooks(vec![hook])
+}
+
+/// Pantau perubahan posisi/ukuran satu jendela (mis. keluar dari fullscreen tanpa pindah fokus).
+/// Langganan dibatasi ke proses + thread pemilik jendela itu, jadi hanya peristiwanya yang datang;
+/// `message` dikirim ke `target` dengan `wParam` = jendela yang berubah.
+pub fn watch_window(target: HWND, message: u32, window: HWND) -> Hooks {
+    TARGET.store(target.0 as isize, Ordering::Relaxed);
+    WINDOW_MOVED.store(message, Ordering::Relaxed);
+    let mut pid = 0;
+    // SAFETY: out-pointer lokal.
+    let tid = unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    if tid == 0 {
+        return Hooks(Vec::new());
+    }
+    // SAFETY: callback statis, dipanggil di thread ini lewat message loop.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            None,
+            Some(on_window_moved),
+            pid,
+            tid,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    Hooks(if hook.is_invalid() {
+        Vec::new()
+    } else {
+        vec![hook]
+    })
+}
+
+unsafe extern "system" fn on_window_moved(
+    _: HWINEVENTHOOK,
+    _: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    // Kursor/caret/kontrol anak juga memicu peristiwa ini: hanya jendelanya sendiri.
+    if object != 0 || child != 0 || hwnd.is_invalid() {
+        return;
+    }
+    let target = HWND(TARGET.load(Ordering::Relaxed) as *mut _);
+    // SAFETY: pesan tanpa pointer (handle jendela sebagai angka).
+    unsafe {
+        let _ = PostMessageW(
+            Some(target),
+            WINDOW_MOVED.load(Ordering::Relaxed),
+            WPARAM(hwnd.0 as usize),
+            LPARAM(0),
+        );
+    }
 }
 
 unsafe extern "system" fn on_moved(

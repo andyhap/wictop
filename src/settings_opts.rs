@@ -42,6 +42,7 @@ pub const GREETING_MS: &[Opt] = &[
     opt("Long", "5000"),
 ];
 pub const BAR_HEIGHT: &[Opt] = &[opt("Compact", "24"), opt("Tall", "30")];
+pub const CORNER_FULLSCREEN: &[Opt] = &[opt("Hide", "\"hide\""), opt("Keep", "\"keep\"")];
 
 /// Indeks opsi bila nilai angka `v` cocok (toleransi kecil untuk float).
 pub fn index_of_num(table: &[Opt], v: f64) -> Option<usize> {
@@ -181,36 +182,89 @@ pub fn hex_string(c: Rgb) -> String {
     format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
 }
 
-/// Panjang maksimum ketikan/tempelan kolom kode warna (cukup untuk "#RRGGBB" plus sedikit salah ketik).
+/// Panjang maksimum ketikan/tempelan kolom (cukup untuk "#RRGGBB" plus sedikit salah ketik).
 pub const HEX_MAX_CHARS: usize = 12;
 
-/// Keadaan ketikan kolom kode warna (hanya ada saat kolom sedang diedit). Murni: tanpa Win32.
+/// Jenis kolom ketik di Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// Kode warna `#RRGGBB` (`[menu] highlight`).
+    Hex,
+    /// Radius sudut layar dalam px (`[corners] radius`).
+    Radius,
+}
+
+/// Hasil menilai isi kolom yang sedang diketik (umum untuk semua jenis kolom).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldState {
+    Valid,
+    /// Belum lengkap tapi masih bisa menjadi sah (belum galat saat masih diketik).
+    Partial,
+    Invalid,
+}
+
+/// Menilai radius sudut: hanya digit, nilai di `CORNER_RADIUS_RANGE`. Kosong atau satu digit di bawah
+/// batas bawah = masih diketik.
+pub fn radius_status(text: &str) -> FieldState {
+    let t = text.trim();
+    let (lo, hi) = crate::config::CORNER_RADIUS_RANGE;
+    if t.is_empty() {
+        return FieldState::Partial;
+    }
+    if !t.bytes().all(|b| b.is_ascii_digit()) || t.len() > 3 {
+        return FieldState::Invalid;
+    }
+    match t.parse::<u32>() {
+        Ok(n) if (lo..=hi).contains(&n) => FieldState::Valid,
+        Ok(n) if n < lo && t.len() == 1 => FieldState::Partial,
+        _ => FieldState::Invalid,
+    }
+}
+
+/// Radius dari teks kolom; `None` bila belum lengkap atau di luar batas.
+pub fn parse_radius(text: &str) -> Option<u32> {
+    match radius_status(text) {
+        FieldState::Valid => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Keadaan ketikan kolom (hanya ada saat kolom sedang diedit). Murni: tanpa Win32.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HexEdit {
+pub struct FieldEdit {
+    pub kind: FieldKind,
     pub buf: String,
     /// Isi terpilih semua: karakter pertama/Backspace menggantinya.
     pub selected: bool,
-    /// Enter pada kode yang belum lengkap: tampilkan galat sampai diketik lagi.
+    /// Enter pada isi yang belum lengkap: tampilkan galat sampai diketik lagi.
     pub bad: bool,
 }
 
-impl HexEdit {
-    /// Mulai dari kode sekarang, terpilih semua.
-    pub fn new(current: &str) -> Self {
+impl FieldEdit {
+    /// Mulai dari nilai sekarang, terpilih semua.
+    pub fn new(kind: FieldKind, current: &str) -> Self {
         Self {
+            kind,
             buf: current.to_string(),
             selected: true,
             bad: false,
         }
     }
 
-    pub fn status(&self) -> HexStatus {
-        hex_status(&self.buf)
+    pub fn state(&self) -> FieldState {
+        match self.kind {
+            FieldKind::Hex => match hex_status(&self.buf) {
+                HexStatus::Valid(_) => FieldState::Valid,
+                HexStatus::Partial => FieldState::Partial,
+                HexStatus::Invalid => FieldState::Invalid,
+            },
+            FieldKind::Radius => radius_status(&self.buf),
+        }
     }
 
-    /// Indikator galat: kode tak sah, atau Enter pada kode yang belum lengkap.
+    /// Indikator galat: isi tak sah, atau Enter pada isi yang belum lengkap.
     pub fn error(&self) -> bool {
-        self.bad || self.status() == HexStatus::Invalid
+        self.bad || self.state() == FieldState::Invalid
     }
 
     /// Karakter diketik. Kontrol dan spasi diabaikan (Enter/Spasi yang memulai edit juga mengirim
@@ -257,15 +311,15 @@ impl HexEdit {
         self.bad = false;
     }
 
-    /// Enter: true = kode sah, edit selesai; kode belum lengkap menyalakan indikator galat.
+    /// Enter: true = isi sah, edit selesai; isi belum lengkap menyalakan indikator galat.
     pub fn enter(&mut self) -> bool {
-        match self.status() {
-            HexStatus::Valid(_) => true,
-            HexStatus::Partial => {
+        match self.state() {
+            FieldState::Valid => true,
+            FieldState::Partial => {
                 self.bad = true;
                 false
             }
-            HexStatus::Invalid => false,
+            FieldState::Invalid => false,
         }
     }
 }
@@ -400,13 +454,14 @@ mod tests {
 
     #[test]
     fn every_written_value_is_accepted_by_config_parse() {
-        let sections: [(&str, &str, &[Opt]); 6] = [
+        let sections: [(&str, &str, &[Opt]); 7] = [
             ("items", "input_label", INPUT_LABEL),
             ("text", "size", TEXT_SIZE),
             ("appearance", "transparency", TRANSPARENCY),
             ("power", "confirm_timeout_s", POWER_TIMEOUT),
             ("startup", "hello_duration_ms", GREETING_MS),
             ("bar", "height", BAR_HEIGHT),
+            ("corners", "fullscreen", CORNER_FULLSCREEN),
         ];
         for (section, key, table) in sections {
             for o in table {
@@ -527,7 +582,7 @@ mod tests {
 
     #[test]
     fn hex_edit_types_replaces_and_validates() {
-        let mut e = HexEdit::new("#0A85FF");
+        let mut e = FieldEdit::new(FieldKind::Hex, "#0A85FF");
         assert!(e.selected && !e.error());
         // Ketikan pertama mengganti isi terpilih; kontrol dan spasi diabaikan.
         assert!(!e.type_char('\r') && !e.type_char(' ') && !e.type_char('\u{16}'));
@@ -536,19 +591,19 @@ mod tests {
             assert!(e.type_char(ch));
         }
         assert_eq!(e.buf, "#ff7a0");
-        assert_eq!((e.status(), e.error()), (HexStatus::Partial, false));
+        assert_eq!((hex_status(&e.buf), e.error()), (HexStatus::Partial, false));
         // Enter pada kode belum lengkap: galat sampai diketik lagi, tidak selesai.
         assert!(!e.enter() && e.error());
         assert!(e.type_char('0'));
         assert!(!e.error());
-        assert_eq!(e.status(), HexStatus::Valid(Rgb(255, 122, 0)));
+        assert_eq!(hex_status(&e.buf), HexStatus::Valid(Rgb(255, 122, 0)));
         assert!(e.enter());
         // Karakter salah/terlalu panjang: galat, bukan Valid.
         assert!(e.type_char('1'));
-        assert_eq!((e.status(), e.error()), (HexStatus::Invalid, true));
+        assert_eq!((hex_status(&e.buf), e.error()), (HexStatus::Invalid, true));
         e.backspace();
         assert!(!e.error());
-        let mut g = HexEdit::new("");
+        let mut g = FieldEdit::new(FieldKind::Hex, "");
         for ch in "zz".chars() {
             g.type_char(ch);
         }
@@ -557,7 +612,7 @@ mod tests {
 
     #[test]
     fn hex_edit_backspace_clear_paste_and_cap() {
-        let mut e = HexEdit::new("#0A85FF");
+        let mut e = FieldEdit::new(FieldKind::Hex, "#0A85FF");
         e.backspace(); // terpilih: kosong sekaligus
         assert_eq!((e.buf.as_str(), e.selected), ("", false));
         e.type_char('a');
@@ -568,17 +623,52 @@ mod tests {
         assert_eq!(e.buf, "");
         e.paste("  #FF7A00 \nbaris kedua");
         assert_eq!(e.buf, "#FF7A00");
-        assert_eq!(e.status(), HexStatus::Valid(Rgb(255, 122, 0)));
+        assert_eq!(hex_status(&e.buf), HexStatus::Valid(Rgb(255, 122, 0)));
         e.paste(&"f".repeat(100));
         assert_eq!(e.buf.chars().count(), HEX_MAX_CHARS);
-        assert_eq!(e.status(), HexStatus::Invalid);
+        assert_eq!(hex_status(&e.buf), HexStatus::Invalid);
         // Batas panjang: karakter lebih ditolak, tidak panik pada Unicode.
-        let mut u = HexEdit::new("x");
+        let mut u = FieldEdit::new(FieldKind::Hex, "x");
         for _ in 0..30 {
             u.type_char('é');
         }
         assert_eq!(u.buf.chars().count(), HEX_MAX_CHARS);
         u.paste("");
         assert_eq!(u.buf, "");
+    }
+
+    #[test]
+    fn radius_field_accepts_only_whole_px_in_range() {
+        use FieldState::*;
+        for (t, want) in [
+            ("", Partial),
+            ("1", Partial),
+            ("0", Partial),
+            ("2", Valid),
+            ("12", Valid),
+            (" 48 ", Valid),
+            ("05", Valid),
+            ("49", Invalid),
+            ("00", Invalid),
+            ("100", Invalid),
+            ("1000", Invalid),
+            ("1.5", Invalid),
+            ("-4", Invalid),
+            ("12px", Invalid),
+        ] {
+            assert_eq!(radius_status(t), want, "{t:?}");
+        }
+        assert_eq!(parse_radius("05"), Some(5));
+        assert_eq!(parse_radius("1"), None);
+        // Config menerima setiap nilai yang lolos kolom.
+        for n in 2..=48 {
+            let v = parse_radius(&n.to_string()).unwrap();
+            Config::parse(&format!("[corners]\nradius = {v}\n")).unwrap();
+        }
+        let mut e = FieldEdit::new(FieldKind::Radius, "12");
+        assert!(e.type_char('1') && e.state() == Partial && !e.error());
+        assert!(!e.enter() && e.error());
+        assert!(e.type_char('6') && e.state() == Valid && !e.error());
+        assert!(e.type_char('0') && e.error());
     }
 }

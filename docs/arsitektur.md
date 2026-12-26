@@ -126,6 +126,13 @@ ada aplikasi yang benar-benar fullscreen di **monitor utama**, dan kembali saat 
   `still_fullscreen_on`): `Bar::sync_secondary_fullscreen` (event foreground, polling 1 dtk, `WM_SEC_FULLSCREEN`
   dari ABN di bar itu) menurunkan bar sekunder ke `HWND_BOTTOM` selama jendela yang dilacak masih menutup monitornya
   dan menaikkannya lagi sesudahnya. Flag utama dan notch tidak ikut berubah.
+- **Sudut layar** (`src/corners.rs`) memakai bacaan per monitor yang sama untuk semua monitor (termasuk
+  utama, tanpa butuh bar sekunder): `Bar::sync_corner_fullscreen` (event foreground + polling 1 dtk yang sudah
+  ada) menyembunyikan sudut monitor yang menampilkan aplikasi fullscreen bila `fullscreen = "hide"`.
+  `fullscreen_window_on` juga menerima jendela tanpa `WS_CAPTION` yang persis seukuran monitor
+  (`exact_borderless`), apa pun status shell. Selama sudut tersembunyi, `app::watch_window` memasang WinEvent
+  `LOCATIONCHANGE` yang dibatasi ke proses + thread jendela fullscreen itu (`WM_CORNER_WINDOW`), jadi keluar
+  fullscreen tanpa pindah fokus (Esc di browser) langsung memunculkan sudut; tanpa fullscreen tidak ada langganan.
 - **ABN(false)** diabaikan bila jendela yang dilacak masih `still_fullscreen`; selain itu diterima (jendela
   tertutup, minimize, alt-tab ke jendela maximize di monitor yang sama, keluar fullscreen).
 - **Rekonsiliasi** (setiap `WM_FOREGROUND` + `TIMER_FULLSCREEN` 2 dtk, hanya saat flag aktif): bacaan nyata
@@ -226,6 +233,7 @@ Tabel berikut dipindahkan dari README lama dan dilengkapi. Rincian ada di [modul
 | `src/frame.rs` | frame clock bersama (vblank) |
 | `src/motion.rs` | kurva gerak, durasi, pegas per tema |
 | `src/persist.rs` | lokasi dan penulisan atomik `config.toml`/`order.txt` |
+| `src/corners.rs` | sudut layar: 4 jendela berlapis per monitor, mask anti-alias sekali gambar (`UpdateLayeredWindow`), naik ke puncak topmost saat foreground berganti/bar dipasang |
 | `src/fullscreen.rs` | keputusan fullscreen murni, gerbang ABN(true), pelacak jendela fullscreen, probe Win32 |
 | `src/bar/clamp.rs` | penahan jendela di bawah bar (keputusan murni) |
 | `src/bar/cc_layout.rs` | model murni susunan Pusat Kontrol yang bisa disunting |

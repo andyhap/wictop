@@ -88,6 +88,11 @@ hello_duration_ms = 3200  # 1200..8000; "Animation effects" Windows mati: 700 ms
 confirm = true         # alert kaca di tengah layar; false = langsung jalankan
 confirm_timeout_s = 60 # hitung mundur otomatis; habis = aksi dijalankan. 0 = tanpa hitung mundur
 
+[corners]             # sudut layar membulat di semua monitor (overlay hitam kecil, tembus klik)
+enabled = false       # true = bulatkan keempat sudut tiap monitor
+radius = 12           # piksel logis, 2..48 (diskalakan DPI tiap monitor)
+fullscreen = "hide"   # monitor dengan aplikasi/game fullscreen: "hide" (bawaan) | "keep" (game bisa kehilangan VRR, +1 frame latensi)
+
 [control_center]      # Pusat Kontrol Tahoe/Golden Gate; diubah lewat tombol "Edit Controls" di panel
 # Id kontrol: kapsul = wifi bluetooth airplane focus hotspot battery_saver night_light nearby
 #             bulat  = task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier clock settings

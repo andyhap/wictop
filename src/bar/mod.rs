@@ -92,6 +92,8 @@ const WM_WEATHER_SAVED: u32 = WM_APP + 16;
 const WM_AI_USAGE: u32 = WM_APP + 17;
 /// Terapkan edit `View` yang tertunda karena datang bersarang (lihat `reentry`).
 const WM_VIEW_DEFERRED: u32 = WM_APP + 18;
+/// Jendela fullscreen yang menyembunyikan sudut layar berubah posisi/ukuran (`wParam` = jendela).
+const WM_CORNER_WINDOW: u32 = WM_APP + 19;
 const TIMER_CLOCK: usize = 1;
 /// Batas aman sapaan awal: bar muncul sendiri bila pill tidak melapor selesai.
 const TIMER_STARTUP: usize = 10;
@@ -210,6 +212,10 @@ struct Bar {
     view_posted: Cell<bool>,
     monitors_busy: Cell<bool>,
     monitors_again: Cell<bool>,
+    /// Sudut layar membulat (kosong saat `[corners] enabled = false`).
+    corners: RefCell<crate::corners::Corners>,
+    /// Langganan perubahan posisi per jendela fullscreen yang sedang menyembunyikan sudut.
+    corner_watch: RefCell<Vec<(HWND, app::Hooks)>>,
     slots: RefCell<Vec<Slot>>,
     /// Urutan item status yang bisa dipindah (Ctrl+drag).
     order: RefCell<Vec<Item>>,
@@ -343,6 +349,8 @@ pub fn run(config: Config) -> Result<bool> {
             view_posted: Cell::new(false),
             monitors_busy: Cell::new(false),
             monitors_again: Cell::new(false),
+            corners: RefCell::new(crate::corners::Corners::default()),
+            corner_watch: RefCell::new(Vec::new()),
             slots: RefCell::new(Vec::new()),
             order: RefCell::new(order),
             reorder: Cell::new(None),
@@ -594,6 +602,7 @@ impl Bar {
             }
         }
         self.placing.set(false);
+        self.raise_corners();
         self.draw();
         pill::bar_moved(self.pill.get());
     }
@@ -812,6 +821,80 @@ impl Bar {
             }
         }
         self.monitors_busy.set(false);
+        self.sync_corners();
+    }
+
+    /// Samakan jendela sudut layar dengan config dan monitor, lalu terapkan status fullscreen.
+    fn sync_corners(&self) {
+        let cfg = self.config.borrow().corners;
+        let monitors = if cfg.enabled {
+            appbar::monitors()
+        } else {
+            Vec::new()
+        };
+        if let Ok(mut c) = self.corners.try_borrow_mut() {
+            c.sync(&cfg, &monitors);
+        }
+        self.sync_corner_fullscreen();
+        self.raise_corners();
+    }
+
+    /// Sudut per monitor: lacak aplikasi fullscreen di monitor itu (aturan sama dengan bar sekunder)
+    /// dan sembunyikan sudutnya bila `[corners] fullscreen = "hide"`. Monitor lain tidak terpengaruh.
+    fn sync_corner_fullscreen(&self) {
+        let tracked = match self.corners.try_borrow() {
+            Ok(c) if !c.is_empty() => c.tracked(),
+            Ok(_) => {
+                self.watch_corner_windows(&[]);
+                return;
+            }
+            Err(_) => return,
+        };
+        let own = [self.hwnd, self.pill.get()];
+        let own_fg = fullscreen::foreground_is_own(&own);
+        let covered: Vec<Option<HWND>> = tracked
+            .iter()
+            .map(|&(mon, current)| {
+                if let Some(w) = current {
+                    if fullscreen::still_fullscreen_on(w, mon, &own) {
+                        return Some(w);
+                    }
+                }
+                if own_fg {
+                    return None;
+                }
+                fullscreen::fullscreen_window_on(mon, &own)
+            })
+            .collect();
+        let watched = match self.corners.try_borrow_mut() {
+            Ok(mut c) => {
+                c.set_tracked(&covered);
+                c.watched()
+            }
+            Err(_) => return,
+        };
+        self.watch_corner_windows(&watched);
+    }
+
+    /// Pasang langganan hanya untuk jendela di `windows`, lepas sisanya. Tanpa jendela fullscreen
+    /// tidak ada langganan sama sekali.
+    fn watch_corner_windows(&self, windows: &[HWND]) {
+        let Ok(mut watch) = self.corner_watch.try_borrow_mut() else {
+            return;
+        };
+        watch.retain(|(w, _)| windows.contains(w));
+        for &w in windows {
+            if !watch.iter().any(|(x, _)| *x == w) {
+                watch.push((w, app::watch_window(self.hwnd, WM_CORNER_WINDOW, w)));
+            }
+        }
+    }
+
+    /// Sudut kembali ke puncak lapisan topmost (setelah bar/taskbar naik).
+    fn raise_corners(&self) {
+        if let Ok(c) = self.corners.try_borrow() {
+            c.raise();
+        }
     }
 
     fn sync_monitors_once(&self) {
@@ -2425,6 +2508,7 @@ impl Bar {
     /// bila jendela depan menutup monitor. Tidak memulai gerbang cek ulang (itu urusan event).
     fn poll_fullscreen_entry(&self) {
         self.sync_secondary_fullscreen();
+        self.sync_corner_fullscreen();
         if self.fullscreen.get() {
             return;
         }
@@ -2946,10 +3030,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             bar.apply_deferred_view();
             LRESULT(0)
         }
+        WM_CORNER_WINDOW => {
+            // Hanya jendela yang memang sedang menyembunyikan sudut (thread yang sama bisa punya
+            // jendela lain, mis. tooltip).
+            let w = HWND(wparam.0 as *mut _);
+            if bar.corner_watch.borrow().iter().any(|(x, _)| *x == w) {
+                bar.sync_corner_fullscreen();
+            }
+            LRESULT(0)
+        }
         WM_FOREGROUND => {
             bar.reconcile_fullscreen();
             bar.enter_fullscreen_on_foreground();
             bar.sync_secondary_fullscreen();
+            bar.sync_corner_fullscreen();
+            bar.raise_corners();
             bar.sync_start_peek();
             if bar.config.borrow().bar.keep_windows_below {
                 // Setel ulang timer sekali pakai: rentetan event digabung.

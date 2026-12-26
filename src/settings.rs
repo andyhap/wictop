@@ -45,7 +45,7 @@ use crate::frame;
 use crate::pill::spring::Spring;
 use crate::render::{color, font_family, Canvas, Gpu};
 use crate::settings_opts::{
-    self as opts, AccentChoice, ClockFmt, DateFmt, HexEdit, HexStatus, Opt,
+    self as opts, AccentChoice, ClockFmt, DateFmt, FieldEdit, FieldKind, HexStatus, Opt,
 };
 use crate::system;
 use crate::theme;
@@ -98,6 +98,9 @@ const LOOKS: [(LookStyle, &str, &str); 3] = [
 const HEX_W: f32 = 92.0;
 const HEX_SWATCH_D: f32 = 18.0;
 const HEX_SWATCH_W: f32 = HEX_SWATCH_D + S2;
+/// Kolom angka (radius sudut) + satuan "px" di kanannya.
+const NUM_W: f32 = 56.0;
+const NUM_UNIT_W: f32 = 26.0;
 const TOGGLE_W: f32 = 40.0;
 const TOGGLE_H: f32 = 24.0;
 
@@ -181,6 +184,13 @@ enum Control {
         selected: bool,
         error: bool,
         swatch: Rgb,
+    },
+    /// Kolom angka radius sudut layar (px). Bidang sama dengan `HexField`, tanpa kotak warna.
+    RadiusField {
+        text: String,
+        editing: bool,
+        selected: bool,
+        error: bool,
     },
 }
 
@@ -360,7 +370,7 @@ struct State {
     animating: bool,
     last_tick: f64,
     /// Ketikan kolom kode warna aksen; `None` bila tidak sedang mengedit.
-    edit: Option<HexEdit>,
+    edit: Option<FieldEdit>,
 }
 
 thread_local! {
@@ -577,10 +587,10 @@ impl State {
         groups
     }
 
-    /// Mulai mengedit kolom kode warna (isi awal = warna sekarang, terpilih semua).
-    fn begin_edit(&mut self, current: &str) {
-        if self.edit.is_none() {
-            self.edit = Some(HexEdit::new(current));
+    /// Mulai mengedit kolom (isi awal = nilai sekarang, terpilih semua).
+    fn begin_edit(&mut self, kind: FieldKind, current: &str) {
+        if self.edit.as_ref().is_none_or(|ed| ed.kind != kind) {
+            self.edit = Some(FieldEdit::new(kind, current));
             self.refresh_groups();
         }
     }
@@ -592,17 +602,29 @@ impl State {
         }
     }
 
-    /// Isi kolom berubah: kode sah langsung disimpan lewat jalur simpan + reload biasa, selain itu
+    /// Isi kolom berubah: nilai sah langsung disimpan lewat jalur simpan + reload biasa, selain itu
     /// hanya indikator yang diperbarui (tanpa menulis apa pun).
     fn edit_changed(&mut self) {
         let Some(ed) = self.edit.as_ref() else {
             return;
         };
-        if let Some(c) = opts::parse_hex(&ed.buf) {
-            if self.config.menu.highlight != Highlight::Fixed(c) {
-                let value = format!("\"{}\"", opts::hex_string(c));
-                self.write_and_reload("menu", "highlight", &value);
-                return;
+        match ed.kind {
+            FieldKind::Hex => {
+                if let Some(c) = opts::parse_hex(&ed.buf) {
+                    if self.config.menu.highlight != Highlight::Fixed(c) {
+                        let value = format!("\"{}\"", opts::hex_string(c));
+                        self.write_and_reload("menu", "highlight", &value);
+                        return;
+                    }
+                }
+            }
+            FieldKind::Radius => {
+                if let Some(r) = opts::parse_radius(&ed.buf) {
+                    if self.config.corners.radius != r {
+                        self.write_and_reload("corners", "radius", &r.to_string());
+                        return;
+                    }
+                }
             }
         }
         self.refresh_groups();
@@ -628,7 +650,7 @@ impl State {
             }
             VK_RETURN => {
                 // Kode sah sudah tersimpan saat lengkap: edit selesai. Selain itu tetap mengedit.
-                if self.edit.as_mut().is_some_and(HexEdit::enter) {
+                if self.edit.as_mut().is_some_and(FieldEdit::enter) {
                     self.end_edit();
                 } else {
                     self.refresh_groups();
@@ -887,7 +909,10 @@ impl State {
                 self.start_anim();
             }
             Control::HexField { text, .. } => {
-                self.begin_edit(&text);
+                self.begin_edit(FieldKind::Hex, &text);
+            }
+            Control::RadiusField { text, .. } => {
+                self.begin_edit(FieldKind::Radius, &text);
             }
             Control::OpenConfig => {
                 self.pulses.insert("open_config".into(), 1.0);
@@ -1120,7 +1145,10 @@ impl State {
         let Some(kind) = self.hits.get(idx).map(|h| h.kind.clone()) else {
             return;
         };
-        if !matches!(kind, HitKind::Control(Control::HexField { .. })) {
+        if !matches!(
+            kind,
+            HitKind::Control(Control::HexField { .. } | Control::RadiusField { .. })
+        ) {
             self.end_edit();
         }
         match kind {
@@ -1829,6 +1857,46 @@ fn groups_for(c: &Config, page: Page, startup: autostart::Mode) -> Vec<SettingGr
                 header: "Accent",
                 rows: accent_rows(c.menu.highlight),
             },
+            SettingGroup {
+                header: "Screen Corners",
+                rows: vec![
+                    toggle_row(
+                        "Rounded Screen Corners",
+                        "Round all four corners of every display",
+                        c.corners.enabled,
+                        "corners",
+                        "enabled",
+                    ),
+                    SettingRow {
+                        title: "Corner Radius",
+                        subtitle: "Type a size from 2 to 48 px",
+                        control: Control::RadiusField {
+                            text: c.corners.radius_logical().to_string(),
+                            editing: false,
+                            selected: false,
+                            error: false,
+                        },
+                    },
+                    opt_row(
+                        "In Fullscreen",
+                        if c.corners.fullscreen == crate::config::CornerFullscreen::Keep {
+                            "Games on that display may lose VRR and gain a frame of lag"
+                        } else {
+                            "Hidden only on the display showing a fullscreen app or game"
+                        },
+                        "corners",
+                        "fullscreen",
+                        opts::CORNER_FULLSCREEN,
+                        opts::index_of_str(
+                            opts::CORNER_FULLSCREEN,
+                            match c.corners.fullscreen {
+                                crate::config::CornerFullscreen::Hide => "\"hide\"",
+                                crate::config::CornerFullscreen::Keep => "\"keep\"",
+                            },
+                        ),
+                    ),
+                ],
+            },
         ],
         Page::Layout => {
             let fmt = ClockFmt::parse(&c.clock.format);
@@ -2156,24 +2224,43 @@ fn opt_row(
     }
 }
 
-/// Terapkan ketikan yang sedang berjalan ke baris kolom kode warna (isi, pilihan, galat, pratinjau).
-fn apply_edit(groups: &mut [SettingGroup], ed: &HexEdit) {
+/// Terapkan ketikan yang sedang berjalan ke baris kolom yang sejenis (isi, pilihan, galat, pratinjau).
+fn apply_edit(groups: &mut [SettingGroup], ed: &FieldEdit) {
     for row in groups.iter_mut().flat_map(|g| g.rows.iter_mut()) {
-        if let Control::HexField {
-            text,
-            editing,
-            selected,
-            error,
-            swatch,
-        } = &mut row.control
-        {
-            *text = ed.buf.clone();
-            *editing = true;
-            *selected = ed.selected;
-            *error = ed.error();
-            if let HexStatus::Valid(c) = ed.status() {
-                *swatch = c;
+        match (&mut row.control, ed.kind) {
+            (
+                Control::HexField {
+                    text,
+                    editing,
+                    selected,
+                    error,
+                    swatch,
+                },
+                FieldKind::Hex,
+            ) => {
+                *text = ed.buf.clone();
+                *editing = true;
+                *selected = ed.selected;
+                *error = ed.error();
+                if let HexStatus::Valid(c) = opts::hex_status(&ed.buf) {
+                    *swatch = c;
+                }
             }
+            (
+                Control::RadiusField {
+                    text,
+                    editing,
+                    selected,
+                    error,
+                },
+                FieldKind::Radius,
+            ) => {
+                *text = ed.buf.clone();
+                *editing = true;
+                *selected = ed.selected;
+                *error = ed.error();
+            }
+            _ => {}
         }
     }
 }
@@ -2717,6 +2804,7 @@ fn draw_content(
                     | Control::AccentMode { .. }
                     | Control::LookPicker { .. } => CYCLE_W,
                     Control::HexField { .. } => HEX_SWATCH_W + HEX_W,
+                    Control::RadiusField { .. } => NUM_W + NUM_UNIT_W,
                     Control::OpenConfig => OPEN_W,
                 };
                 let ctrl_r = rect(
@@ -2833,47 +2921,48 @@ fn draw_content(
                         brush.SetColor(&color(p.border.0, (p.border.1 * 2.0).min(1.0) * page_ease));
                         dc.DrawEllipse(&ellipse, &brush, 1.0, None);
 
-                        let base_rgb = if dark {
-                            Rgb(255, 255, 255)
-                        } else {
-                            Rgb(0, 0, 0)
-                        };
-                        let base_a = if dark { 0.12 } else { 0.08 };
-                        brush.SetColor(&color(base_rgb, base_a * page_ease));
-                        dc.FillRoundedRectangle(&rounded(field, CTRL_R), &brush);
-                        if *error {
-                            brush.SetColor(&color(crate::tokens::DANGER, page_ease));
-                            dc.DrawRoundedRectangle(&rounded(field, CTRL_R), &brush, 1.5, None);
-                        } else if *editing {
-                            brush.SetColor(&color(accent, page_ease));
-                            dc.DrawRoundedRectangle(&rounded(field, CTRL_R), &brush, 1.5, None);
-                        }
-                        let tw = text_width(&fonts.factory, &fonts.pill, text).min(HEX_W - 12.0);
-                        let tx = field.left + (HEX_W - tw) / 2.0;
-                        if *editing && *selected {
-                            brush.SetColor(&color(accent, 0.30 * page_ease));
-                            dc.FillRoundedRectangle(
-                                &rounded(
-                                    rect(tx - 3.0, field.top + 5.0, tw + 6.0, CTRL_H - 10.0),
-                                    3.0,
-                                ),
-                                &brush,
-                            );
-                        }
-                        let ink = if *error {
-                            (crate::tokens::DANGER, page_ease)
-                        } else {
-                            text_a
-                        };
-                        draw_text(dc, &brush, text, &fonts.pill, field, ink);
-                        if *editing && !*selected {
-                            // Kursor statis di ujung isi (tanpa timer kedip).
-                            brush.SetColor(&color(ink.0, ink.1));
-                            dc.FillRectangle(
-                                &rect(tx + tw + 1.0, field.top + 7.0, 1.0, CTRL_H - 14.0),
-                                &brush,
-                            );
-                        }
+                        draw_field(
+                            dc,
+                            &brush,
+                            fonts,
+                            field,
+                            FieldLook {
+                                text,
+                                editing: *editing,
+                                selected: *selected,
+                                error: *error,
+                            },
+                            dark,
+                            accent,
+                            text_a,
+                            page_ease,
+                        );
+                    }
+                    Control::RadiusField {
+                        text,
+                        editing,
+                        selected,
+                        error,
+                    } => {
+                        let field = rect(ctrl_r.left, ctrl_r.top, NUM_W, CTRL_H);
+                        draw_field(
+                            dc,
+                            &brush,
+                            fonts,
+                            field,
+                            FieldLook {
+                                text,
+                                editing: *editing,
+                                selected: *selected,
+                                error: *error,
+                            },
+                            dark,
+                            accent,
+                            text_a,
+                            page_ease,
+                        );
+                        let unit = rect(ctrl_r.left + NUM_W, ctrl_r.top, NUM_UNIT_W, CTRL_H);
+                        draw_text(dc, &brush, "px", &fonts.pill, unit, muted_a);
                     }
                     Control::OpenConfig => {
                         let pulse = pulses.get("open_config").copied().unwrap_or(0.0);
@@ -3449,6 +3538,71 @@ unsafe fn draw_look_preview(
     // Garis tepi kartu.
     brush.SetColor(&color(if dark { white } else { black }, 0.12 * ease));
     dc.DrawRoundedRectangle(&rounded(r, PREVIEW_RADIUS), brush, 1.0, None);
+}
+
+/// Isi dan keadaan kolom ketik yang digambar.
+struct FieldLook<'a> {
+    text: &'a str,
+    editing: bool,
+    selected: bool,
+    error: bool,
+}
+
+/// Bidang kolom ketik (kode warna, radius): latar, garis fokus/galat, sorotan pilihan, kursor statis.
+#[allow(clippy::too_many_arguments)]
+unsafe fn draw_field(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    fonts: &Fonts,
+    field: D2D_RECT_F,
+    f: FieldLook,
+    dark: bool,
+    accent: Rgb,
+    text_a: (Rgb, f32),
+    page_ease: f32,
+) {
+    let w = field.right - field.left;
+    let base_rgb = if dark {
+        Rgb(255, 255, 255)
+    } else {
+        Rgb(0, 0, 0)
+    };
+    let base_a = if dark { 0.12 } else { 0.08 };
+    brush.SetColor(&color(base_rgb, base_a * page_ease));
+    dc.FillRoundedRectangle(&rounded(field, CTRL_R), brush);
+    if f.error {
+        brush.SetColor(&color(crate::tokens::DANGER, page_ease));
+        dc.DrawRoundedRectangle(&rounded(field, CTRL_R), brush, 1.5, None);
+    } else if f.editing {
+        brush.SetColor(&color(accent, page_ease));
+        dc.DrawRoundedRectangle(&rounded(field, CTRL_R), brush, 1.5, None);
+    }
+    let tw = text_width(&fonts.factory, &fonts.pill, f.text).min(w - 12.0);
+    let tx = field.left + (w - tw) / 2.0;
+    if f.editing && f.selected {
+        brush.SetColor(&color(accent, 0.30 * page_ease));
+        dc.FillRoundedRectangle(
+            &rounded(
+                rect(tx - 3.0, field.top + 5.0, tw + 6.0, CTRL_H - 10.0),
+                3.0,
+            ),
+            brush,
+        );
+    }
+    let ink = if f.error {
+        (crate::tokens::DANGER, page_ease)
+    } else {
+        text_a
+    };
+    draw_text(dc, brush, f.text, &fonts.pill, field, ink);
+    if f.editing && !f.selected {
+        // Kursor statis di ujung isi (tanpa timer kedip).
+        brush.SetColor(&color(ink.0, ink.1));
+        dc.FillRectangle(
+            &rect(tx + tw + 1.0, field.top + 7.0, 1.0, CTRL_H - 14.0),
+            brush,
+        );
+    }
 }
 
 unsafe fn draw_text(
@@ -4665,8 +4819,11 @@ mod tests {
         let groups = groups_for(&cfg, Page::Appearance, autostart::Mode::Off);
         assert!(content_height(&groups) <= 1500.0);
         assert_eq!(
-            groups.last().map(|g| (g.header, g.rows.len())),
-            Some(("Accent", 2))
+            groups
+                .iter()
+                .find(|g| g.header == "Accent")
+                .map(|g| g.rows.len()),
+            Some(2)
         );
     }
 
@@ -4688,7 +4845,7 @@ mod tests {
             let cfg = Config::parse(&format!("[menu]\nhighlight = \"{value}\"")).unwrap();
             let mut groups = groups_for(&cfg, Page::Appearance, autostart::Mode::Off);
             if let Some(buf) = typing {
-                let mut ed = HexEdit::new(buf);
+                let mut ed = FieldEdit::new(FieldKind::Hex, buf);
                 ed.selected = name == "custom-select";
                 apply_edit(&mut groups, &ed);
             }

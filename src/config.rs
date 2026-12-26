@@ -22,6 +22,7 @@ pub struct Config {
     pub power: Power,
     pub control_center: ControlCenter,
     pub ai: Ai,
+    pub corners: Corners,
 }
 
 #[derive(Deserialize)]
@@ -564,6 +565,46 @@ impl Default for ControlCenter {
             media: true,
         }
     }
+}
+
+/// Sudut layar membulat: overlay hitam kecil di keempat sudut tiap monitor (tembus klik).
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Corners {
+    pub enabled: bool,
+    /// Radius dalam piksel logis (diskalakan DPI tiap monitor), dibatasi `CORNER_RADIUS_RANGE`.
+    pub radius: u32,
+    /// Perilaku di monitor yang sedang menampilkan aplikasi/game fullscreen.
+    pub fullscreen: CornerFullscreen,
+}
+
+pub const CORNER_RADIUS_RANGE: (u32, u32) = (2, 48);
+
+impl Corners {
+    /// Radius yang dipakai (piksel logis, sudah dibatasi).
+    pub fn radius_logical(&self) -> u32 {
+        self.radius
+            .clamp(CORNER_RADIUS_RANGE.0, CORNER_RADIUS_RANGE.1)
+    }
+}
+
+impl Default for Corners {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            radius: 12,
+            fullscreen: CornerFullscreen::Hide,
+        }
+    }
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum CornerFullscreen {
+    /// Sembunyikan sudut di monitor itu (game tetap bisa memakai independent flip/VRR).
+    Hide,
+    /// Tetap tampil di atas aplikasi fullscreen.
+    Keep,
 }
 
 /// Sapaan "hello" saat wictop mulai; sekaligus penutup loading (bar muncul setelahnya).

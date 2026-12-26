@@ -17,8 +17,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GW_HWNDPREV,
-    WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE, GWL_STYLE,
+    GW_HWNDPREV, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 /// Selang rekonsiliasi saat flag fullscreen menyala.
@@ -367,16 +367,25 @@ pub fn probe(own: &[HWND]) -> Probe {
     }
 }
 
-/// Jendela fullscreen di monitor `mon` (monitor selain utama) sekarang? Aturan sama dengan
-/// monitor utama (`decide`): jendela depan menutup penuh monitor itu dan shell tidak menyatakan
-/// "Accepts". Bacaan murah: query shell hanya dilakukan bila jendela depan menutup monitor.
+/// Jendela tanpa title bar yang persis seukuran monitor = fullscreen, apa pun status shell
+/// (fullscreen web di WebView, game borderless). Jendela maximized tidak cocok: rect-nya melewati
+/// tepi monitor (bingkai tersembunyi) atau berhenti di batas taskbar.
+pub fn exact_borderless(win: RECT, mon: RECT, style: u32) -> bool {
+    win == mon && style & WS_CAPTION.0 != WS_CAPTION.0
+}
+
+/// Jendela fullscreen di monitor `mon` sekarang? Aturan monitor utama (`decide`): jendela depan
+/// menutup penuh monitor itu dan shell tidak menyatakan "Accepts"; ditambah `exact_borderless`.
+/// Bacaan murah: query shell hanya dilakukan bila jendela depan menutup monitor.
 pub fn fullscreen_window_on(mon: RECT, own: &[HWND]) -> Option<HWND> {
     let (fg, window) = foreground_on(mon, own);
-    if fg.covers_monitor && decide(query(), fg) {
-        window
-    } else {
-        None
+    let window = window.filter(|_| fg.covers_monitor)?;
+    if decide(query(), fg) {
+        return Some(window);
     }
+    // SAFETY: hanya membaca gaya jendela.
+    let style = unsafe { GetWindowLongW(window, GWL_STYLE) } as u32;
+    exact_borderless(rect_of(window), mon, style).then_some(window)
 }
 
 /// Jendela depan (sekarang) menutup penuh monitor utama? Bacaan murah (tanpa query shell) untuk
@@ -484,6 +493,29 @@ pub fn is_fullscreen_now(tracked: Option<HWND>, own: &[HWND]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_borderless_window_counts_but_maximized_does_not() {
+        let mon = RECT {
+            left: 1920,
+            top: 0,
+            right: 3840,
+            bottom: 1080,
+        };
+        let popup = 0x8000_0000u32; // WS_POPUP
+        assert!(exact_borderless(mon, mon, popup));
+        // Maximized: bingkai 8 px melewati tepi, dan punya title bar.
+        let maxed = RECT {
+            left: 1912,
+            top: -8,
+            right: 3848,
+            bottom: 1088,
+        };
+        assert!(!exact_borderless(maxed, mon, WS_CAPTION.0));
+        assert!(!exact_borderless(maxed, mon, popup));
+        // Seukuran monitor tetapi masih ber-title bar (jendela biasa diseret pas): bukan.
+        assert!(!exact_borderless(mon, mon, WS_CAPTION.0));
+    }
 
     const FG: Foreground = Foreground {
         covers_monitor: true,
