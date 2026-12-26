@@ -1,4 +1,4 @@
-//! config.toml: dicari di sebelah exe, lalu %APPDATA%\wictop. Kalau tidak ada, dibuat di sebelah exe.
+//! config.toml: looked up next to the exe, then in %APPDATA%\wictop. If missing, created next to the exe.
 
 use std::{fs, path::PathBuf};
 
@@ -32,25 +32,24 @@ pub struct Bar {
     pub margin_top: u32,
     pub margin_side: u32,
     pub rounded: bool,
-    /// Jarak tepi kiri bar ke logo (piksel logis).
+    /// Gap from the bar's left edge to the logo (logical px).
     pub inset_left: f32,
-    /// Jarak tepi kanan bar ke jam.
+    /// Gap from the bar's right edge to the clock.
     pub inset_right: f32,
-    /// Sudut sorotan item saat menunya terbuka.
+    /// Corner radius of an item's highlight while its menu is open.
     pub highlight_radius: f32,
-    /// Gambar logo di kiri bar.
     pub logo: Logo,
-    /// Berkas gambar logo kustom (PNG/ICO/JPG/BMP); kosong = logo Windows bawaan.
+    /// Custom logo image file (PNG/ICO/JPG/BMP); empty = the built-in Windows logo.
     pub logo_path: String,
-    /// Sembunyikan bar otomatis; muncul saat kursor di tepi atas 120 ms.
+    /// Auto-hide the bar; it appears after the cursor rests on the top edge for 120 ms.
     pub auto_hide: bool,
-    /// Sembunyikan bar saat ada jendela yang dimaksimalkan di monitor itu.
+    /// Hide the bar while a window on that monitor is maximized.
     pub hide_on_maximized: bool,
-    /// Turunkan jendela biasa yang puncaknya tertinggal di balik bar.
+    /// Move down normal windows whose top is left behind the bar.
     pub keep_windows_below: bool,
-    /// Tampilkan bar di semua monitor (bawaan: monitor utama saja).
+    /// Show the bar on all monitors (default: primary monitor only).
     pub all_monitors: bool,
-    /// Nama monitor yang dilewati saat `all_monitors = true` (mis. "\\\\.\\DISPLAY2").
+    /// Monitor names skipped when `all_monitors = true` (e.g. "\\\\.\\DISPLAY2").
     pub exclude_monitors: Vec<String>,
 }
 
@@ -78,7 +77,7 @@ impl Default for Bar {
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum Backdrop {
-    /// Ikut gaya: Classic = acrylic, Clear/Frosted = tanpa latar.
+    /// Follows the look: Classic = acrylic, Clear/Frosted = no backdrop.
     Auto,
     Acrylic,
     Mica,
@@ -88,15 +87,15 @@ pub enum Backdrop {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Logo {
-    /// Jendela membulat dengan pulau kecil (logo wictop).
+    /// Rounded window with a small island (the wictop logo).
     Wictop,
-    /// Logo Windows 11 (empat kotak), digambar dengan rect Direct2D; warna mengikuti teks bar.
+    /// Windows 11 logo (four squares), drawn with Direct2D rects; follows the bar text color.
     #[default]
     Windows,
 }
 
-/// Kunci lama `[appearance] glass`: tetap diterima agar config lama tidak gagal dimuat, tetapi
-/// nilainya diabaikan (gaya kaca kini bagian dari `look`).
+/// Old `[appearance] glass` key: still accepted so old configs load, but its value is ignored
+/// (the glass style is now part of `look`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IgnoredGlass;
 
@@ -106,7 +105,7 @@ impl<'de> Deserialize<'de> for IgnoredGlass {
     }
 }
 
-/// Terang/gelap: ikut Windows atau dipaksa.
+/// Light/dark: follow Windows or force one.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
@@ -119,7 +118,7 @@ pub enum Theme {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum LookStyle {
-    // Alias: nilai lama tetap diterima.
+    // Aliases keep old values valid.
     #[default]
     #[serde(alias = "sequoia")]
     Classic,
@@ -132,31 +131,31 @@ pub enum LookStyle {
 #[derive(Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
-    /// Gaya visual: "classic" (bawaan, kaca klasik) | "clear" (kaca bening) | "frosted" (kaca susu buram).
+    /// Visual style: "classic" (default, classic glass) | "clear" (clear glass) | "frosted" (milky blur).
     pub look: LookStyle,
-    /// Kunci lama `glass`: diterima, diabaikan.
+    /// Old `glass` key: accepted, ignored.
     #[serde(rename = "glass")]
     pub _glass: IgnoredGlass,
     pub theme: Theme,
     pub backdrop: Backdrop,
-    /// "auto" = warna bawaan sesuai terang/gelap; "#RRGGBB" = warna tetap (dengan `opacity`).
+    /// "auto" = default color for light/dark; "#RRGGBB" = fixed color (with `opacity`).
     pub color: Paint,
-    /// Hanya dipakai dengan `color` tetap; None = 0.38.
+    /// Only used with a fixed `color`; None = 0.38.
     pub opacity: Option<f32>,
-    /// "Glass transparency": 0 = bening, 0.5 = bawaan, 1 = pekat. Berlaku untuk bar dan menu.
+    /// "Glass transparency": 0 = clear, 0.5 = default, 1 = solid. Applies to the bar and menus.
     pub transparency: f32,
-    /// "Reduce transparency": lapisan warna minimal 97%.
+    /// "Reduce transparency": color layer at least 97%.
     pub reduce_transparency: bool,
     pub border_color: Paint,
-    /// Garis tipis di tepi bawah bar; 0 = tanpa garis (Classic).
+    /// Thin line on the bar's bottom edge; 0 = none (Classic).
     pub border_opacity: f32,
-    /// 0 = otomatis: 20% di bar gelap, 10% di bar terang (warna = warna teks).
+    /// 0 = automatic: 20% on a dark bar, 10% on a light bar (color = text color).
     pub highlight_opacity: f32,
-    /// Warna teks bar tanpa latar (`backdrop` efektif "none"); latar lain tidak terpengaruh.
+    /// Bar text color with no backdrop (effective `backdrop` "none"); other backdrops are unaffected.
     pub clear_text: ClearText,
 }
 
-/// Warna teks bar tanpa latar: ikut yang tampil di belakang bar, atau tetap putih/hitam.
+/// Bar text color with no backdrop: follow what is behind the bar, or stay white/black.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ClearText {
@@ -167,7 +166,7 @@ pub enum ClearText {
 }
 
 impl Appearance {
-    /// Latar bar setelah "auto" diterjemahkan sesuai gaya.
+    /// Bar backdrop after "auto" is resolved for the look.
     pub fn effective_backdrop(&self) -> Backdrop {
         match (self.backdrop, self.look) {
             (Backdrop::Auto, LookStyle::Classic) => Backdrop::Acrylic,
@@ -196,20 +195,20 @@ impl Default for Appearance {
     }
 }
 
-/// Bentuk pill; tiap gaya memakai bentuknya sendiri di semua keadaan.
+/// Pill shape; each style uses its own shape in every state.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PillStyle {
-    /// Menempel di tepi atas layar dengan "telinga" cekung.
+    /// Attached to the top edge of the screen, with concave "ears".
     #[default]
     Notch,
-    /// Pulau mengambang di tengah bar.
+    /// Floating island in the middle of the bar.
     Island,
-    /// Seperti pulau, tapi tersembunyi saat diam: muncul hanya untuk musik, HUD, notifikasi, panel.
+    /// Like the island, but hidden when idle: appears only for music, HUDs, notifications and panels.
     Notification,
 }
 
-/// Tempat jam: di notch (bawaan) atau di bar kanan seperti biasa.
+/// Where the clock goes: in the notch (default) or on the right of the bar as usual.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ClockPlace {
@@ -223,37 +222,35 @@ pub enum ClockPlace {
 pub struct Pill {
     pub enabled: bool,
     pub media: bool,
-    /// HUD volume di notch/pulau (bawaan mati; OSD Windows disembunyikan, bar tetap menampilkan ikon).
+    /// Volume HUD in the notch/island (off by default; the Windows OSD is hidden, the bar keeps its icon).
     pub volume: bool,
     pub notifications: bool,
-    /// HUD saat charger dicolok/dicabut dan saat baterai melewati 20/10/5%.
+    /// HUD when the charger is plugged or unplugged and when the battery passes 20/10/5%.
     pub battery: bool,
-    /// HUD saat kecerahan layar berubah.
+    /// HUD when screen brightness changes.
     pub brightness: bool,
-    /// HUD saat Caps Lock dinyalakan/dimatikan.
     pub caps_lock: bool,
-    /// HUD "Copied" saat menyalin ke clipboard (tanpa membaca isi clipboard).
+    /// "Copied" HUD on copy to the clipboard (clipboard contents are not read).
     pub copied: bool,
-    /// Tab Timer di panel pill.
     pub timer: bool,
-    /// Tab Clipboard (riwayat di RAM saja, hormati format pengecualian).
+    /// Clipboard tab (history in RAM only, honors the exclusion formats).
     pub clipboard: bool,
-    /// Tab Shelf (rak referensi file sementara).
+    /// Shelf tab (temporary file reference shelf).
     pub shelf: bool,
-    /// Tab System (CPU, memori, jaringan — hanya diukur saat tab terlihat).
+    /// System tab (CPU, memory, network; measured only while the tab is visible).
     pub system: bool,
-    /// Tab Calendar (kalender bulan penuh; hanya tanggal, tanpa acara dan tanpa jaringan).
+    /// Calendar tab (full month calendar; dates only, no events and no network).
     pub calendar: bool,
-    /// Lirik tersinkron di pemutar pill (bawaan mati; bisa dinyalakan dari tombol pemutar).
+    /// Synced lyrics in the pill player (off by default; can be turned on from the player button).
     pub lyrics: bool,
-    /// Sembunyikan OSD volume/kecerahan bawaan Windows selama wictop berjalan.
+    /// Hide the built-in Windows volume/brightness OSD while wictop runs.
     pub hide_windows_osd: bool,
-    /// Sembunyikan popup banner toast bawaan Windows selama wictop berjalan (notifikasi tetap masuk ke wictop).
+    /// Hide the built-in Windows toast banners while wictop runs (notifications still reach it).
     pub hide_windows_toasts: bool,
     pub style: PillStyle,
-    /// Jam di notch: hanya berlaku untuk gaya "notch" yang aktif; selain itu jam tetap di bar.
+    /// Clock in the notch: applies only while the "notch" style is active; otherwise it stays in the bar.
     pub clock: ClockPlace,
-    /// Buka panel dengan menyorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka.
+    /// Open the panel after a 200 ms hover; false = hover only grows it slightly, click opens.
     pub open_on_hover: bool,
     pub color: Rgb,
     pub opacity: f32,
@@ -263,7 +260,7 @@ pub struct Pill {
 }
 
 impl Pill {
-    /// Jam benar-benar tampil di notch (bar utama menyembunyikan jamnya).
+    /// The clock is really shown in the notch (the primary bar hides its own).
     pub fn clock_in_notch(&self) -> bool {
         self.enabled && self.style == PillStyle::Notch && self.clock == ClockPlace::Notch
     }
@@ -300,7 +297,7 @@ impl Default for Pill {
     }
 }
 
-/// Ukuran satu keadaan pulau: semua sudut cembung.
+/// Size of one island state: all corners convex.
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Rounded {
@@ -309,7 +306,7 @@ pub struct Rounded {
     pub radius: f32,
 }
 
-/// Ukuran satu keadaan notch. `width` termasuk kedua "telinga"; `below` = tinggi di bawah bar.
+/// Size of one notch state. `width` includes both "ears"; `below` = height below the bar.
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Eared {
@@ -327,7 +324,7 @@ pub struct Island {
     pub hud: Rounded,
     pub notice: Rounded,
     pub open: Rounded,
-    /// Tambahan ukuran saat disorot.
+    /// Extra size while hovered.
     pub hover_width: f32,
     pub hover_height: f32,
 }
@@ -388,9 +385,9 @@ impl Default for Notch {
 pub struct Text {
     pub font: String,
     pub size: f32,
-    /// "auto" (ikut latar bar), "white", "black", atau "#RRGGBB".
+    /// "auto" (follows the bar background), "white", "black", or "#RRGGBB".
     pub color: Paint,
-    /// None = 0.92 untuk teks putih, 0.85 untuk teks hitam.
+    /// None = 0.92 for white text, 0.85 for black text.
     pub opacity: Option<f32>,
 }
 
@@ -405,7 +402,6 @@ impl Default for Text {
     }
 }
 
-/// Item bar yang ditampilkan.
 #[derive(Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Items {
@@ -416,28 +412,28 @@ pub struct Items {
     pub battery: bool,
     pub battery_percent: bool,
     pub wifi: bool,
-    /// Ikon & panel Bluetooth di bar (bawaan mati).
+    /// Bluetooth icon and panel in the bar (off by default).
     pub bluetooth: bool,
-    /// Visibilitas ikon Focus di bar: "always" | "when_active" (bawaan) | "off".
+    /// Visibility of the Focus icon in the bar: "always" | "when_active" (default) | "off".
     pub focus: FocusVisibility,
-    /// Ikon & panel Cuaca di bar (memakai internet Open-Meteo; bawaan mati).
+    /// Weather icon and panel in the bar (uses the Open-Meteo internet service; off by default).
     pub weather: bool,
-    /// Baris lirik di bar saat lagu diputar (bawaan mati).
+    /// Lyrics line in the bar while a song plays (off by default).
     pub lyrics: bool,
-    /// Ikon tray aplikasi latar belakang: "hidden" (bawaan, lewat klik kanan Control Center) | "grouped" (tombol » di bar).
+    /// Background app tray icons: "hidden" (default, Control Center right-click) | "grouped" (bar button).
     pub tray_icons: TrayMode,
     pub search: bool,
     pub control_center: bool,
-    /// Titik privasi saat kamera (hijau) atau mikrofon (oranye) dipakai.
+    /// Privacy dot while the camera (green) or microphone (orange) is in use.
     pub privacy: bool,
     pub clock: bool,
-    /// Judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi.
+    /// App menu titles (File, Edit, View, ...) after the app name.
     pub app_menus: bool,
-    /// Isi badge bahasa input: kode negara ("A" untuk US) atau kode bahasa.
+    /// Input language badge content: country code ("A" for US) or language code.
     pub input_label: InputLabel,
-    /// Urutan item status yang bisa dipindah (Ctrl+drag): input, volume, battery, wifi, search.
+    /// Order of the movable status items (Ctrl+drag): input, volume, battery, wifi, search.
     pub order: Vec<String>,
-    /// Sel statistik sistem di bar (bawaan mati; hanya diukur 1 Hz saat aktif & bar terlihat).
+    /// System stat cells in the bar (off by default; sampled at 1 Hz only while enabled and bar visible).
     pub stats_cpu: bool,
     pub stats_mem: bool,
     pub stats_disk: bool,
@@ -521,13 +517,13 @@ pub enum TempUnit {
     F,
 }
 
-/// Konfirmasi Restart / Shut Down / Log Out (alert kaca di tengah layar).
+/// Restart / Shut Down / Log Out confirmation (glass alert in the middle of the screen).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Power {
-    /// false = langsung jalankan tanpa alert.
+    /// false = run immediately, no alert.
     pub confirm: bool,
-    /// Hitung mundur otomatis (detik); habis = aksi dijalankan. 0 = tanpa hitung mundur.
+    /// Countdown (seconds); when it ends the action runs. 0 = no countdown.
     pub confirm_timeout_s: u32,
 }
 
@@ -540,33 +536,32 @@ impl Default for Power {
     }
 }
 
-/// Pemakaian alat AI dari log lokal (`[ai]`). Mati bawaan; tanpa jaringan dan tanpa kredensial.
+/// AI tool usage from local logs (`[ai]`). Off by default; no network and no credentials.
 #[derive(Deserialize, Clone, PartialEq, Eq, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ai {
-    /// Nyalakan pembaca log (ikon robot membuka panel "AI Usage").
+    /// Enable the log reader (the robot icon opens the "AI Usage" panel).
     pub enabled: bool,
-    /// Tampilkan angka kecil (token blok 5 jam yang aktif) di sebelah ikon.
+    /// Show a small number (tokens in the active 5-hour block) next to the icon.
     pub show_in_bar: bool,
-    /// Akar profil tambahan (mis. `\\wsl.localhost\<distro>\home\<user>`); akar WSL hanya dibaca bila WSL
-    /// sedang berjalan (tidak pernah dibangunkan).
+    /// Extra profile roots (e.g. `\\wsl.localhost\<distro>\home\<user>`); WSL roots are read only while WSL
+    /// is running (it is never woken up).
     pub extra_roots: Vec<String>,
 }
 
-/// Susunan Pusat Kontrol Clear/Frosted (diubah lewat "Edit Controls"). Nilai yang salah
-/// (id tak dikenal, kembar, jumlah salah) jatuh ke bawaan; lihat `bar::cc_layout`.
+/// Clear/Frosted Control Center layout (changed via "Edit Controls"). Invalid values
+/// (unknown id, duplicate, wrong count) fall back to the defaults; see `bar::cc_layout`.
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct ControlCenter {
-    /// Tiga kapsul kolom kiri.
+    /// Three capsules in the left column.
     pub capsules: Vec<String>,
-    /// Kapsul keempat (di bawah Now Playing).
+    /// Fourth capsule (below Now Playing).
     pub focus_slot: String,
-    /// Empat tombol bulat.
+    /// Four round buttons.
     pub circles: Vec<String>,
-    /// Slider yang tampil (0..2): "display", "sound".
+    /// Sliders shown (0..2): "display", "sound".
     pub sliders: Vec<String>,
-    /// Tampilkan Now Playing.
     pub media: bool,
 }
 
@@ -583,21 +578,21 @@ impl Default for ControlCenter {
     }
 }
 
-/// Sudut layar membulat: overlay hitam kecil di keempat sudut tiap monitor (tembus klik).
+/// Rounded screen corners: small black overlays in all four corners of each monitor (click-through).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Corners {
     pub enabled: bool,
-    /// Radius dalam piksel logis (diskalakan DPI tiap monitor), dibatasi `CORNER_RADIUS_RANGE`.
+    /// Radius in logical px (scaled by each monitor's DPI), clamped to `CORNER_RADIUS_RANGE`.
     pub radius: u32,
-    /// Perilaku di monitor yang sedang menampilkan aplikasi/game fullscreen.
+    /// Behavior on a monitor showing a fullscreen app or game.
     pub fullscreen: CornerFullscreen,
 }
 
 pub const CORNER_RADIUS_RANGE: (u32, u32) = (2, 48);
 
 impl Corners {
-    /// Radius yang dipakai (piksel logis, sudah dibatasi).
+    /// Radius actually used (logical px, already clamped).
     pub fn radius_logical(&self) -> u32 {
         self.radius
             .clamp(CORNER_RADIUS_RANGE.0, CORNER_RADIUS_RANGE.1)
@@ -617,19 +612,19 @@ impl Default for Corners {
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
 pub enum CornerFullscreen {
-    /// Sembunyikan sudut di monitor itu (game tetap bisa memakai independent flip/VRR).
+    /// Hide the corners on that monitor (the game can still use independent flip/VRR).
     Hide,
-    /// Tetap tampil di atas aplikasi fullscreen.
+    /// Stay on top of fullscreen apps.
     Keep,
 }
 
-/// Sapaan "hello" saat wictop mulai; sekaligus penutup loading (bar muncul setelahnya).
+/// "hello" greeting at wictop startup; it also covers loading (the bar appears afterwards).
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Startup {
-    /// Tampilkan sapaan di notch lalu munculkan bar sekaligus. Hanya jika `[pill] enabled = true`.
+    /// Show the greeting in the notch, then reveal the bar all at once. Only if `[pill] enabled = true`.
     pub hello: bool,
-    /// Lama sapaan (ms), dibatasi 1200..8000. Dengan "Animation effects" Windows mati: 700 ms tanpa jejak.
+    /// Greeting length (ms), clamped to 1200..8000. With Windows "Animation effects" off: 700 ms, no trace.
     pub hello_duration_ms: u32,
 }
 
@@ -645,16 +640,16 @@ impl Default for Startup {
 #[derive(Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
 pub struct Weather {
-    /// Nama kota yang ditampilkan di panel Cuaca (tanpa izin lokasi Windows).
+    /// City name shown in the Weather panel (no Windows location permission).
     pub city: String,
     pub lat: f64,
     pub lon: f64,
-    /// Satuan suhu: "c" | "f".
+    /// Temperature unit: "c" | "f".
     pub unit: TempUnit,
-    /// Ikon berwarna di panel Cuaca (bawaan true).
+    /// Colored icons in the Weather panel (default true).
     pub colored_icons: bool,
-    /// Lokasi yang baru dipakai (maks 5, terbaru dulu), dikelola panel Cuaca: "Nama|lat|lon".
-    /// Entri rusak diabaikan saat dibaca.
+    /// Recently used locations (max 5, newest first), managed by the Weather panel: "Name|lat|lon".
+    /// Broken entries are ignored when read.
     pub recent: Vec<String>,
 }
 
@@ -674,11 +669,11 @@ impl Default for Weather {
 #[derive(Deserialize, Clone, Copy, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Lyrics {
-    /// Ambil lirik daring dari LRCLIB saat file .lrc lokal tidak ada (bawaan mati).
+    /// Fetch lyrics online from LRCLIB when there is no local .lrc file (off by default).
     pub online: bool,
 }
 
-/// Warna "#RRGGBB".
+/// "#RRGGBB" color.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(try_from = "String")]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -696,7 +691,7 @@ impl TryFrom<String> for Rgb {
     }
 }
 
-/// "auto" atau warna tetap ("#RRGGBB", "white", "black").
+/// "auto" or a fixed color ("#RRGGBB", "white", "black").
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(try_from = "String")]
 pub enum Paint {
@@ -718,14 +713,13 @@ impl TryFrom<String> for Paint {
     }
 }
 
-/// Warna sorotan baris menu.
+/// Menu row highlight color.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(try_from = "String")]
 pub enum Highlight {
-    /// Biru bawaan.
+    /// Built-in blue.
     #[default]
     Blue,
-    /// Warna aksen Windows.
     Accent,
     Fixed(Rgb),
 }
@@ -744,12 +738,12 @@ impl TryFrom<String> for Highlight {
     }
 }
 
-/// Menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume). Angka bawaan = Classic.
+/// Dropdown menus (logo, app name, File/Edit/..., input language, volume). Default numbers = Classic.
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Menu {
     pub highlight: Highlight,
-    /// Blur latar belakang (DWM). false = lapisan warna saja.
+    /// Background blur (DWM). false = color layer only.
     pub blur: bool,
     pub shadow: bool,
     pub radius: f32,
@@ -779,13 +773,13 @@ impl Config {
         crate::persist::config_path()
     }
 
-    /// Err berisi pesan untuk ditampilkan; pemanggil memutuskan konfigurasi cadangan.
+    /// Err holds a message to display; the caller picks the fallback configuration.
     pub fn load() -> Result<Self, String> {
         let path = Self::path();
         match fs::read_to_string(&path) {
             Ok(text) => Self::parse(&text).map_err(|e| format!("{}\n\n{e}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // Folder tak bisa ditulis: dicoba di %APPDATA%\wictop; gagal pun tetap jalan dengan bawaan.
+                // Folder not writable: try %APPDATA%\wictop; if that fails too, run with the defaults.
                 let _ = crate::persist::save_config(DEFAULT);
                 Ok(Self::default())
             }
@@ -872,7 +866,7 @@ mod tests {
         assert_eq!(c.appearance.opacity, Some(0.55));
         assert_eq!(c.text.color, Paint::Fixed(Rgb(0xF5, 0xF5, 0xF7)));
         assert!(c.items.wifi && c.items.app_menus);
-        // config.toml bawaan versi sebelumnya (dengan [items] dan highlight_*) juga tetap terbaca.
+        // The previous default config.toml (with [items] and highlight_*) still parses.
         let previous = "[bar]\ninset_left = 6.0\ninset_right = 10.0\nhighlight_radius = 3.0\n\
                         [appearance]\nbackdrop = \"acrylic\"\ncolor = \"#141414\"\nopacity = 0.38\n\
                         border_color = \"#FFFFFF\"\nborder_opacity = 0.10\nhighlight_opacity = 0.0\n\
@@ -920,7 +914,7 @@ mod tests {
 
     #[test]
     fn clock_goes_to_notch_only_for_visible_notch() {
-        // Config lama tanpa kunci `clock` tetap terbaca: bawaan notch.
+        // Old configs without the `clock` key still load: the default is notch.
         let c = Config::parse("[pill]\nstyle = \"notch\"").unwrap();
         assert_eq!(c.pill.clock, ClockPlace::Notch);
         assert!(c.pill.clock_in_notch());
@@ -957,7 +951,7 @@ mod tests {
         assert_eq!(c.pill.island.idle.width, 120.0);
         assert_eq!(c.pill.island.open, Island::default().open);
         assert!(Config::parse("[pill]\nstyle = \"auto\"").is_err());
-        // Ukuran satu keadaan harus lengkap supaya tidak diam-diam memakai angka keadaan lain.
+        // A state size must be complete so it does not silently take another state's numbers.
         assert!(Config::parse("[pill.notch]\nidle = { width = 200 }").is_err());
     }
 
@@ -1051,9 +1045,9 @@ mod tests {
 
     #[test]
     fn empty_or_broken_text_never_panics() {
-        // Kosong = semua bawaan.
+        // Empty = all defaults.
         assert!(Config::parse("").is_ok());
-        // Terpotong / rusak = Err (pemanggil memakai bawaan), bukan panic.
+        // Truncated or broken = Err (the caller uses the defaults), not a panic.
         for bad in [
             "[bar\nheight =",
             "[bar]\nheight = \"x\"",

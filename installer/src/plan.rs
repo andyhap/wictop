@@ -1,5 +1,5 @@
-//! Logika murni installer (tanpa registry/berkas/jendela): argumen, jalur, nilai registry, keputusan.
-//! Semua yang bisa salah diputuskan di sini supaya teruji tanpa menyentuh mesin.
+//! Pure installer logic (no registry/files/windows): arguments, paths, registry values, decisions.
+//! Everything that can go wrong is decided here so it is tested without touching the machine.
 
 use std::path::{Path, PathBuf};
 
@@ -11,24 +11,22 @@ pub const UNINSTALLER: &str = "uninstall.exe";
 pub const CONFIG: &str = "config.toml";
 pub const ORDER: &str = "order.txt";
 
-// ---------- argumen ----------
-
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct InstallArgs {
     pub silent: bool,
     pub dir: Option<String>,
     pub autostart: bool,
     pub shortcut: bool,
-    /// Boleh memasang di folder yang berisi berkas bukan milik wictop (mode senyap menolak tanpa ini).
+    /// Allow installing into a folder with non-wictop files (silent mode refuses without this).
     pub allow_existing: bool,
-    /// Mode senyap: jalankan wictop terpasang setelah selesai (dipakai pembaruan dari About).
+    /// Silent mode: start the installed wictop when done (used by updates from About).
     pub run_after: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct UninstallArgs {
     pub silent: bool,
-    /// Mode senyap: hapus juga pengaturan (bawaan: disimpan).
+    /// Silent mode: also delete settings (default: keep them).
     pub purge: bool,
 }
 
@@ -90,8 +88,6 @@ pub fn parse_args(args: &[String]) -> Result<Cmd, String> {
     Ok(Cmd::Install(install))
 }
 
-// ---------- jalur ----------
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum DirError {
     Empty,
@@ -115,8 +111,8 @@ impl DirError {
     }
 }
 
-/// Jalur pasang yang sah: path lengkap berhuruf drive, tanpa karakter yang merusak perintah shell,
-/// bukan akar drive, tanpa "..". Hasil dinormalkan (garis miring balik, tanpa pemisah di ujung).
+/// A valid install path: full path with drive letter, no characters that break shell commands,
+/// not a drive root, no "..". The result is normalized (backslashes, no trailing separator).
 pub fn validate_dir(input: &str) -> Result<PathBuf, DirError> {
     let s = input.trim();
     if s.is_empty() {
@@ -151,7 +147,7 @@ pub fn default_dir(local_app_data: Option<&str>) -> Option<PathBuf> {
     Some(PathBuf::from(base).join("Programs").join(APP))
 }
 
-/// Nama berkas milik wictop/installer (sisanya dianggap asing).
+/// File names owned by wictop/installer (anything else is foreign).
 pub fn is_ours(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     [EXE, PREV_EXE, UNINSTALLER, CONFIG, ORDER]
@@ -159,7 +155,7 @@ pub fn is_ours(name: &str) -> bool {
         .any(|o| n == *o || n == format!("{o}.tmp"))
 }
 
-/// Isi folder pasang yang BUKAN milik kita (peringatkan; jangan pernah dihapus).
+/// Install folder entries that are NOT ours (warn about them; never delete).
 pub fn foreign_files(names: &[String]) -> Vec<String> {
     names.iter().filter(|n| !is_ours(n)).cloned().collect()
 }
@@ -169,14 +165,12 @@ pub fn same_path(a: &str, b: &str) -> bool {
         .eq_ignore_ascii_case(&b.replace('/', "\\"))
 }
 
-// ---------- registry / perintah ----------
-
-/// Perintah Run (identik dengan `autostart::command_for` di wictop): path diapit kutip.
+/// Run command (same as `autostart::command_for` in wictop): path wrapped in quotes.
 pub fn run_command(exe: &Path) -> String {
     format!("\"{}\"", exe.display())
 }
 
-/// Path exe dari isi nilai Run (dengan atau tanpa kutip; argumen sesudahnya diabaikan).
+/// Exe path from a Run value (quoted or not; trailing arguments ignored).
 pub fn exe_of(command: &str) -> &str {
     let c = command.trim();
     if let Some(rest) = c.strip_prefix('"') {
@@ -192,7 +186,7 @@ pub enum RegValue {
     Dword(u32),
 }
 
-/// Nilai kunci Uninstall\wictop. `size_kb` = perkiraan ukuran terpasang.
+/// Values of the Uninstall\wictop key. `size_kb` = estimated installed size.
 pub fn uninstall_values(dir: &Path, version: &str, size_kb: u32) -> Vec<(&'static str, RegValue)> {
     use RegValue::{Dword, Str};
     let uninstaller = dir.join(UNINSTALLER);
@@ -221,9 +215,9 @@ pub enum RunAction {
     Leave,
 }
 
-/// Keputusan nilai Run\wictop. Dicentang: selalu tulis ke exe terpasang. Tidak dicentang: hapus
-/// hanya bila nilai yang ada menunjuk exe baru atau exe pemasangan sebelumnya (jangan menggantung);
-/// nilai yang menunjuk tempat lain (mis. salinan portabel) dibiarkan.
+/// Decides the Run\wictop value. Checked: always point it at the installed exe. Unchecked: delete it
+/// only if the existing value points to the new exe or the previous install's exe (no dangling entry);
+/// values pointing elsewhere (e.g. a portable copy) are left alone.
 pub fn run_action(
     existing: Option<&str>,
     new_exe: &str,
@@ -244,7 +238,7 @@ pub fn run_action(
     }
 }
 
-/// Saat mencopot: hapus nilai Run hanya bila menunjuk exe ini.
+/// On uninstall: delete the Run value only if it points to this exe.
 pub fn run_removable(existing: Option<&str>, exe: &str) -> bool {
     existing.is_some_and(|c| same_path(exe_of(c), exe))
 }
@@ -255,9 +249,9 @@ pub enum ConfigPlan {
     Keep,
 }
 
-/// Cermin `persist::pick` wictop: config dibaca dari sebelah exe bila ada, lalu `%APPDATA%\wictop` bila
-/// ada; pasang baru dibuat sebelah exe. Jadi tulis config bawaan HANYA bila keduanya belum ada
-/// (jangan membuat config kedua, jangan menimpa).
+/// Mirrors wictop's `persist::pick`: config is read next to the exe if present, then `%APPDATA%\wictop`
+/// if present; a new one is created next to the exe. So write the default config ONLY if neither exists
+/// (never create a second config, never overwrite).
 pub fn config_plan(beside_exe_exists: bool, roaming_exists: bool) -> ConfigPlan {
     if beside_exe_exists || roaming_exists {
         ConfigPlan::Keep
@@ -266,9 +260,9 @@ pub fn config_plan(beside_exe_exists: bool, roaming_exists: bool) -> ConfigPlan 
     }
 }
 
-/// Argumen mentah untuk `cmd.exe` yang menghapus uninstall.exe setelah proses ini keluar, lalu
-/// mencoba menghapus folder (rmdir tanpa /s: hanya bila sudah kosong). Jalur sudah divalidasi
-/// (tanpa kutip, %, &, ^).
+/// Raw arguments for `cmd.exe` that delete uninstall.exe after this process exits, then try to remove
+/// the folder (rmdir without /s: only if already empty). The path is already validated
+/// (no quotes, %, &, ^).
 pub fn cleanup_args(uninstaller: &Path, dir: &Path) -> String {
     format!(
         "/c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"",
@@ -460,13 +454,13 @@ mod tests {
         let new = r"C:\P\wictop\wictop.exe";
         let old = r"D:\Old\wictop.exe";
         let portable = r"C:\tools\wictop\wictop.exe";
-        // Dicentang: selalu tulis.
+        // Checked: always write.
         assert_eq!(run_action(None, new, None, true), RunAction::Set);
         assert_eq!(
             run_action(Some(&format!("\"{portable}\"")), new, None, true),
             RunAction::Set
         );
-        // Tidak dicentang: hanya nilai yang menunjuk exe kita (baru/lama) dihapus.
+        // Unchecked: only a value pointing to our exe (new or old) is deleted.
         assert_eq!(run_action(None, new, None, false), RunAction::Leave);
         assert_eq!(
             run_action(Some(&format!("\"{new}\"")), new, None, false),

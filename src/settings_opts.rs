@@ -1,10 +1,10 @@
-//! Pilihan baris Settings yang nilainya bukan enum sederhana: tabel opsi bertipe, format jam
-//! (compose/parse murni), dan deteksi "Custom" bila nilai config tidak cocok dengan preset.
-//! Tanpa Win32 sehingga seluruhnya bisa diuji.
+//! Settings row choices whose values are not simple enums: typed option tables, clock format
+//! (pure compose/parse), and "Custom" detection when the config value matches no preset.
+//! No Win32, so all of it is testable.
 
 use crate::config::{Highlight, Rgb};
 
-/// Satu opsi Cycle: label di tombol dan nilai TOML yang ditulis.
+/// One Cycle option: the button label and the TOML value written.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Opt {
     pub label: &'static str,
@@ -49,19 +49,19 @@ pub const CLEAR_TEXT: &[Opt] = &[
 ];
 pub const CORNER_FULLSCREEN: &[Opt] = &[opt("Hide", "\"hide\""), opt("Keep", "\"keep\"")];
 
-/// Indeks opsi bila nilai angka `v` cocok (toleransi kecil untuk float).
+/// Index of the option matching the number `v` (small tolerance for floats).
 pub fn index_of_num(table: &[Opt], v: f64) -> Option<usize> {
     table
         .iter()
         .position(|o| o.toml.parse::<f64>().is_ok_and(|n| (n - v).abs() < 1e-4))
 }
 
-/// Indeks opsi bila nilai string TOML `t` (dengan tanda kutip) cocok.
+/// Index of the option matching the TOML string `t` (quotes included).
 pub fn index_of_str(table: &[Opt], t: &str) -> Option<usize> {
     table.iter().position(|o| o.toml == t)
 }
 
-/// Format jam: komponen yang bisa dipilih.
+/// Clock format as selectable components.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockFmt {
     pub hour12: bool,
@@ -97,7 +97,7 @@ impl DateFmt {
 }
 
 impl Default for ClockFmt {
-    /// Sama dengan `%a %d %b  %H:%M` bawaan.
+    /// Same as the default `%a %d %b  %H:%M`.
     fn default() -> Self {
         Self {
             hour12: false,
@@ -108,7 +108,7 @@ impl Default for ClockFmt {
 }
 
 impl ClockFmt {
-    /// Bagian jam: dari kode jam pertama sampai terakhir (aturan pemecahan pill `clock = "notch"`).
+    /// Time part: from the first time code to the last (the split rule for pill `clock = "notch"`).
     pub fn time_part(self) -> &'static str {
         match (self.hour12, self.seconds) {
             (false, false) => "%H:%M",
@@ -118,7 +118,7 @@ impl ClockFmt {
         }
     }
 
-    /// Format penuh untuk `[clock] format`: tanggal, dua spasi, lalu jam (tanpa tanggal: jam saja).
+    /// Full `[clock] format`: date, two spaces, then time (no date: time only).
     pub fn compose(self) -> String {
         match self.date {
             DateFmt::Off => self.time_part().to_string(),
@@ -126,7 +126,7 @@ impl ClockFmt {
         }
     }
 
-    /// Cocokkan format dengan salah satu preset; None = Custom.
+    /// Match the format against the presets; None = Custom.
     pub fn parse(format: &str) -> Option<ClockFmt> {
         [false, true].into_iter().find_map(|hour12| {
             [false, true].into_iter().find_map(|seconds| {
@@ -147,18 +147,18 @@ impl ClockFmt {
     }
 }
 
-/// Hasil menilai teks kode warna yang sedang diketik.
+/// Verdict on the color code text being typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HexStatus {
-    /// Kode lengkap dan sah.
+    /// Complete and valid code.
     Valid(Rgb),
-    /// Baru sebagian: hanya digit heksa, kurang dari 6 (belum galat saat masih diketik).
+    /// Partial: hex digits only, fewer than 6 (not yet an error while typing).
     Partial,
-    /// Karakter bukan heksa, atau terlalu panjang.
+    /// Non-hex character, or too long.
     Invalid,
 }
 
-/// Menilai `#RRGGBB` secara toleran: spasi di tepi dibuang, '#' boleh tidak ada, huruf besar/kecil sama.
+/// Lenient `#RRGGBB` check: edge whitespace trimmed, '#' optional, case-insensitive.
 pub fn hex_status(text: &str) -> HexStatus {
     let t = text.trim();
     let digits = t.strip_prefix('#').unwrap_or(t);
@@ -174,7 +174,7 @@ pub fn hex_status(text: &str) -> HexStatus {
     }
 }
 
-/// Warna dari teks kode heksa; `None` bila belum lengkap atau tak sah.
+/// Color from hex code text; `None` if incomplete or invalid.
 pub fn parse_hex(text: &str) -> Option<Rgb> {
     match hex_status(text) {
         HexStatus::Valid(c) => Some(c),
@@ -182,34 +182,34 @@ pub fn parse_hex(text: &str) -> Option<Rgb> {
     }
 }
 
-/// "#RRGGBB" huruf besar.
+/// Uppercase "#RRGGBB".
 pub fn hex_string(c: Rgb) -> String {
     format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2)
 }
 
-/// Panjang maksimum ketikan/tempelan kolom (cukup untuk "#RRGGBB" plus sedikit salah ketik).
+/// Maximum typed/pasted field length (enough for "#RRGGBB" plus a few typos).
 pub const HEX_MAX_CHARS: usize = 12;
 
-/// Jenis kolom ketik di Settings.
+/// Kinds of text field in Settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {
-    /// Kode warna `#RRGGBB` (`[menu] highlight`).
+    /// `#RRGGBB` color code (`[menu] highlight`).
     Hex,
-    /// Radius sudut layar dalam px (`[corners] radius`).
+    /// Screen corner radius in px (`[corners] radius`).
     Radius,
 }
 
-/// Hasil menilai isi kolom yang sedang diketik (umum untuk semua jenis kolom).
+/// Verdict on the contents of the field being typed (shared by all field kinds).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldState {
     Valid,
-    /// Belum lengkap tapi masih bisa menjadi sah (belum galat saat masih diketik).
+    /// Incomplete but can still become valid (not yet an error while typing).
     Partial,
     Invalid,
 }
 
-/// Menilai radius sudut: hanya digit, nilai di `CORNER_RADIUS_RANGE`. Kosong atau satu digit di bawah
-/// batas bawah = masih diketik.
+/// Corner radius check: digits only, value in `CORNER_RADIUS_RANGE`. Empty, or one digit below the
+/// lower bound, = still typing.
 pub fn radius_status(text: &str) -> FieldState {
     let t = text.trim();
     let (lo, hi) = crate::config::CORNER_RADIUS_RANGE;
@@ -226,7 +226,7 @@ pub fn radius_status(text: &str) -> FieldState {
     }
 }
 
-/// Radius dari teks kolom; `None` bila belum lengkap atau di luar batas.
+/// Radius from field text; `None` if incomplete or out of range.
 pub fn parse_radius(text: &str) -> Option<u32> {
     match radius_status(text) {
         FieldState::Valid => text.trim().parse().ok(),
@@ -234,19 +234,19 @@ pub fn parse_radius(text: &str) -> Option<u32> {
     }
 }
 
-/// Keadaan ketikan kolom (hanya ada saat kolom sedang diedit). Murni: tanpa Win32.
+/// Typing state of a field (exists only while it is edited). Pure: no Win32.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldEdit {
     pub kind: FieldKind,
     pub buf: String,
-    /// Isi terpilih semua: karakter pertama/Backspace menggantinya.
+    /// All selected: the first character or Backspace replaces the contents.
     pub selected: bool,
-    /// Enter pada isi yang belum lengkap: tampilkan galat sampai diketik lagi.
+    /// Enter on incomplete contents: show the error until the user types again.
     pub bad: bool,
 }
 
 impl FieldEdit {
-    /// Mulai dari nilai sekarang, terpilih semua.
+    /// Starts from the current value, all selected.
     pub fn new(kind: FieldKind, current: &str) -> Self {
         Self {
             kind,
@@ -267,13 +267,13 @@ impl FieldEdit {
         }
     }
 
-    /// Indikator galat: isi tak sah, atau Enter pada isi yang belum lengkap.
+    /// Error indicator: invalid contents, or Enter on incomplete contents.
     pub fn error(&self) -> bool {
         self.bad || self.state() == FieldState::Invalid
     }
 
-    /// Karakter diketik. Kontrol dan spasi diabaikan (Enter/Spasi yang memulai edit juga mengirim
-    /// karakter); true bila isi berubah.
+    /// A typed character. Controls and spaces are ignored (the Enter/Space that starts editing also sends
+    /// a character); true if the contents changed.
     pub fn type_char(&mut self, ch: char) -> bool {
         if ch.is_control() || ch == ' ' {
             return false;
@@ -290,7 +290,7 @@ impl FieldEdit {
         true
     }
 
-    /// Backspace: isi terpilih terhapus semua, selain itu satu karakter.
+    /// Backspace: clears everything if selected, otherwise one character.
     pub fn backspace(&mut self) {
         if self.selected {
             self.buf.clear();
@@ -301,14 +301,14 @@ impl FieldEdit {
         self.bad = false;
     }
 
-    /// Delete: kosongkan isi.
+    /// Delete: empties the field.
     pub fn clear(&mut self) {
         self.buf.clear();
         self.selected = false;
         self.bad = false;
     }
 
-    /// Tempel: baris pertama saja, spasi tepi dibuang, dipotong ke `HEX_MAX_CHARS`; mengganti isi.
+    /// Paste: first line only, edges trimmed, cut to `HEX_MAX_CHARS`; replaces the contents.
     pub fn paste(&mut self, text: &str) {
         let line = text.lines().next().unwrap_or("").trim();
         self.buf = line.chars().take(HEX_MAX_CHARS).collect();
@@ -316,7 +316,7 @@ impl FieldEdit {
         self.bad = false;
     }
 
-    /// Enter: true = isi sah, edit selesai; isi belum lengkap menyalakan indikator galat.
+    /// Enter: true = valid, editing is done; incomplete contents turn on the error indicator.
     pub fn enter(&mut self) -> bool {
         match self.state() {
             FieldState::Valid => true,
@@ -329,7 +329,7 @@ impl FieldEdit {
     }
 }
 
-/// Pilihan baris "Accent Color" di Settings; dipetakan ke `[menu] highlight`.
+/// Choices of the "Accent Color" row in Settings; mapped to `[menu] highlight`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccentChoice {
     Blue,
@@ -338,7 +338,7 @@ pub enum AccentChoice {
 }
 
 impl AccentChoice {
-    /// Pilihan yang sesuai nilai config (`Fixed(_)` = Custom).
+    /// Choice matching the config value (`Fixed(_)` = Custom).
     pub fn of(h: Highlight) -> Self {
         match h {
             Highlight::Blue => Self::Blue,
@@ -355,7 +355,7 @@ impl AccentChoice {
         }
     }
 
-    /// Urutan klik: Blue -> Windows Accent -> Custom -> Blue.
+    /// Click order: Blue -> Windows Accent -> Custom -> Blue.
     pub fn next(self) -> Self {
         match self {
             Self::Blue => Self::Windows,
@@ -365,7 +365,7 @@ impl AccentChoice {
     }
 }
 
-/// Warna efektif sekarang; jadi nilai awal saat pindah ke Custom (tampilan tidak berubah dulu).
+/// Current effective color; seeds Custom so switching does not change the look at first.
 pub fn custom_seed(h: Highlight, windows: Rgb) -> Rgb {
     match h {
         Highlight::Blue => crate::theme::BLUE_ACCENT,
@@ -374,7 +374,7 @@ pub fn custom_seed(h: Highlight, windows: Rgb) -> Rgb {
     }
 }
 
-/// Nilai TOML (dengan kutip) untuk pilihan `to`; `seed` hanya dipakai oleh Custom.
+/// TOML value (quoted) for choice `to`; `seed` is used only by Custom.
 pub fn accent_toml(to: AccentChoice, seed: Rgb) -> String {
     match to {
         AccentChoice::Blue => "\"blue\"".to_string(),
@@ -409,7 +409,7 @@ mod tests {
         for f in all_fmts() {
             assert_eq!(ClockFmt::parse(&f.compose()), Some(f), "{}", f.compose());
         }
-        // Bawaan config.
+        // Config default.
         assert_eq!(
             ClockFmt::parse(&crate::config::Clock::default().format),
             Some(ClockFmt::default())
@@ -422,7 +422,7 @@ mod tests {
         for f in all_fmts() {
             let (date, time) = crate::bar::clock::split(&f.compose());
             assert_eq!(time, f.time_part(), "{}", f.compose());
-            // Tanpa kode tanggal, bar memakai tanggal bawaan "%a %d %b".
+            // With no date code, the bar uses the default date "%a %d %b".
             let want = match f.date {
                 DateFmt::Off => "%a %d %b",
                 d => d.code(),
@@ -448,7 +448,7 @@ mod tests {
             "",
         ] {
             let f = ClockFmt::parse(custom);
-            // "%H:%M" sendiri adalah preset 24 jam tanpa tanggal; selain itu Custom.
+            // "%H:%M" alone is the 24-hour preset without a date; anything else is Custom.
             if custom == "%H:%M" {
                 assert_eq!(f.map(|x| x.date), Some(DateFmt::Off));
             } else {
@@ -517,7 +517,7 @@ mod tests {
         }
         assert_eq!(parse_hex("#0A85FF"), Some(Rgb(10, 133, 255)));
         assert_eq!(parse_hex("#000000"), Some(Rgb(0, 0, 0)));
-        // Belum lengkap bukan galat; tak sah atau kepanjangan galat.
+        // Incomplete is not an error; invalid or too long is.
         for partial in ["", "#", "#F", "#FF000", "ff00"] {
             assert_eq!(hex_status(partial), HexStatus::Partial, "{partial:?}");
             assert_eq!(parse_hex(partial), None);
@@ -528,7 +528,7 @@ mod tests {
             assert_eq!(hex_status(bad), HexStatus::Invalid, "{bad:?}");
             assert_eq!(parse_hex(bad), None);
         }
-        // Tidak panik pada Unicode.
+        // No panic on Unicode.
         assert_eq!(hex_status("#ÿÿÿÿÿÿ"), HexStatus::Invalid);
         assert_eq!(hex_string(Rgb(10, 133, 255)), "#0A85FF");
         assert_eq!(hex_string(Rgb(0, 0, 0)), "#000000");
@@ -550,7 +550,7 @@ mod tests {
             AccentChoice::of(Config::default().menu.highlight),
             AccentChoice::Blue
         );
-        // Siklus tertutup dan tiap nilai yang ditulis diterima config.
+        // The cycle closes and config accepts every written value.
         let seed = Rgb(255, 122, 0);
         let mut c = AccentChoice::Blue;
         for _ in 0..3 {
@@ -590,7 +590,7 @@ mod tests {
     fn hex_edit_types_replaces_and_validates() {
         let mut e = FieldEdit::new(FieldKind::Hex, "#0A85FF");
         assert!(e.selected && !e.error());
-        // Ketikan pertama mengganti isi terpilih; kontrol dan spasi diabaikan.
+        // The first keystroke replaces the selection; controls and spaces are ignored.
         assert!(!e.type_char('\r') && !e.type_char(' ') && !e.type_char('\u{16}'));
         assert_eq!(e.buf, "#0A85FF");
         for ch in "#ff7a0".chars() {
@@ -598,13 +598,13 @@ mod tests {
         }
         assert_eq!(e.buf, "#ff7a0");
         assert_eq!((hex_status(&e.buf), e.error()), (HexStatus::Partial, false));
-        // Enter pada kode belum lengkap: galat sampai diketik lagi, tidak selesai.
+        // Enter on an incomplete code: error until typing resumes, editing does not finish.
         assert!(!e.enter() && e.error());
         assert!(e.type_char('0'));
         assert!(!e.error());
         assert_eq!(hex_status(&e.buf), HexStatus::Valid(Rgb(255, 122, 0)));
         assert!(e.enter());
-        // Karakter salah/terlalu panjang: galat, bukan Valid.
+        // Wrong or extra character: error, not Valid.
         assert!(e.type_char('1'));
         assert_eq!((hex_status(&e.buf), e.error()), (HexStatus::Invalid, true));
         e.backspace();
@@ -619,7 +619,7 @@ mod tests {
     #[test]
     fn hex_edit_backspace_clear_paste_and_cap() {
         let mut e = FieldEdit::new(FieldKind::Hex, "#0A85FF");
-        e.backspace(); // terpilih: kosong sekaligus
+        e.backspace(); // selected: clears everything
         assert_eq!((e.buf.as_str(), e.selected), ("", false));
         e.type_char('a');
         e.type_char('b');
@@ -633,7 +633,7 @@ mod tests {
         e.paste(&"f".repeat(100));
         assert_eq!(e.buf.chars().count(), HEX_MAX_CHARS);
         assert_eq!(hex_status(&e.buf), HexStatus::Invalid);
-        // Batas panjang: karakter lebih ditolak, tidak panik pada Unicode.
+        // Length cap: extra characters are rejected, no panic on Unicode.
         let mut u = FieldEdit::new(FieldKind::Hex, "x");
         for _ in 0..30 {
             u.type_char('é');
@@ -666,7 +666,7 @@ mod tests {
         }
         assert_eq!(parse_radius("05"), Some(5));
         assert_eq!(parse_radius("1"), None);
-        // Config menerima setiap nilai yang lolos kolom.
+        // Config accepts every value the field lets through.
         for n in 2..=48 {
             let v = parse_radius(&n.to_string()).unwrap();
             Config::parse(&format!("[corners]\nradius = {v}\n")).unwrap();

@@ -1,71 +1,71 @@
-# wictop - ubah lalu klik logo di kiri bar > "Muat ulang config". Tidak perlu compile ulang.
-# Ukuran dalam piksel logis (ikut skala DPI monitor).
+# wictop - edit, then click the logo at the left of the bar > "Reload Config". No recompile needed.
+# Sizes are in logical pixels (they follow the monitor's DPI scale).
 
 [bar]
-height = 24           # 30 = tampilan "glass" yang lebih tinggi
-margin_top = 0        # > 0 membuat bar mengambang
+height = 24           # 30 = taller "glass" look
+margin_top = 0        # > 0 makes the bar float
 margin_side = 0
-rounded = false       # sudut membulat bawaan Windows 11 (enak dipakai bersama margin)
-inset_left = 6.0      # jarak tepi kiri ke logo
-inset_right = 10.0    # jarak tepi kanan ke jam
-highlight_radius = 3.0 # sudut sorotan item saat menunya terbuka
-logo = "windows"      # "windows" (logo Windows 11, empat kotak) | "wictop"
-auto_hide = false     # sembunyikan bar otomatis (muncul saat kursor di tepi atas 120 ms)
-hide_on_maximized = false # sembunyikan bar saat ada jendela yang dimaksimalkan
-keep_windows_below = true # turunkan jendela yang puncaknya tertinggal di balik bar
-all_monitors = false  # tampilkan bar di semua monitor
-exclude_monitors = [] # nama monitor yang dilewati (mis. ["\\\\.\\DISPLAY2"])
+rounded = false       # Windows 11 rounded corners (goes well with a margin)
+inset_left = 6.0      # gap from the left edge to the logo
+inset_right = 10.0    # gap from the right edge to the clock
+highlight_radius = 3.0 # corner radius of an item highlight while its menu is open
+logo = "windows"      # "windows" (Windows 11 logo, four squares) | "wictop"
+auto_hide = false     # auto-hide the bar (appears after the cursor rests on the top edge for 120 ms)
+hide_on_maximized = false # hide the bar while a window is maximized
+keep_windows_below = true # move down windows whose top is left behind the bar
+all_monitors = false  # show the bar on all monitors
+exclude_monitors = [] # monitor names to skip (e.g. ["\\\\.\\DISPLAY2"])
 
 [appearance]
-look = "classic"      # "classic" (bawaan, kaca klasik) | "clear" (kaca bening) | "frosted" (kaca susu buram)
-theme = "auto"        # "auto" (ikut mode terang/gelap Windows) | "dark" | "light"
-backdrop = "auto"     # "auto" (Classic = acrylic, Clear/Frosted = tanpa latar) | "acrylic" | "mica" | "none"
-color = "auto"        # "auto" = warna bawaan (gelap #141414 25% + selubung, terang #F4F4F4 33% + selubung)
-# opacity = 0.38      # hanya untuk color "#RRGGBB"
-transparency = 0.5    # 0 = bening, 0.5 = bawaan, 1 = pekat (bar dan menu)
-reduce_transparency = false # lapisan warna minimal 97%
-border_color = "auto" # garis tipis di tepi bawah bar ("auto" = warna teks)
-border_opacity = 0.0  # 0 = tanpa garis
-highlight_opacity = 0.0 # 0 = otomatis: 20% di bar gelap, 10% di bar terang
-clear_text = "auto"   # teks bar tanpa latar: "auto" (ikut yang tampil di belakang bar) | "white" | "black"
-# Transparansi Windows mati / penghemat energi: bar dan menu jadi warna polos.
+look = "classic"      # "classic" (default) | "clear" (clear glass) | "frosted" (milky blur)
+theme = "auto"        # "auto" (follows Windows light/dark mode) | "dark" | "light"
+backdrop = "auto"     # "auto" (Classic = acrylic, Clear/Frosted = no backdrop) | "acrylic" | "mica" | "none"
+color = "auto"        # "auto" = default color (dark #141414 25% + veil, light #F4F4F4 33% + veil)
+# opacity = 0.38      # only for color "#RRGGBB"
+transparency = 0.5    # 0 = clear, 0.5 = default, 1 = solid (bar and menus)
+reduce_transparency = false # color layer at least 97%
+border_color = "auto" # thin line on the bottom edge of the bar ("auto" = text color)
+border_opacity = 0.0  # 0 = no line
+highlight_opacity = 0.0 # 0 = automatic: 20% on a dark bar, 10% on a light bar
+clear_text = "auto"   # bar text with no backdrop: "auto" (follows what is behind the bar) | "white" | "black"
+# Windows transparency off / energy saver: the bar and menus become a solid color.
 
-[pill]                # pill (notch/island) di tengah bar
+[pill]                # pill (notch/island) in the middle of the bar
 enabled = true
-media = true          # musik yang sedang diputar
-volume = false        # HUD saat volume berubah (bawaan mati)
-notifications = true  # notifikasi Windows muncul juga di pill
-battery = true        # HUD saat charger dicolok/dicabut dan baterai melewati 20/10/5%
-brightness = false    # HUD saat kecerahan layar berubah (bawaan mati)
-caps_lock = true      # HUD saat Caps Lock berubah
-copied = true         # HUD "Copied" saat menyalin (tanpa membaca isi clipboard)
-timer = true          # tab Timer di panel pill
-clipboard = true      # tab Clipboard (di RAM saja; false = tidak pernah membaca clipboard)
-shelf = true          # tab Shelf (rak referensi file)
-system = true         # tab System (CPU/RAM/jaringan, hanya diukur saat tab terbuka)
-calendar = true       # tab Calendar (kalender bulan penuh; hanya tanggal, tanpa acara)
-lyrics = false        # lirik tersinkron di pemutar pill (bawaan mati)
-hide_windows_osd = true     # sembunyikan OSD volume & kecerahan bawaan Windows selama wictop jalan
-hide_windows_toasts = true  # sembunyikan popup toast bawaan Windows (semua notifikasi tetap masuk wictop)
-style = "notch"       # "notch" (menempel di tepi atas) | "island" (pulau) | "notification" (pulau, tersembunyi saat diam)
-clock = "notch"       # "notch" = JAM di notch, TANGGAL di kanan bar (hanya gaya "notch"; monitor lain tetap jam+tanggal di bar) | "bar"
-open_on_hover = true  # terbuka setelah disorot 200 ms; false = sorotan hanya membesarkan sedikit, klik membuka
+media = true          # currently playing music
+volume = false        # HUD on volume change (off by default)
+notifications = true  # Windows notifications also appear in the pill
+battery = true        # HUD when the charger is plugged/unplugged and the battery passes 20/10/5%
+brightness = false    # HUD on screen brightness change (off by default)
+caps_lock = true      # HUD on Caps Lock change
+copied = true         # "Copied" HUD on copy (clipboard contents are not read)
+timer = true          # Timer tab in the pill panel
+clipboard = true      # Clipboard tab (RAM only; false = never read the clipboard)
+shelf = true          # Shelf tab (file reference shelf)
+system = true         # System tab (CPU/RAM/network, measured only while the tab is open)
+calendar = true       # Calendar tab (full month calendar; dates only, no events)
+lyrics = false        # synced lyrics in the pill player (off by default)
+hide_windows_osd = true     # hide the built-in Windows volume and brightness OSD while wictop runs
+hide_windows_toasts = true  # hide built-in Windows toast popups (every notification still reaches wictop)
+style = "notch"       # "notch" (attached to the top edge) | "island" | "notification" (hidden when idle)
+clock = "notch"       # "notch" (TIME in notch, DATE in bar; "notch" style only) | "bar"
+open_on_hover = true  # opens after a 200 ms hover; false = hover only grows it slightly, click opens
 color = "#000000"
 opacity = 1.0
-rim_opacity = 0.13    # garis tepi putih tipis
+rim_opacity = 0.13    # thin white outline
 
-# Gaya "island" dan "notification": pulau di tengah bar. Lebar, tinggi, radius sudut.
+# "island" and "notification" styles: an island in the middle of the bar. Width, height, corner radius.
 [pill.island]
 idle   = { width = 112, height = 22,  radius = 11 }
 media  = { width = 150, height = 22,  radius = 11 }
-hud    = { width = 176, height = 22,  radius = 11 }  # volume / baterai
+hud    = { width = 176, height = 22,  radius = 11 }  # volume / battery
 notice = { width = 320, height = 54,  radius = 20 }
 open   = { width = 300, height = 150, radius = 24 }
-hover_width = 6       # tambahan ukuran saat disorot
+hover_width = 6       # extra size while hovered
 hover_height = 2
 
-# Gaya "notch": menempel di tepi atas layar. width termasuk kedua telinga; below = tinggi di bawah bar;
-# ear = lebar lengkung cekung di sudut atas; bottom = radius sudut bawah.
+# "notch" style: attached to the top edge. width includes both ears; below = height under the bar;
+# ear = width of the concave curve at the top corners; bottom = bottom corner radius.
 [pill.notch]
 idle   = { width = 184, below = 0,   ear = 6,  bottom = 9 }
 media  = { width = 208, below = 0,   ear = 6,  bottom = 9 }
@@ -75,93 +75,93 @@ open   = { width = 338, below = 122, ear = 19, bottom = 24 }
 hover_width = 6
 hover_height = 2
 
-[text]                # dipakai bar dan menu (pill selalu putih di atas hitam)
-font = "Segoe UI Variable Text"  # kalau tidak terpasang: Segoe UI
+[text]                # used by the bar and menus (the pill is always white on black)
+font = "Segoe UI Variable Text"  # if not installed: Segoe UI
 size = 13.5
-color = "auto"        # "auto" (putih di bar gelap, hitam di bar terang) | "white" | "black" | "#RRGGBB"
-# opacity = 0.92      # bawaan: 0.92 untuk teks putih, 0.85 untuk teks hitam
+color = "auto"        # "auto" (white on a dark bar, black on a light bar) | "white" | "black" | "#RRGGBB"
+# opacity = 0.92      # default: 0.92 for white text, 0.85 for black text
 
-[startup]             # sapaan saat wictop mulai (sekaligus penutup loading)
-hello = true          # "hello" ditulis di notch, lalu bar muncul sekaligus (hanya bila [pill] enabled = true)
-hello_duration_ms = 3200  # 1200..8000; "Animation effects" Windows mati: 700 ms tanpa animasi menulis
+[startup]             # greeting when wictop starts (also covers loading)
+hello = true          # "hello" in the notch, then the bar appears (needs [pill] enabled = true)
+hello_duration_ms = 3200  # 1200..8000; Windows "Animation effects" off: 700 ms without the writing animation
 
-[power]                # konfirmasi Restart / Shut Down / Log Out (Sleep dan Lock tanpa konfirmasi)
-confirm = true         # alert kaca di tengah layar; false = langsung jalankan
-confirm_timeout_s = 60 # hitung mundur otomatis; habis = aksi dijalankan. 0 = tanpa hitung mundur
+[power]                # Restart / Shut Down / Log Out confirmation (Sleep and Lock have none)
+confirm = true         # glass alert in the middle of the screen; false = run immediately
+confirm_timeout_s = 60 # automatic countdown; when it ends the action runs. 0 = no countdown
 
-[corners]             # sudut layar membulat di semua monitor (overlay hitam kecil, tembus klik)
-enabled = false       # true = bulatkan keempat sudut tiap monitor
-radius = 12           # piksel logis, 2..48 (diskalakan DPI tiap monitor)
-fullscreen = "hide"   # monitor dengan aplikasi/game fullscreen: "hide" (bawaan) | "keep" (game bisa kehilangan VRR, +1 frame latensi)
+[corners]             # rounded screen corners on all monitors (small black overlays, click-through)
+enabled = false       # true = round all four corners of each monitor
+radius = 12           # logical px, 2..48 (scaled by each monitor's DPI)
+fullscreen = "hide"   # on fullscreen: "hide" (default) | "keep" (may lose VRR, +1 frame latency)
 
-[control_center]      # Pusat Kontrol gaya Clear/Frosted; diubah lewat tombol "Edit Controls" di panel
-# Id kontrol: kapsul = wifi bluetooth airplane focus hotspot battery_saver night_light nearby
-#             bulat  = task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier clock settings
-#             slider = display sound. Id salah/kembar/jumlah salah = kembali ke bawaan.
+[control_center]      # Clear/Frosted Control Center; changed with the "Edit Controls" button in the panel
+# Control ids: capsules = wifi bluetooth airplane focus hotspot battery_saver night_light nearby
+#             round    = task_view mirror dark_mode screenshot lock show_desktop calculator keyboard magnifier clock settings
+#             sliders  = display sound. Wrong/duplicate id or wrong count = back to the default.
 capsules = ["wifi", "bluetooth", "airplane"]
 focus_slot = "focus"
 circles = ["task_view", "mirror", "dark_mode", "screenshot"]
 sliders = ["display", "sound"]
 media = true          # Now Playing
 
-[ai]                  # pemakaian alat AI dari log lokal (hanya baca; tanpa jaringan)
-enabled = false       # true = ikon robot membuka panel "AI Usage"
-show_in_bar = false   # angka kecil (token blok 5 jam aktif) di sebelah ikon
-# Akar profil tambahan, mis. WSL: extra_roots = ['\\wsl.localhost\Ubuntu\home\nama']
-# Akar WSL hanya dibaca bila WSL sedang berjalan (wictop tidak pernah membangunkannya).
+[ai]                  # AI tool usage from local logs (read only; no network)
+enabled = false       # true = the robot icon opens the "AI Usage" panel
+show_in_bar = false   # small number (tokens in the active 5-hour block) next to the icon
+# Extra profile roots, e.g. WSL: extra_roots = ['\\wsl.localhost\Ubuntu\home\name']
+# WSL roots are read only while WSL is running (wictop never wakes it).
 extra_roots = []
 
-[items]               # item bar; false = disembunyikan
+[items]               # bar items; false = hidden
 brand = true
-app_name = true       # nama aplikasi aktif
-input = true          # bahasa input / layout keyboard
+app_name = true       # active app name
+input = true          # input language / keyboard layout
 volume = true
-battery = true        # otomatis hilang kalau tidak ada baterai
+battery = true        # hidden automatically when there is no battery
 battery_percent = false
 wifi = true
-bluetooth = false     # ikon & panel Bluetooth di bar (bawaan mati)
-focus = "when_active" # ikon Focus di bar: "always" | "when_active" (bawaan) | "off"
-weather = false       # ikon & panel Cuaca (memakai internet Open-Meteo; bawaan mati)
-lyrics = false        # baris lirik di bar saat lagu diputar (bawaan mati)
-tray_icons = "grouped" # aplikasi latar (tray): "grouped" (tombol di bar, klik = dropdown) | "hidden" (klik kanan Control Center)
+bluetooth = false     # Bluetooth icon and panel in the bar (off by default)
+focus = "when_active" # Focus icon in the bar: "always" | "when_active" (default) | "off"
+weather = false       # Weather icon and panel (uses the Open-Meteo internet service; off by default)
+lyrics = false        # lyrics line in the bar while a song plays (off by default)
+tray_icons = "grouped" # tray apps: "grouped" (bar button) | "hidden" (right-click Control Center)
 search = true
 control_center = true
-privacy = true        # titik hijau (kamera) / oranye (mikrofon) saat dipakai
+privacy = true        # green (camera) / orange (microphone) dot while in use
 clock = true
-app_menus = true      # judul menu aplikasi (File, Edit, View, ...) setelah nama aplikasi
-input_label = "country" # badge bahasa input: "country" ("A" untuk US, lainnya kode negara) | "language" ("EN")
-order = []            # urutan item status (Ctrl+drag di bar): ["input", "volume", "battery", "wifi", "search"]
-                      # hasil drag (urutan + item yang diseret keluar) disimpan di order.txt; hapus file itu untuk reset
-stats_cpu = false     # sel CPU % di bar (1 Hz hanya saat aktif & bar terlihat; klik = Task Manager)
-stats_mem = false     # sel MEM % di bar
-stats_disk = false    # sel SSD % di bar
-stats_net = false     # sel kecepatan jaringan di bar
+app_menus = true      # app menu titles (File, Edit, View, ...) after the app name
+input_label = "country" # language badge: "country" ("A" for US, else code) | "language" ("EN")
+order = []            # Ctrl+drag order: ["input", "volume", "battery", "wifi", "search"]
+                      # drag results (order, removed items) go to order.txt; delete it to reset
+stats_cpu = false     # CPU % cell (1 Hz while the bar is visible; click = Task Manager)
+stats_mem = false     # MEM % cell in the bar
+stats_disk = false    # SSD % cell in the bar
+stats_net = false     # network speed cell in the bar
 
 [clock]
-# %a %A hari (singkat/panjang), %d %e tanggal (01 / 1), %b %B bulan, %m bulan angka, %Y tahun,
-# %H %M %S jam:menit:detik, %I jam 12, %p AM/PM, %% tanda persen. Nama hari/bulan ikut bahasa Windows.
-# Dengan [pill] clock = "notch" format dipecah tanpa diubah: bagian dari kode jam pertama (%H %I %M %S %p)
-# sampai yang terakhir menjadi jam di notch; sisanya menjadi tanggal di bar (tanpa kode jam: jam "%H:%M";
-# tanpa kode tanggal: tanggal "%a %d %b"). Dengan clock = "bar" seluruh format dipakai apa adanya.
+# %a %A weekday (short/long), %d %e day of month (01 / 1), %b %B month, %m month number, %Y year,
+# %H %M %S hour:minute:second, %I 12-hour, %p AM/PM, %% percent sign. Names follow Windows' language.
+# With [pill] clock = "notch" the format is split unchanged: from the first time code (%H %I %M %S %p)
+# to the last one is the notch time; the rest is the date in the bar (no time code: time "%H:%M";
+# no date code: date "%a %d %b"). With clock = "bar" the whole format is used as is.
 format = "%a %d %b  %H:%M"
 
-[menu]                # menu dropdown (logo, nama aplikasi, File/Edit/..., bahasa input, volume)
-highlight = "blue"    # "blue" (bawaan) | "accent" (warna aksen Windows) | "#RRGGBB"
-blur = true           # blur latar belakang (DWM); false = lapisan warna saja
+[menu]                # dropdown menus (logo, app name, File/Edit/..., input language, volume)
+highlight = "blue"    # "blue" (default) | "accent" (Windows accent color) | "#RRGGBB"
+blur = true           # background blur (DWM); false = color layer only
 shadow = true
 radius = 6.0
 row_height = 22.0
 font_size = 13.0
 
-[weather]             # aktif hanya bila [items] weather = true (tanpa izin lokasi)
+[weather]             # active only when [items] weather = true (no location permission)
 city = "Jakarta"
 lat = -6.2088
 lon = 106.8456
 unit = "c"            # "c" | "f"
 colored_icons = true
-# Lokasi yang baru dipakai ("Nama|lat|lon", maks 5, terbaru dulu): diisi otomatis saat Anda mengganti
-# lokasi di panel Cuaca (klik nama kota). Entri rusak diabaikan; aman dikosongkan.
+# Recently used locations ("Name|lat|lon", max 5, newest first): filled automatically when you change
+# the location in the Weather panel (click the city name). Broken entries are ignored; safe to clear.
 recent = []
 
-[lyrics]              # .lrc lokal di %APPDATA%\wictop\lyrics selalu jalan offline
-online = false        # true = cari lirik daring di LRCLIB bila .lrc lokal tidak ada
+[lyrics]              # local .lrc files in %APPDATA%\wictop\lyrics always work offline
+online = false        # true = search LRCLIB online when there is no local .lrc

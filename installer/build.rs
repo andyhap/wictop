@@ -1,7 +1,7 @@
-//! - Menyalin exe wictop (env `WICTOP_EXE`) ke OUT_DIR sebagai muatan yang disematkan; tanpa env
-//!   (mis. clippy/test) muatan kosong dan installer menolak memasang.
-//! - Versi installer = versi wictop (dibaca dari ../Cargo.toml).
-//! - Menautkan sumber daya (ikon + manifest asInvoker/DPI/comctl 6) lewat windres.
+//! - Copies the wictop exe (env `WICTOP_EXE`) to OUT_DIR as the embedded payload; without the env var
+//!   (e.g. clippy/test) the payload is empty and the installer refuses to install.
+//! - Installer version = wictop version (read from ../Cargo.toml).
+//! - Links resources (icon + asInvoker/DPI/comctl 6 manifest) through windres.
 
 use std::env;
 use std::fs;

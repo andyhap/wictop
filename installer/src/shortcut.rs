@@ -1,4 +1,4 @@
-//! Pintasan Start Menu (IShellLinkW + IPersistFile).
+//! Start Menu shortcut (IShellLinkW + IPersistFile).
 
 use std::path::Path;
 
@@ -9,9 +9,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
-/// Buat/timpa `lnk` yang menjalankan `target`.
+/// Create or overwrite `lnk` pointing to `target`.
 pub fn create(lnk: &Path, target: &Path, work_dir: &Path, description: &str) -> Result<(), String> {
-    // SAFETY: COM diinisialisasi dan dilepas di thread ini; objek lokal.
+    // SAFETY: COM is initialized and released on this thread; the objects are local.
     unsafe {
         let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| -> windows::core::Result<()> {

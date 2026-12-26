@@ -1,6 +1,6 @@
-//! wictop-setup: pasang, perbarui, dan copot wictop untuk pengguna saat ini (tanpa admin).
-//! Lihat docs/installer.md. Tanpa argumen = jendela pasang; `--uninstall` = pencopotan;
-//! `/S` atau `--silent` = tanpa UI (kode keluar 0 = sukses).
+//! wictop-setup: install, update and uninstall wictop for the current user (no admin).
+//! See docs/installer.md. No arguments = install window; `--uninstall` = uninstall;
+//! `/S` or `--silent` = no UI (exit code 0 = success).
 
 #![windows_subsystem = "windows"]
 
@@ -13,7 +13,7 @@ mod ui;
 
 use plan::{Cmd, InstallArgs, UninstallArgs};
 
-/// exe wictop yang disematkan (kosong pada build tanpa `WICTOP_EXE`, mis. clippy/test).
+/// Embedded wictop exe (empty in builds without `WICTOP_EXE`, e.g. clippy/test).
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.exe"));
 const DEFAULT_CONFIG: &str = include_str!("../../config.toml");
 const VERSION: &str = env!("WICTOP_VERSION");
@@ -32,7 +32,7 @@ fn main() {
     std::process::exit(run());
 }
 
-/// Catatan galat mode senyap (hanya pesan; tanpa token/isi pribadi): %TEMP%\wictop-setup.log.
+/// Silent mode error log (message only; no tokens or personal data): %TEMP%\wictop-setup.log.
 fn log_failure(text: &str) {
     use std::io::Write;
     let path = std::env::temp_dir().join("wictop-setup.log");
@@ -73,7 +73,7 @@ fn env() -> engine::Env<'static> {
 }
 
 fn default_dir() -> Option<std::path::PathBuf> {
-    // Pembaruan memakai folder terpasang; pasang baru memakai folder bawaan.
+    // An update uses the installed folder; a fresh install uses the default folder.
     env()
         .installed_dir()
         .or_else(|| plan::default_dir(std::env::var("LOCALAPPDATA").ok().as_deref()))
@@ -106,8 +106,8 @@ fn install(a: InstallArgs) -> i32 {
         }
         engine::install(&env(), &dir, a.autostart, a.shortcut, &|_| {})
     });
-    // Berhasil atau gagal: wictop tetap dijalankan lagi (yang lama bila pemasangan gagal) supaya
-    // pembaruan dari About tidak meninggalkan pengguna tanpa menu bar.
+    // Success or not, wictop is started again (the old one if the install failed) so an update
+    // from About does not leave the user without a menu bar.
     if a.run_after {
         if let Some(dir) = &run_dir {
             proc::launch(dir);

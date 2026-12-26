@@ -1,5 +1,5 @@
-//! Registry HKCU (hanya). Akar kunci bisa diganti supaya tes memakai subkunci uji
-//! (`Software\wictop-installer-test\...`) dan tidak menyentuh Run/Uninstall milik pengguna.
+//! Registry, HKCU only. The key root is swappable so tests use a test subkey
+//! (`Software\wictop-installer-test\...`) and never touch the user's Run/Uninstall.
 
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS};
@@ -13,10 +13,10 @@ use crate::plan::RegValue;
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\wictop";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-/// Nama nilai Run milik wictop (satu-satunya nilai Run yang disentuh).
+/// wictop's Run value name (the only Run value touched).
 pub const RUN_VALUE: &str = "wictop";
 
-/// Lokasi kunci; produksi = kunci Windows sungguhan, tes = di bawah awalan uji.
+/// Key locations; production = the real Windows keys, tests = under a test prefix.
 #[derive(Clone, Debug)]
 pub struct Roots {
     pub uninstall: String,
@@ -52,7 +52,7 @@ impl Roots {
 pub fn set_str(key: &str, name: &str, value: &str) -> Result<(), String> {
     let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
     let (k, n) = (HSTRING::from(key), HSTRING::from(name));
-    // SAFETY: panjang dalam byte termasuk NUL penutup; string hidup selama panggilan.
+    // SAFETY: byte length includes the terminating NUL; the strings live for the whole call.
     let st = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -69,7 +69,7 @@ pub fn set_str(key: &str, name: &str, value: &str) -> Result<(), String> {
 
 pub fn set_dword(key: &str, name: &str, value: u32) -> Result<(), String> {
     let (k, n) = (HSTRING::from(key), HSTRING::from(name));
-    // SAFETY: 4 byte DWORD; string hidup selama panggilan.
+    // SAFETY: 4-byte DWORD; the strings live for the whole call.
     let st = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -94,7 +94,7 @@ pub fn set_value(key: &str, name: &str, v: &RegValue) -> Result<(), String> {
 pub fn get_str(key: &str, name: &str) -> Option<String> {
     let (k, n) = (HSTRING::from(key), HSTRING::from(name));
     let mut size = 0u32;
-    // SAFETY: hanya menanyakan ukuran.
+    // SAFETY: only queries the size.
     let st = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -110,7 +110,7 @@ pub fn get_str(key: &str, name: &str) -> Option<String> {
         return None;
     }
     let mut buf = vec![0u16; (size as usize).div_ceil(2)];
-    // SAFETY: buf cukup besar untuk `size` byte.
+    // SAFETY: buf is large enough for `size` bytes.
     let st = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -129,10 +129,10 @@ pub fn get_str(key: &str, name: &str) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..len]))
 }
 
-/// Hapus satu nilai; tidak ada = sudah bersih.
+/// Delete one value; missing = already clean.
 pub fn delete_value(key: &str, name: &str) -> Result<(), String> {
     let (k, n) = (HSTRING::from(key), HSTRING::from(name));
-    // SAFETY: string hidup selama panggilan.
+    // SAFETY: the strings live for the whole call.
     let st =
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr()), PCWSTR(n.as_ptr())) };
     if st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND || st == ERROR_PATH_NOT_FOUND {
@@ -142,10 +142,10 @@ pub fn delete_value(key: &str, name: &str) -> Result<(), String> {
     }
 }
 
-/// Hapus satu kunci beserta isinya (hanya dipakai untuk kunci Uninstall\wictop milik kita).
+/// Delete a key and its contents (used only for our own Uninstall\wictop key).
 pub fn delete_tree(key: &str) -> Result<(), String> {
     let k = HSTRING::from(key);
-    // SAFETY: string hidup selama panggilan.
+    // SAFETY: the string lives for the whole call.
     let st = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(k.as_ptr())) };
     if st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND || st == ERROR_PATH_NOT_FOUND {
         Ok(())

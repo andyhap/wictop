@@ -1,5 +1,5 @@
-//! Mendeteksi dan menghentikan wictop yang berjalan DARI folder pasang tertentu. Tidak pernah
-//! membunuh proses: wictop diminta keluar sendiri (`wictop.exe --quit`), lalu ditunggu.
+//! Detects and stops a wictop running FROM a given install folder. Never kills the process:
+//! wictop is asked to quit itself (`wictop.exe --quit`), then awaited.
 
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -18,10 +18,10 @@ use crate::plan::{same_path, EXE};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Ada proses `wictop.exe` yang berkas exe-nya tepat `dir\wictop.exe`?
+/// Is there a `wictop.exe` process whose exe file is exactly `dir\wictop.exe`?
 pub fn running_from(dir: &Path) -> bool {
     let target = dir.join(EXE).display().to_string();
-    // SAFETY: snapshot dan handle proses ditutup sebelum kembali.
+    // SAFETY: the snapshot and process handles are closed before returning.
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return false;
@@ -64,7 +64,7 @@ pub fn running_from(dir: &Path) -> bool {
     }
 }
 
-/// Minta wictop dari `dir` berhenti lalu tunggu sampai hilang. Err bila tetap hidup.
+/// Ask the wictop in `dir` to quit and wait until it is gone. Err if it stays alive.
 pub fn stop(dir: &Path, timeout: Duration) -> Result<(), String> {
     if !running_from(dir) {
         return Ok(());
@@ -83,9 +83,9 @@ pub fn stop(dir: &Path, timeout: Duration) -> Result<(), String> {
     Err("wictop is still running and did not close. Quit it from its menu and try again.".into())
 }
 
-/// Jalankan `dir\wictop.exe` terlepas dari pemasang (dipakai `--run` setelah pembaruan senyap). Bila
-/// wictop lama masih hidup (pemasangan gagal sebelum menutupnya), salinan baru keluar sendiri karena
-/// kunci instance.
+/// Start `dir\wictop.exe` detached from the installer (used by `--run` after a silent update). If the
+/// old wictop is still alive (install failed before closing it), the new copy exits on its own because
+/// of the instance lock.
 pub fn launch(dir: &Path) {
     use windows::Win32::System::Threading::DETACHED_PROCESS;
     let exe = dir.join(EXE);
@@ -97,8 +97,8 @@ pub fn launch(dir: &Path) {
     }
 }
 
-/// `wictop.exe --remove-startup-task`: wictop menghapus task startup High priority miliknya (hanya bila
-/// task menunjuk exe ini). Ditunggu paling lama `timeout`; macet = dibiarkan, pencopotan lanjut.
+/// `wictop.exe --remove-startup-task`: wictop removes its High priority startup task (only if the task
+/// points to this exe). Waits up to `timeout`; if stuck it is left and the uninstall continues.
 pub fn remove_startup_task(exe: &Path, timeout: Duration) {
     if !exe.is_file() {
         return;

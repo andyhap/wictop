@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Tanggal sipil UTC (YYYY-MM-DD) dari detik Unix (algoritma Howard Hinnant, domain publik).
+/// UTC civil date (YYYY-MM-DD) from Unix seconds (Howard Hinnant's algorithm, public domain).
 fn civil_date(secs: u64) -> String {
     let z = (secs / 86_400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
@@ -16,12 +16,12 @@ fn civil_date(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Info build untuk dialog About. Gagal apa pun (tanpa git/repo) = variabel tak diset, dialog
-/// jatuh ke "Built with Rust"; build tidak pernah gagal karenanya.
+/// Build info for the About dialog. On any failure (no git or repo) the variable stays unset and the dialog
+/// falls back to "Built with Rust"; the build never fails because of it.
 fn build_info() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=.git/HEAD");
-    // Commit baru memindahkan ref cabang, bukan HEAD: pantau juga ref supaya hash di About tak basi.
+    // A new commit moves the branch ref, not HEAD: watch the refs too so the About hash is not stale.
     println!("cargo:rerun-if-changed=.git/refs/heads");
     println!("cargo:rerun-if-changed=.git/packed-refs");
     let git = Command::new("git")

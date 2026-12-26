@@ -1,5 +1,5 @@
-//! Pasang/copot. Semua lokasi (registry, %APPDATA%, Start Menu, ...) datang dari `Env` sehingga tes
-//! (semuanya #[ignore]) bisa memakai subkunci dan folder sementara.
+//! Install/uninstall. All locations (registry, %APPDATA%, Start Menu, ...) come from `Env` so tests
+//! (all #[ignore]) can use temporary subkeys and folders.
 
 use std::fs;
 use std::io::Write;
@@ -39,7 +39,7 @@ fn io(what: &str, e: std::io::Error) -> Fail {
 
 pub struct Env<'a> {
     pub reg: reg::Roots,
-    /// `%APPDATA%\wictop` (lokasi config cadangan yang juga dibaca wictop).
+    /// `%APPDATA%\wictop` (fallback config location that wictop also reads).
     pub roaming: Option<PathBuf>,
     /// `%LOCALAPPDATA%\wictop` (crash.log).
     pub local_data: Option<PathBuf>,
@@ -50,7 +50,7 @@ pub struct Env<'a> {
     pub version: &'a str,
     pub setup_exe: PathBuf,
     pub stop_timeout: Duration,
-    /// Saat copot, minta wictop menghapus task startup High priority miliknya. Tes: mati (payload palsu).
+    /// On uninstall, ask wictop to remove its High priority startup task. Tests: off (fake payload).
     pub remove_task: bool,
 }
 
@@ -80,14 +80,14 @@ impl<'a> Env<'a> {
         self.programs.as_ref().map(|p| p.join("wictop.lnk"))
     }
 
-    /// Folder pasang yang tercatat di registry (pemasangan sebelumnya / yang dicopot).
+    /// Install folder recorded in the registry (previous install / the one being removed).
     pub fn installed_dir(&self) -> Option<PathBuf> {
         reg::get_str(&self.reg.uninstall, "InstallLocation")
             .and_then(|s| plan::validate_dir(&s).ok())
     }
 }
 
-/// Tulis atomik: `.tmp` lalu rename (menimpa).
+/// Atomic write: `.tmp` then rename (overwrites).
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -105,7 +105,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     r
 }
 
-/// Nama isi folder (kosong bila folder belum ada).
+/// Names in the folder (empty if it does not exist yet).
 pub fn list_names(dir: &Path) -> Vec<String> {
     fs::read_dir(dir)
         .map(|rd| {
@@ -120,7 +120,7 @@ pub fn foreign_in(dir: &Path) -> Vec<String> {
     plan::foreign_files(&list_names(dir))
 }
 
-/// Pasang atau perbarui. `progress` menerima teks langkah.
+/// Install or update. `progress` receives the step text.
 pub fn install(
     env: &Env,
     dir: &Path,
@@ -197,7 +197,7 @@ pub fn install(
         RunAction::Set => {
             reg::set_str(&env.reg.run, reg::RUN_VALUE, &plan::run_command(&exe))
                 .map_err(|m| Fail::new(E_GENERIC, m))?;
-            // Seperti `wictop --autostart on`: tanpa nilai StartupApproved = diaktifkan.
+            // Like `wictop --autostart on`: no StartupApproved value = enabled.
             reg::delete_value(&env.reg.approved, reg::RUN_VALUE)
                 .map_err(|m| Fail::new(E_GENERIC, m))?;
         }
@@ -223,9 +223,9 @@ pub fn install(
     Ok(())
 }
 
-/// Hasil pencopotan untuk dilaporkan.
+/// Uninstall result to report.
 pub struct Removed {
-    /// Folder pasang masih berisi sesuatu (config yang disimpan, berkas asing).
+    /// The install folder still has content (kept config, foreign files).
     pub dir_left: bool,
 }
 
@@ -239,8 +239,8 @@ fn rmdir_if_empty(p: &Path) -> bool {
     fs::remove_dir(p).is_ok()
 }
 
-/// Copot. `purge` = hapus juga pengaturan (config.toml, order.txt, crash.log).
-/// uninstall.exe sendiri dihapus belakangan lewat `schedule_self_delete`.
+/// Uninstall. `purge` = also delete settings (config.toml, order.txt, crash.log).
+/// uninstall.exe itself is deleted later by `schedule_self_delete`.
 pub fn uninstall(
     env: &Env,
     dir: &Path,
@@ -253,7 +253,7 @@ pub fn uninstall(
     let exe = dir.join(plan::EXE);
     if env.remove_task {
         progress("Removing startup task…");
-        // Task Scheduler diurus wictop sendiri (COM); gagal tidak menghentikan pencopotan.
+        // wictop handles Task Scheduler itself (COM); a failure does not stop the uninstall.
         proc::remove_startup_task(&exe, Duration::from_secs(5));
     }
 
@@ -304,7 +304,7 @@ pub fn uninstall(
             rmdir_if_empty(l);
         }
     }
-    // uninstall.exe masih berjalan: folder dibersihkan oleh perintah tunda; di sini hanya laporan.
+    // uninstall.exe is still running: the deferred command cleans the folder; here we only report.
     let left: Vec<String> = list_names(dir)
         .into_iter()
         .filter(|n| !n.eq_ignore_ascii_case(plan::UNINSTALLER))
@@ -314,8 +314,8 @@ pub fn uninstall(
     })
 }
 
-/// Hapus uninstall.exe (dan folder bila kosong) sesudah proses ini keluar: `cmd /c` tersembunyi dengan
-/// jeda ping; tidak ada jendela konsol yang berkedip.
+/// Delete uninstall.exe (and the folder if empty) after this process exits: hidden `cmd /c` with a
+/// ping delay; no console window flashes.
 pub fn schedule_self_delete(setup_exe: &Path, dir: &Path) {
     let inside = setup_exe
         .parent()
@@ -333,7 +333,7 @@ pub fn schedule_self_delete(setup_exe: &Path, dir: &Path) {
 mod tests {
     use super::*;
 
-    /// Lingkungan uji: subkunci `Software\wictop-installer-test\<tag>` dan folder temp.
+    /// Test environment: `Software\wictop-installer-test\<tag>` subkey and temp folders.
     fn test_env<'a>(tag: &str, base: &Path, payload: &'a [u8]) -> Env<'a> {
         let setup = base.join("setup-src.exe");
         fs::write(&setup, b"fake-setup").unwrap();
@@ -366,7 +366,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
-    /// JANGAN dijalankan otomatis (menyentuh HKCU uji dan folder temp):
+    /// Do NOT run automatically (touches the HKCU test subkey and temp folders):
     /// `installer/build.sh test --release -- --ignored real_install_update_uninstall_roundtrip`
     #[test]
     #[ignore]
@@ -391,7 +391,7 @@ mod tests {
         );
         assert!(base.join("programs").join("wictop.lnk").is_file());
 
-        // Pembaruan: config pengguna tidak ditimpa, exe lama disimpan.
+        // Update: the user's config is not overwritten, the old exe is kept.
         fs::write(dir.join("config.toml"), "# user\n").unwrap();
         fs::write(dir.join("notes.txt"), "mine").unwrap();
         let env2 = test_env(tag, &base, b"payload-v2");
@@ -411,20 +411,20 @@ mod tests {
         );
         assert!(!base.join("programs").join("wictop.lnk").exists());
 
-        // Copot, simpan pengaturan: berkas asing dan config tetap.
+        // Uninstall keeping settings: foreign files and config remain.
         uninstall(&env2, &dir, false, &|_| {}).unwrap();
         assert!(!dir.join("wictop.exe").exists() && !dir.join("wictop-prev.exe").exists());
         assert!(dir.join("config.toml").is_file() && dir.join("notes.txt").is_file());
         assert!(reg::get_str(&env.reg.uninstall, "DisplayName").is_none());
 
-        // Copot + hapus pengaturan.
+        // Uninstall and delete settings.
         install(&env2, &dir, true, false, &|_| {}).unwrap();
         uninstall(&env2, &dir, true, &|_| {}).unwrap();
         assert!(!dir.join("config.toml").exists() && dir.join("notes.txt").is_file());
         cleanup(tag, &base);
     }
 
-    /// Config di %APPDATA% (roaming) yang sudah ada: installer tidak membuat config kedua.
+    /// A config already in %APPDATA% (roaming): the installer creates no second config.
     #[test]
     #[ignore]
     fn real_install_keeps_roaming_config_single() {
@@ -439,7 +439,7 @@ mod tests {
         cleanup(tag, &base);
     }
 
-    /// Nilai Run milik aplikasi lain/portabel tidak disentuh saat Run tidak dicentang.
+    /// A Run value of another app or portable copy is left alone when Run is unchecked.
     #[test]
     #[ignore]
     fn real_install_leaves_foreign_run_value() {

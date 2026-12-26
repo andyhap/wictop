@@ -1,5 +1,5 @@
-//! Antarmuka: jendela pasang (kontrol Win32 standar, DPI-aware lewat manifest PerMonitorV2, tanpa
-//! animasi) dan dialog konfirmasi pencopotan (TaskDialog). Teks UI berbahasa Inggris.
+//! UI: install window (standard Win32 controls, DPI-aware via the PerMonitorV2 manifest, no
+//! animation) and the uninstall confirmation dialog (TaskDialog). UI text is in English.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::engine::{self, Env};
 use crate::plan;
 
-/// Gaya STATIC (tidak ada di windows-rs): rata kiri, tanpa penafsiran '&'.
+/// STATIC style (missing from windows-rs): left aligned, '&' not interpreted.
 const SS_LEFT: i32 = 0;
 const SS_NOPREFIX: i32 = 0x80;
 const W: i32 = 460;
@@ -70,11 +70,11 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-/// Hasil thread pemasang (diambil jendela saat WM_DONE).
+/// Result of the install thread (picked up by the window on WM_DONE).
 static RESULT: Mutex<Option<Result<(), engine::Fail>>> = Mutex::new(None);
 
 pub fn message(title: &str, text: &str, flags: MESSAGEBOX_STYLE) -> MESSAGEBOX_RESULT {
-    // SAFETY: string hidup selama panggilan.
+    // SAFETY: the strings live for the whole call.
     unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), flags) }
 }
 
@@ -87,7 +87,7 @@ pub fn error(text: &str) {
 }
 
 fn dpi_of(hwnd: HWND) -> i32 {
-    // SAFETY: hwnd milik kita.
+    // SAFETY: hwnd is ours.
     let d = unsafe { GetDpiForWindow(hwnd) };
     if d == 0 {
         96
@@ -109,7 +109,7 @@ fn child(
     id: i32,
     r: (i32, i32, i32, i32),
 ) -> HWND {
-    // SAFETY: kontrol anak standar; string hidup selama panggilan.
+    // SAFETY: standard child control; the strings live for the whole call.
     unsafe {
         let module = GetModuleHandleW(None).unwrap_or_default();
         CreateWindowExW(
@@ -131,21 +131,21 @@ fn child(
 }
 
 fn set_font(h: HWND, f: HFONT) {
-    // SAFETY: handle huruf hidup selama jendela.
+    // SAFETY: the font handle lives as long as the window.
     unsafe {
         SendMessageW(h, WM_SETFONT, Some(WPARAM(f.0 as usize)), Some(LPARAM(1)));
     }
 }
 
 fn set_text(h: HWND, s: &str) {
-    // SAFETY: string hidup selama panggilan.
+    // SAFETY: the string lives for the whole call.
     unsafe {
         let _ = SetWindowTextW(h, &HSTRING::from(s));
     }
 }
 
 fn checked(h: HWND) -> bool {
-    // SAFETY: pesan standar ke kontrol kotak centang.
+    // SAFETY: standard message to a checkbox control.
     unsafe { SendMessageW(h, BM_GETCHECK, None, None).0 as u32 == BST_CHECKED.0 }
 }
 
@@ -154,7 +154,7 @@ fn fonts_for(dpi: u32) -> (HFONT, HFONT) {
         cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32,
         ..Default::default()
     };
-    // SAFETY: struktur lokal dengan cbSize benar.
+    // SAFETY: local struct with the correct cbSize.
     unsafe {
         let _ = SystemParametersInfoForDpi(
             SPI_GETNONCLIENTMETRICS.0,
@@ -171,14 +171,14 @@ fn fonts_for(dpi: u32) -> (HFONT, HFONT) {
     }
 }
 
-/// Jendela pasang. Mengembalikan kode keluar proses.
+/// Install window. Returns the process exit code.
 pub fn run_install(
     dir: PathBuf,
     payload: &'static [u8],
     config: &'static str,
     version: &'static str,
 ) -> i32 {
-    // SAFETY: jendela dan kelas milik proses ini.
+    // SAFETY: the window and class belong to this process.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let module = GetModuleHandleW(None).unwrap_or_default();
@@ -199,7 +199,7 @@ pub fn run_install(
             ..Default::default()
         };
         RegisterClassW(&class);
-        // DPI sistem dipakai untuk ukuran awal; kontrol disusun ulang dengan DPI jendela sebenarnya.
+        // System DPI sets the initial size; controls are laid out again with the real window DPI.
         let dpi0 = 96;
         let mut r = RECT {
             left: 0,
@@ -226,7 +226,7 @@ pub fn run_install(
             error("Couldn't open the setup window.");
             return engine::E_GENERIC;
         };
-        // Ukuran dan kontrol sesuai DPI monitor tempat jendela muncul.
+        // Size and controls follow the DPI of the monitor the window appears on.
         let dpi = dpi_of(hwnd);
         let mut r = RECT {
             left: 0,
@@ -326,7 +326,7 @@ fn build(
     );
     for c in [autostart, shortcut] {
         set_font(c, normal);
-        // SAFETY: pesan standar ke kotak centang.
+        // SAFETY: standard message to a checkbox.
         unsafe {
             SendMessageW(c, BM_SETCHECK, Some(WPARAM(BST_CHECKED.0 as usize)), None);
         }
@@ -395,7 +395,7 @@ fn browse(owner: HWND) -> Option<PathBuf> {
         ulFlags: 0x0040 | 0x0001, // BIF_NEWDIALOGSTYLE | BIF_RETURNONLYFSDIRS
         ..Default::default()
     };
-    // SAFETY: struktur lokal; PIDL dilepas dengan CoTaskMemFree.
+    // SAFETY: local struct; the PIDL is freed with CoTaskMemFree.
     unsafe {
         let pidl = SHBrowseForFolderW(&bi);
         if pidl.is_null() {
@@ -409,7 +409,7 @@ fn browse(owner: HWND) -> Option<PathBuf> {
     }
 }
 
-/// Mulai memasang (dari tombol Install): periksa folder, peringatkan berkas asing, jalankan di thread.
+/// Start installing (from the Install button): check the folder, warn about foreign files, run in a thread.
 fn start_install(hwnd: HWND) {
     let Some((dir, autostart, shortcut, payload, config, version)) = with_state(|st| {
         (
@@ -456,7 +456,7 @@ fn start_install(hwnd: HWND) {
             st.ctl.primary,
             st.ctl.secondary,
         ] {
-            // SAFETY: kontrol milik kita.
+            // SAFETY: the control is ours.
             unsafe {
                 let _ = EnableWindow(c, false);
             }
@@ -470,7 +470,7 @@ fn start_install(hwnd: HWND) {
             let env = Env::system(payload, config, version);
             let status = HWND(target as *mut _);
             let progress = move |t: &str| {
-                // SAFETY: SetWindowTextW lintas thread dikirim lewat pesan ke thread UI.
+                // SAFETY: cross-thread SetWindowTextW is delivered as a message to the UI thread.
                 unsafe {
                     let _ = SetWindowTextW(find_status(status), &HSTRING::from(t));
                 }
@@ -479,17 +479,17 @@ fn start_install(hwnd: HWND) {
             if let Ok(mut r) = RESULT.lock() {
                 *r = Some(result);
             }
-            // SAFETY: PostMessageW aman lintas thread.
+            // SAFETY: PostMessageW is thread-safe.
             unsafe {
                 let _ = PostMessageW(Some(status), WM_DONE, WPARAM(0), LPARAM(0));
             }
         });
 }
 
-/// Kontrol status dicari lewat ID tetap: handle disimpan di STATE (thread lokal), jadi thread pemasang
-/// memakai ID kontrol, bukan STATE.
+/// The status control is found by fixed ID: the handle is kept in STATE (thread local), so the install
+/// thread uses the control ID, not STATE.
 fn find_status(parent: HWND) -> HWND {
-    // SAFETY: GetDlgItem hanya membaca.
+    // SAFETY: GetDlgItem only reads.
     unsafe { GetDlgItem(Some(parent), ID_STATUS).unwrap_or_default() }
 }
 const ID_STATUS: i32 = 106;
@@ -506,7 +506,7 @@ fn finished(hwnd: HWND) {
             set_text(st.ctl.primary, "Open wictop");
             set_text(st.ctl.secondary, "Close");
             for c in [st.ctl.primary, st.ctl.secondary] {
-                // SAFETY: kontrol milik kita.
+                // SAFETY: the control is ours.
                 unsafe {
                     let _ = EnableWindow(c, true);
                 }
@@ -526,7 +526,7 @@ fn finished(hwnd: HWND) {
                 st.ctl.primary,
                 st.ctl.secondary,
             ] {
-                // SAFETY: kontrol milik kita.
+                // SAFETY: the control is ours.
                 unsafe {
                     let _ = EnableWindow(c, true);
                 }
@@ -571,7 +571,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         WM_CLOSE => {
-            // Tidak boleh ditutup di tengah pemasangan.
+            // Must not be closed during an install.
             if with_state(|s| s.stage) == Some(Stage::Working) {
                 return LRESULT(0);
             }
@@ -590,7 +590,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-/// Dialog konfirmasi pencopotan. None = batal; Some(hapus_pengaturan).
+/// Uninstall confirmation dialog. None = cancel; Some(delete_settings).
 pub fn confirm_uninstall() -> Option<bool> {
     const ID_REMOVE: i32 = 1001;
     let title = HSTRING::from("wictop setup");
@@ -617,10 +617,10 @@ pub fn confirm_uninstall() -> Option<bool> {
         pszVerificationText: PCWSTR(check.as_ptr()),
         ..Default::default()
     };
-    let _ = TDF_VERIFICATION_FLAG_CHECKED; // kotak tidak dicentang dari awal (bawaan: simpan pengaturan)
+    let _ = TDF_VERIFICATION_FLAG_CHECKED; // box starts unchecked (default: keep settings)
     let mut pressed = 0i32;
     let mut verified = windows::core::BOOL(0);
-    // SAFETY: semua string dan array hidup selama panggilan; butuh comctl32 v6 (manifest).
+    // SAFETY: all strings and arrays live for the whole call; needs comctl32 v6 (manifest).
     let ok =
         unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, Some(&mut verified)) }.is_ok();
     (ok && pressed == ID_REMOVE).then_some(verified.as_bool())
