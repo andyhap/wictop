@@ -1225,11 +1225,11 @@ mod tests {
             let bs = buttons(mode);
             assert!(
                 bs.windows(2).all(|w| w[0].1.right < w[1].1.left),
-                "tidak tumpang tindih"
+                "no overlap"
             );
             let (first, last) = (bs[0].1, bs[bs.len() - 1].1);
             assert!(first.left >= 0.0 && last.right <= W);
-            assert!((first.left - (W - last.right)).abs() < 0.01, "terpusat");
+            assert!((first.left - (W - last.right)).abs() < 0.01, "centered");
             assert!(last.bottom <= H);
             for (b, r) in &bs {
                 assert_eq!(
@@ -1242,7 +1242,7 @@ mod tests {
             assert_eq!(
                 hit(mode, true, gap, bs[0].1.top + 2.0),
                 None,
-                "celah bukan tombol"
+                "gap is not a button"
             );
         }
         // A disabled main button cannot be hit; Close still can.

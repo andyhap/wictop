@@ -629,7 +629,7 @@ mod tests {
     fn release_json_top_level_only() {
         let ok = r#"{"url":"x","author":{"login":"a","html_url":"https://evil.example/x"},
             "html_url":"https://github.com/andyhap/wictop/releases/tag/v0.2.0",
-            "tag_name":"v0.2.0","name":"Rilis \"dua\"","assets":[{"name":"wictop.exe","html_url":"q"}],
+            "tag_name":"v0.2.0","name":"Release \"two\"","assets":[{"name":"wictop.exe","html_url":"q"}],
             "draft":false,"body":null}"#;
         let r = parse_release(ok).unwrap();
         assert_eq!(r.tag, "v0.2.0");
@@ -747,10 +747,10 @@ mod tests {
         let g1 = reset();
         *RESULT.lock().unwrap() = Some((g1, Err(CheckError::Network)));
         let g2 = next_generation();
-        assert_eq!(take_result(g2), None, "generasi lama dibuang");
+        assert_eq!(take_result(g2), None, "old generation dropped");
         *RESULT.lock().unwrap() = Some((g2, Err(CheckError::Network)));
         assert_eq!(take_result(g2), Some(Err(CheckError::Network)));
-        assert_eq!(take_result(g2), None, "hasil hanya diambil sekali");
+        assert_eq!(take_result(g2), None, "result is taken only once");
     }
 
     #[test]

@@ -376,7 +376,7 @@ mod tests {
         let exe = PathBuf::from(r"C:\tools\wictop\wictop.exe");
         set_for(&t, true, &exe).unwrap();
         write_approved(&t, &[0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert!(!is_enabled(&t), "dimatikan lewat Task Manager");
+        assert!(!is_enabled(&t), "disabled via Task Manager");
         write_approved(&t, &[0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(is_enabled(&t));
         write_approved(&t, &[0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -401,12 +401,12 @@ mod tests {
     #[test]
     fn missing_registered_exe_is_updated() {
         let (_guard, t) = TestKey::new("stale");
-        let old = PathBuf::from(r"C:\wictop-test-tidak-ada\wictop.exe");
+        let old = PathBuf::from(r"C:\wictop-test-missing\wictop.exe");
         let new = std::env::current_exe().unwrap();
         set_for(&t, true, &old).unwrap();
         assert!(refresh_for(&t, &new).unwrap());
         assert_eq!(read_string(&t.run, &t.value).unwrap(), command_for(&new));
-        assert!(!refresh_for(&t, &new).unwrap(), "sudah benar: tak menulis");
+        assert!(!refresh_for(&t, &new).unwrap(), "already correct: no write");
     }
 
     #[test]

@@ -4403,11 +4403,11 @@ mod tests {
     fn cc_edit_buttons_layout_is_centered_and_inside_the_panel() {
         for width in [300.0f32, 320.0, 340.0] {
             let (main, side) = cc_edit_buttons(width, true);
-            let side = side.expect("tombol samping");
-            assert!(main.0 >= 0.0 && side.1 <= width, "dalam panel {width}");
-            assert!(main.1 + CC_EDIT_GAP <= side.0 + 1e-3, "tak tumpang tindih");
-            assert!(((main.0) - (width - side.1)).abs() < 1e-3, "grup terpusat");
-            assert!(main.0 >= 12.0, "margin kiri wajar");
+            let side = side.expect("side button");
+            assert!(main.0 >= 0.0 && side.1 <= width, "inside panel {width}");
+            assert!(main.1 + CC_EDIT_GAP <= side.0 + 1e-3, "no overlap");
+            assert!(((main.0) - (width - side.1)).abs() < 1e-3, "group centered");
+            assert!(main.0 >= 12.0, "reasonable left margin");
         }
         // No side button: the main button alone, centered.
         let (main, none) = cc_edit_buttons(320.0, false);
@@ -4425,20 +4425,20 @@ mod tests {
         assert_eq!(
             nav_step(Some(3), 4, 1, Down),
             Some(3),
-            "tidak membungkus di bawah"
+            "no wrap at the bottom"
         );
-        assert_eq!(
-            nav_step(Some(0), 4, 1, Up),
-            Some(0),
-            "tidak membungkus di atas"
-        );
+        assert_eq!(nav_step(Some(0), 4, 1, Up), Some(0), "no wrap at the top");
         assert_eq!(
             nav_step(Some(2), 4, 1, Left),
             Some(2),
-            "satu kolom: samping diam"
+            "one column: sideways does nothing"
         );
         assert_eq!(nav_step(Some(2), 4, 1, Right), Some(2));
-        assert_eq!(nav_step(Some(9), 4, 1, Up), Some(2), "indeks basi dijepit");
+        assert_eq!(
+            nav_step(Some(9), 4, 1, Up),
+            Some(2),
+            "stale index is clamped"
+        );
     }
 
     #[test]
@@ -4446,15 +4446,11 @@ mod tests {
         use NavDir::*;
         // 3 columns, 7 items: the last row has one item.
         assert_eq!(nav_step(Some(0), 7, 3, Right), Some(1));
-        assert_eq!(nav_step(Some(2), 7, 3, Right), Some(2), "tepi kanan");
-        assert_eq!(nav_step(Some(3), 7, 3, Left), Some(3), "tepi kiri");
+        assert_eq!(nav_step(Some(2), 7, 3, Right), Some(2), "right edge");
+        assert_eq!(nav_step(Some(3), 7, 3, Left), Some(3), "left edge");
         assert_eq!(nav_step(Some(1), 7, 3, Down), Some(4));
-        assert_eq!(
-            nav_step(Some(4), 7, 3, Down),
-            Some(4),
-            "tidak ada item di bawah"
-        );
-        assert_eq!(nav_step(Some(6), 7, 3, Right), Some(6), "akhir daftar");
+        assert_eq!(nav_step(Some(4), 7, 3, Down), Some(4), "no item below");
+        assert_eq!(nav_step(Some(6), 7, 3, Right), Some(6), "end of list");
         assert_eq!(nav_step(Some(4), 7, 3, Up), Some(1));
         assert_eq!(nav_step(Some(1), 7, 3, Up), Some(1));
     }

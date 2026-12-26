@@ -96,7 +96,7 @@ fn main() {
                 t.elapsed().as_millis()
             ));
         }
-        _ => system::error_box("Pemakaian: wictop [--quit | --autostart on|off|high]"),
+        _ => system::error_box("Usage: wictop [--quit | --autostart on|off|high]"),
     }
 }
 

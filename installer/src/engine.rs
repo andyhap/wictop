@@ -380,7 +380,7 @@ mod tests {
         install(&env, &dir, true, true, &|_| {}).unwrap();
         assert_eq!(fs::read(dir.join("wictop.exe")).unwrap(), b"payload-v1");
         assert!(dir.join("uninstall.exe").is_file() && dir.join("config.toml").is_file());
-        assert!(!dir.join("wictop-prev.exe").exists(), "bukan pembaruan");
+        assert!(!dir.join("wictop-prev.exe").exists(), "not an update");
         assert_eq!(
             reg::get_str(&env.reg.uninstall, "DisplayVersion").as_deref(),
             Some("9.9.9")
@@ -407,7 +407,7 @@ mod tests {
         );
         assert!(
             reg::get_str(&env.reg.run, "wictop").is_none(),
-            "tidak dicentang: nilai Run dibersihkan"
+            "unchecked: Run value cleared"
         );
         assert!(!base.join("programs").join("wictop.lnk").exists());
 

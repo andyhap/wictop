@@ -463,7 +463,7 @@ pub fn run(config: Config) -> Result<bool> {
         }
         match pill::create(hwnd, &bar.gpu, &bar.config.borrow(), bar.volume.clone()) {
             Ok(pill) => bar.pill.set(pill),
-            Err(e) => error_box(&format!("pill gagal dibuat: {}", e.message())),
+            Err(e) => error_box(&format!("failed to create the pill: {}", e.message())),
         }
         if bar.startup.get() {
             if bar.pill.get().is_invalid() {
@@ -501,7 +501,7 @@ impl Bar {
         let config = self.config.borrow();
         match Fonts::new(&config) {
             Ok(fonts) => *self.fonts.borrow_mut() = Some(fonts),
-            Err(e) => error_box(&format!("huruf gagal dimuat: {}", e.message())),
+            Err(e) => error_box(&format!("failed to load the font: {}", e.message())),
         }
         if config.items.wifi {
             network::start(Notify::new(self.hwnd, WM_NETWORK));

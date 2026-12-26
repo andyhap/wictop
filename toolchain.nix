@@ -1,4 +1,4 @@
-# Toolchain cross-compile Windows dari WSL/NixOS.
+# Windows cross-compile toolchain for WSL/NixOS.
 let
   pkgs = (builtins.getFlake "nixpkgs").legacyPackages.x86_64-linux;
   fenix = (builtins.getFlake "github:nix-community/fenix").packages.x86_64-linux;

@@ -147,9 +147,9 @@ mod tests {
     fn write_replaces_and_leaves_no_tmp() {
         let d = temp("replace");
         let f = d.join("config.toml");
-        write_atomic(&f, b"lama").unwrap();
-        write_atomic(&f, b"baru").unwrap();
-        assert_eq!(fs::read(&f).unwrap(), b"baru");
+        write_atomic(&f, b"old").unwrap();
+        write_atomic(&f, b"new").unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"new");
         assert!(!d.join("config.toml.tmp").exists());
         let _ = fs::remove_dir_all(&d);
     }
@@ -158,11 +158,11 @@ mod tests {
     fn failed_write_keeps_the_old_file_intact() {
         let d = temp("fail");
         let f = d.join("config.toml");
-        fs::write(&f, b"utuh").unwrap();
+        fs::write(&f, b"intact").unwrap();
         // `.tmp` is a folder: File::create fails, so the write fails before the rename.
         fs::create_dir(d.join("config.toml.tmp")).unwrap();
-        assert!(write_atomic(&f, b"setengah").is_err());
-        assert_eq!(fs::read(&f).unwrap(), b"utuh");
+        assert!(write_atomic(&f, b"partial").is_err());
+        assert_eq!(fs::read(&f).unwrap(), b"intact");
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -204,9 +204,9 @@ mod tests {
         let (blocked, app) = (temp("blocked"), temp("app2"));
         // First target fails: `config.toml` is a folder, so renaming over it fails.
         fs::create_dir(blocked.join("config.toml")).unwrap();
-        let wrote = save_to(&blocked.join("config.toml"), Some(&app), b"isi").unwrap();
+        let wrote = save_to(&blocked.join("config.toml"), Some(&app), b"data").unwrap();
         assert_eq!(wrote, app.join("config.toml"));
-        assert_eq!(fs::read(&wrote).unwrap(), b"isi");
+        assert_eq!(fs::read(&wrote).unwrap(), b"data");
         assert!(!save_failed());
         // Both locations fail -> error and the failure flag is set.
         fs::create_dir(app.join("order.txt")).unwrap();

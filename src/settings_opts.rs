@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(e.buf, "a");
         e.clear();
         assert_eq!(e.buf, "");
-        e.paste("  #FF7A00 \nbaris kedua");
+        e.paste("  #FF7A00 \nsecond line");
         assert_eq!(e.buf, "#FF7A00");
         assert_eq!(hex_status(&e.buf), HexStatus::Valid(Rgb(255, 122, 0)));
         e.paste(&"f".repeat(100));

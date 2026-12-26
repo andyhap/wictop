@@ -497,7 +497,7 @@ mod tests {
         m.handle(Event::Fullscreen(true));
         assert_eq!(m.mode(), Mode::Hidden);
         m.handle(Event::Fullscreen(false));
-        assert_eq!(m.mode(), Mode::Notice, "panel ditutup saat fullscreen");
+        assert_eq!(m.mode(), Mode::Notice, "panel closed on fullscreen");
         m.handle(Event::Elapsed(Timer::NoticeEnd));
         m.handle(Event::Elapsed(Timer::HudEnd));
         assert_eq!(m.mode(), Mode::Media);
@@ -528,7 +528,7 @@ mod tests {
         m.handle(Event::Media(true));
         assert_eq!(m.mode(), Mode::Hidden);
         m.handle(Event::Fullscreen(false));
-        assert_eq!(m.mode(), Mode::Volume, "HUD aktif muncul setelah keluar");
+        assert_eq!(m.mode(), Mode::Volume, "active HUD appears after leaving");
         m.handle(Event::Elapsed(Timer::HudEnd));
         assert_eq!(m.mode(), Mode::Media);
         m.handle(Event::Media(false));
@@ -539,7 +539,7 @@ mod tests {
     fn click_opens_sticky_and_closes_after_leaving() {
         let mut m = Machine::default();
         run(&mut m, &[Event::Enter]);
-        assert_eq!(m.mode(), Mode::Idle, "sorotan saja tidak membuka");
+        assert_eq!(m.mode(), Mode::Idle, "hover alone does not open");
         run(&mut m, &[Event::Click { empty: true }]);
         assert_eq!(m.mode(), Mode::Open);
         let fx = run(&mut m, &[Event::Leave]);
@@ -560,9 +560,9 @@ mod tests {
         };
         let mut m = open();
         run(&mut m, &[Event::Click { empty: false }]);
-        assert_eq!(m.mode(), Mode::Open, "tombol tidak menutup panel");
+        assert_eq!(m.mode(), Mode::Open, "button does not close the panel");
         run(&mut m, &[Event::Click { empty: true }]);
-        assert_eq!(m.mode(), Mode::Idle, "klik kedua di area kosong menutup");
+        assert_eq!(m.mode(), Mode::Idle, "second click on empty area closes");
         let mut m = open();
         run(&mut m, &[Event::RightClick]);
         assert_eq!(m.mode(), Mode::Idle);
@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(
             m.mode(),
             Mode::Idle,
-            "klik menutup notifikasi, bukan membuka panel"
+            "click dismisses the notification, does not open the panel"
         );
     }
 
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(
             m.mode(),
             Mode::Idle,
-            "volume dari slider panel tidak memunculkan HUD"
+            "volume from the panel slider does not show the HUD"
         );
         let fx = run(&mut m, &[Event::Brightness]);
         assert_eq!(fx, vec![Effect::Start(Timer::HudEnd, BRIGHTNESS_MS)]);
@@ -674,7 +674,7 @@ mod tests {
         assert_eq!(
             h.update(0, true, false),
             (false, None),
-            "jeda sejak awal: tidak tampil"
+            "paused from the start: not shown"
         );
         assert_eq!(h.update(10, true, true), (true, None));
         assert_eq!(h.update(1000, true, false), (true, Some(5000)));
@@ -704,7 +704,7 @@ mod tests {
         assert!(battery_alert(s(11, false), s(9, false)));
         assert!(battery_alert(s(6, false), s(5, false)));
         assert!(!battery_alert(s(20, false), s(19, false)));
-        assert!(!battery_alert(s(21, true), s(20, true)), "sedang dicas");
+        assert!(!battery_alert(s(21, true), s(20, true)), "charging");
         assert!(!battery_alert(s(19, false), s(21, false)));
         assert!(!battery_alert(None, s(10, false)));
     }
@@ -723,16 +723,20 @@ mod tests {
         assert_eq!((f.from, f.to), (Mode::Idle, Mode::Media));
         assert_eq!(f.alphas(1000), (1.0, 0.0));
         let (out, inn) = f.alphas(1035);
-        assert!((out - 0.5).abs() < 1e-3 && inn == 0.0, "jeda 40 ms");
+        assert!((out - 0.5).abs() < 1e-3 && inn == 0.0, "40 ms delay");
         assert_eq!(f.alphas(1070).0, 0.0);
-        assert!(f.alphas(1140).1 > 0.5, "ease-out: cepat di awal");
+        assert!(f.alphas(1140).1 > 0.5, "ease-out: fast at the start");
         assert!(!f.done(1239) && f.done(1240));
 
         let open = Fade::settled(Mode::Idle).begin(5000, Mode::Open, false);
-        assert!(open.alphas(5010).1 > 0.0, "ke panel tanpa jeda");
+        assert!(open.alphas(5010).1 > 0.0, "to panel without delay");
         let back = Fade::settled(Mode::Open).begin(5000, Mode::Idle, false);
         assert_eq!(back.alphas(5000).0, 1.0);
-        assert_eq!(back.alphas(5109).1, 0.0, "dari panel besar: jeda 110 ms");
+        assert_eq!(
+            back.alphas(5109).1,
+            0.0,
+            "from the large panel: 110 ms delay"
+        );
 
         // Interrupted: the more visible content becomes the old one, without jumping to 1.
         let g = f.begin(1100, Mode::Open, false);
@@ -753,6 +757,6 @@ mod tests {
         assert!(bars.iter().all(|b| *b > 0.4 && *b <= 1.0), "{bars:?}");
         let spread =
             bars.iter().fold(0.0f32, |m, b| m.max(*b)) - bars.iter().fold(1.0f32, |m, b| m.min(*b));
-        assert!(spread > 0.02, "batang tidak boleh bergerak seragam");
+        assert!(spread > 0.02, "bars must not move in unison");
     }
 }

@@ -72,7 +72,7 @@ mod tests {
         let mut frames = 0;
         while s.step(16.0, 0.5, 0.64) {
             frames += 1;
-            assert!(frames < 200, "pegas tidak pernah diam");
+            assert!(frames < 200, "spring never settles");
         }
         assert_eq!(s.x, 320.0);
     }

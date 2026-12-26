@@ -248,7 +248,7 @@ mod tests {
             assert!(parse(bad).is_none(), "{bad}");
         }
         let deep = "[".repeat(100) + &"]".repeat(100);
-        assert!(parse(&deep).is_none(), "kedalaman dibatasi");
+        assert!(parse(&deep).is_none(), "depth is limited");
     }
 
     #[test]

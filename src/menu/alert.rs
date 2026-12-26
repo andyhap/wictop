@@ -1270,10 +1270,7 @@ mod tests {
         assert_eq!(s.key(Key::Space), Outcome::Cancel);
         assert_eq!(s.key(Key::Escape), Outcome::Cancel);
         assert!(apply(Outcome::Cancel, s.kind, &fake));
-        assert!(
-            fake.0.borrow().is_empty(),
-            "Cancel tidak boleh menjalankan aksi"
-        );
+        assert!(fake.0.borrow().is_empty(), "Cancel must not run the action");
     }
 
     #[test]
@@ -1343,7 +1340,7 @@ mod tests {
     fn gate_allows_only_one_alert() {
         let mut g = Gate::default();
         assert!(g.enter());
-        assert!(!g.enter(), "permintaan kedua tidak menumpuk");
+        assert!(!g.enter(), "a second request does not stack");
         g.leave();
         assert!(g.enter());
     }
@@ -1396,7 +1393,7 @@ mod tests {
         assert!(f.level(1080.0) > 0.0 && f.level(1080.0) < SCRIM_MAX);
         assert!(f.done(1160.0) && !f.done(1100.0));
         let r = Fade::open(1000.0, true);
-        assert!(r.ms < f.ms, "reduce-motion: fade lebih singkat");
+        assert!(r.ms < f.ms, "reduce-motion: shorter fade");
         let c = Fade::close(2000.0, SCRIM_MAX, false);
         assert_eq!(c.level(2000.0), SCRIM_MAX);
         assert_eq!(c.level(2200.0), 0.0);

@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(
             click_plan(Hotspot::Off, true),
             Click::OpenSettings,
-            "setelah gagal"
+            "after failure"
         );
         assert_eq!(click_plan(Hotspot::Busy, true), Click::Ignore);
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pemakaian: ./build.sh [perintah cargo...]   (bawaan: build --release)
+# Usage: ./build.sh [cargo args...]   (default: build --release)
 set -euo pipefail
 cd "$(dirname "$0")"
 [ -e .toolchain/result ] || { mkdir -p .toolchain; nix build --impure -f toolchain.nix -o .toolchain/result; }

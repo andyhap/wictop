@@ -128,7 +128,7 @@ mod tests {
         for _ in 0..MAX_LEN {
             assert!(s.push('a'));
         }
-        assert!(!s.push('a'), "penuh");
+        assert!(!s.push('a'), "full");
         assert_eq!(s.len(), MAX_LEN);
         s.pop();
         assert_eq!(s.len(), MAX_LEN - 1);

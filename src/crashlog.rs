@@ -41,7 +41,7 @@ pub fn format_entry(
         truncate_chars(&mask_profile(message, profile), MAX_MESSAGE).replace(['\r', '\n'], " ");
     let location = mask_profile(location, profile);
     format!(
-        "[{time}] wictop {version}\n  lokasi : {location}\n  pesan  : {message}\n  thread : {thread}\n\n"
+        "[{time}] wictop {version}\n  location: {location}\n  message : {message}\n  thread  : {thread}\n\n"
     )
 }
 
@@ -116,7 +116,7 @@ pub fn record(info: &std::panic::PanicHookInfo<'_>) {
         .downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "(bukan teks)".to_string());
+        .unwrap_or_else(|| "(not text)".to_string());
     let thread = std::thread::current();
     let profile = std::env::var("USERPROFILE").ok();
     let entry = format_entry(
@@ -124,7 +124,7 @@ pub fn record(info: &std::panic::PanicHookInfo<'_>) {
         &version(),
         &location,
         &message,
-        thread.name().unwrap_or("(tanpa nama)"),
+        thread.name().unwrap_or("(unnamed)"),
         profile.as_deref(),
     );
     append(&path, &entry, MAX_BYTES);
@@ -147,7 +147,7 @@ mod tests {
             "2026-12-23 22:47:50",
             "0.1.0 (abc1234)",
             "src/x.rs:10:5",
-            "baris1\nbaris2",
+            "line1\nline2",
             "main",
             None,
         );
@@ -155,7 +155,7 @@ mod tests {
             "2026-12-23 22:47:50",
             "0.1.0 (abc1234)",
             "src/x.rs:10:5",
-            "baris1 baris2",
+            "line1 line2",
             "main",
         ] {
             assert!(e.contains(part), "{part}");
@@ -167,7 +167,7 @@ mod tests {
     fn long_message_is_cut_to_300() {
         let long = "x".repeat(1000);
         let e = format_entry("t", "v", "l", &long, "th", None);
-        let line = e.lines().find(|l| l.contains("pesan")).unwrap();
+        let line = e.lines().find(|l| l.contains("message")).unwrap();
         assert!(line.len() < 330, "{}", line.len());
         assert!(line.ends_with("..."));
     }
@@ -178,7 +178,7 @@ mod tests {
             "t",
             "v",
             r"C:\Users\someone\src\a.rs:1:1",
-            r"gagal membuka C:\Users\someone\x.txt",
+            r"failed to open C:\Users\someone\x.txt",
             "th",
             Some(r"C:\Users\someone"),
         );
@@ -190,12 +190,12 @@ mod tests {
     fn rotation_keeps_size_bounded_and_newest_entry() {
         let mut log = String::new();
         for i in 0..50 {
-            let e = format_entry("t", "v", "l", &format!("masalah-{i}"), "th", None);
+            let e = format_entry("t", "v", "l", &format!("problem-{i}"), "th", None);
             log = rotate(&log, &e, 600);
             assert!(log.len() <= 600);
         }
-        assert!(log.contains("masalah-49"));
-        assert!(!log.contains("masalah-0 "));
+        assert!(log.contains("problem-49"));
+        assert!(!log.contains("problem-0 "));
         // Starts at the beginning of a whole entry.
         assert!(log.starts_with('['));
     }

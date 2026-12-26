@@ -4121,7 +4121,7 @@ mod tests {
                         let (n, first) = t.transparent();
                         if n > 0 {
                             failures.push(format!(
-                                "{width}px dark={dark} {page:?} {label}: {n} piksel alpha<255, pertama {first:?}"
+                                "{width}px dark={dark} {page:?} {label}: {n} pixels with alpha<255, first {first:?}"
                             ));
                         }
                     };
@@ -4129,26 +4129,26 @@ mod tests {
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 0.0, true, false,
                     );
-                    check("penuh", &t);
+                    check("full", &t);
                     // 2) scroll through partial updates from the cache
                     for sc in [37.0, 211.0, 400.0] {
                         scene_pass(&t, &fonts, &groups, &mut cache, page, dark, sc, true, true);
-                        check(&format!("parsial scroll={sc}"), &t);
+                        check(&format!("partial scroll={sc}"), &t);
                     }
                     // 3) content animation (not settled): cache dropped, drawn once
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 120.0, false, true,
                     );
-                    check("animasi parsial", &t);
+                    check("partial animation", &t);
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 0.0, false, false,
                     );
-                    check("animasi penuh", &t);
+                    check("full animation", &t);
                     // 4) scroll past the bottom (bitmap shorter than the window)
                     scene_pass(
                         &t, &fonts, &groups, &mut cache, page, dark, 99999.0, true, true,
                     );
-                    check("lewat ujung", &t);
+                    check("past the end", &t);
                 }
             }
         }
@@ -4165,7 +4165,7 @@ mod tests {
         render_png("wictop-settings-cached-300.png", 715, 640, |dc| {
             scene_frame(dc, &fonts, &groups, &mut cache, 715.0, 640.0, 300.0, true);
         });
-        assert!(cache.is_some(), "cache dibangun");
+        assert!(cache.is_some(), "cache built");
         let mut direct = Vec::new();
         let mut total = 0.0;
         render_png("wictop-settings-direct-300.png", 715, 640, |dc| {
@@ -4388,13 +4388,10 @@ mod tests {
             if !moving {
                 break;
             }
-            assert!(steps < 400, "tidak berhenti");
+            assert!(steps < 400, "does not stop");
         }
         assert_eq!(pos, 500.0);
-        assert!(
-            steps as f32 / 180.0 < 0.5,
-            "terlalu lambat: {steps} langkah"
-        );
+        assert!(steps as f32 / 180.0 < 0.5, "too slow: {steps} steps");
     }
 
     #[test]
@@ -4705,7 +4702,7 @@ mod tests {
                     if id == "clock.format" {
                         continue;
                     }
-                    assert!(seen.insert(id.clone()), "duplikat {id}");
+                    assert!(seen.insert(id.clone()), "duplicate {id}");
                 }
             }
         }
@@ -4734,7 +4731,7 @@ mod tests {
                         writes,
                         ..
                     } => (label, enabled, writes[0].2.clone()),
-                    _ => panic!("bukan pilihan"),
+                    _ => panic!("not a choice"),
                 })
                 .unwrap()
         };
@@ -4806,18 +4803,18 @@ mod tests {
         assert_eq!(
             comment_start("a = \"q\\\"#z\" # c"),
             Some(12),
-            "escape \\\" tidak menutup teks"
+            "escape \\\" does not close the string"
         );
-        assert_eq!(comment_start("# seluruhnya komentar"), Some(0));
-        assert_eq!(comment_start("tanpa komentar"), None);
-        assert_eq!(comment_start("a = \"tak tertutup #x"), None);
+        assert_eq!(comment_start("# only a comment"), Some(0));
+        assert_eq!(comment_start("no comment"), None);
+        assert_eq!(comment_start("a = \"not closed #x"), None);
     }
 
     /// v0.2.0 bug: switching Custom <-> another choice piled `#XXXXXX"` fragments into the `highlight`
     /// line comment, because the `#` inside "#RRGGBB" was taken as the start of a comment.
     #[test]
     fn highlight_cycle_keeps_the_comment_intact() {
-        let note = "# \"blue\" (bawaan) | \"accent\" (warna aksen Windows) | \"#RRGGBB\"";
+        let note = "# \"blue\" (default) | \"accent\" (Windows accent color) | \"#RRGGBB\"";
         let base = format!("[menu]\nradius = 6.0\nhighlight = \"blue\"    {note}\nblur = true\n");
         let want =
             |v: &str| format!("[menu]\nradius = 6.0\nhighlight = {v}  {note}\nblur = true\n");
@@ -4831,7 +4828,7 @@ mod tests {
             "\"#123456\"",
         ] {
             text = update_toml_key(&text, "menu", "highlight", v);
-            assert_eq!(text, want(v), "setelah {v}");
+            assert_eq!(text, want(v), "after {v}");
         }
         // Still a readable config.
         assert!(Config::parse(&text).is_ok());
@@ -4840,31 +4837,31 @@ mod tests {
     /// A line already corrupted by v0.2.0 stops growing and holds the right value.
     #[test]
     fn already_dirty_comment_does_not_grow() {
-        let dirty = "[menu]\nhighlight = \"accent\"  #4A5459\"  #4A5459\"  # \"blue\" (bawaan)\n";
+        let dirty = "[menu]\nhighlight = \"accent\"  #4A5459\"  #4A5459\"  # \"blue\" (default)\n";
         let out = update_toml_key(dirty, "menu", "highlight", "\"blue\"");
         assert_eq!(
             out,
-            "[menu]\nhighlight = \"blue\"  #4A5459\"  #4A5459\"  # \"blue\" (bawaan)\n"
+            "[menu]\nhighlight = \"blue\"  #4A5459\"  #4A5459\"  # \"blue\" (default)\n"
         );
         assert_eq!(out.matches("#4A5459").count(), 2);
     }
 
     #[test]
     fn section_header_with_comment_and_quoted_hash_is_found() {
-        let text = "[menu] # gaya \"#x\"\nhighlight = \"blue\"\n";
+        let text = "[menu] # style \"#x\"\nhighlight = \"blue\"\n";
         assert_eq!(
             update_toml_key(text, "menu", "highlight", "\"#FF7A00\""),
-            "[menu] # gaya \"#x\"\nhighlight = \"#FF7A00\"\n"
+            "[menu] # style \"#x\"\nhighlight = \"#FF7A00\"\n"
         );
     }
 
     #[test]
     fn saving_a_custom_colour_keeps_the_rest_of_the_menu_section() {
-        let before = "[menu]\nblur = false\nhighlight = \"blue\"  # warna\nshadow = true\n";
+        let before = "[menu]\nblur = false\nhighlight = \"blue\"  # color\nshadow = true\n";
         let after = update_toml_key(before, "menu", "highlight", "\"#FF7A00\"");
         assert_eq!(
             after,
-            "[menu]\nblur = false\nhighlight = \"#FF7A00\"  # warna\nshadow = true\n"
+            "[menu]\nblur = false\nhighlight = \"#FF7A00\"  # color\nshadow = true\n"
         );
         let c = Config::parse(&after).unwrap();
         assert_eq!(c.menu.highlight, Highlight::Fixed(Rgb(255, 122, 0)));

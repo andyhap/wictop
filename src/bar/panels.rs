@@ -2646,10 +2646,10 @@ mod tests {
     /// the next tick, without waiting for the periodic refresh; without a change nothing is rebuilt.
     #[test]
     fn notification_center_refreshes_on_new_snapshot_or_after_two_seconds() {
-        assert!(nc_refresh_due(3, 4, 0), "snapshot baru (logo/daftar)");
+        assert!(nc_refresh_due(3, 4, 0), "new snapshot (logo/list)");
         assert!(!nc_refresh_due(4, 4, 0));
         assert!(!nc_refresh_due(4, 4, NC_FULL_REFRESH_MS - 1));
-        assert!(nc_refresh_due(4, 4, NC_FULL_REFRESH_MS), "jam widget");
+        assert!(nc_refresh_due(4, 4, NC_FULL_REFRESH_MS), "widget clock");
     }
 
     #[test]
@@ -2711,7 +2711,7 @@ mod tests {
         let spec = sound_spec(0.42, false, &outputs, &apps);
         assert_eq!(
             spec.radius, 12.0,
-            "radius dasar panel = 12 (sama dengan Baterai)"
+            "base panel radius = 12 (same as Battery)"
         );
         let l = widgets::layout(&spec);
         assert_eq!(l.width, 320.0);
@@ -3104,7 +3104,7 @@ mod tests {
         assert_eq!(
             t,
             ["Results", "Surabaya, East Java", "Surabaya, Country"],
-            "hasil tanpa 'Saved Locations'"
+            "results without 'Saved Locations'"
         );
         // Picking a result: back to the weather view, new city, data cleared, recent grows.
         assert!(matches!(

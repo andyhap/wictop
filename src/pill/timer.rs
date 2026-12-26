@@ -210,7 +210,7 @@ mod tests {
 
         t.sub_minute(1000);
         assert_eq!(t.remaining_ms(1000), 60_000);
-        assert!(!t.can_sub_minute(1000), "di bawah 61 dtk nonaktif");
+        assert!(!t.can_sub_minute(1000), "disabled below 61 s");
 
         t.add_minute(1000);
         assert_eq!(t.remaining_ms(1000), 120_000);

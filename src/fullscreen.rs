@@ -559,15 +559,12 @@ mod tests {
         assert!(covers(r(-8, -8, 1928, 1088), mon, false, false));
         assert!(
             !covers(r(0, 0, 1920, 1040), mon, false, false),
-            "kurang dari penuh"
+            "less than full"
         );
-        assert!(
-            !covers(r(0, 0, 1920, 1080), mon, true, false),
-            "diminimalkan"
-        );
+        assert!(!covers(r(0, 0, 1920, 1080), mon, true, false), "minimized");
         assert!(
             !covers(r(0, 0, 1920, 1080), mon, false, true),
-            "desktop/shell/milik sendiri"
+            "desktop/shell/our own"
         );
     }
 
@@ -575,7 +572,7 @@ mod tests {
     fn votes_need_consecutive_negatives() {
         let mut v = Votes::default();
         assert!(!v.observe(false));
-        assert!(!v.observe(true), "bacaan positif mengulang hitungan");
+        assert!(!v.observe(true), "a positive reading restarts the count");
         assert!(!v.observe(false));
         assert!(v.observe(false));
         v.reset();
@@ -616,20 +613,20 @@ mod tests {
         assert!(still_fullscreen(facts(full), MON, &[]));
         assert!(
             still_fullscreen(facts(full), MON, &[small]),
-            "jendela kecil di atas"
+            "small window on top"
         );
         assert!(
             still_fullscreen(facts(full), MON, &[overlay]),
-            "overlay diabaikan"
+            "overlay ignored"
         );
         assert!(
             !still_fullscreen(facts(full), MON, &[maxed]),
-            "tertutup maximize"
+            "covering maximized"
         );
         assert!(!still_fullscreen(facts(full), MON, &[small, maxed]));
         let mut w = facts(full);
         w.alive = false;
-        assert!(!still_fullscreen(w, MON, &[]), "hilang");
+        assert!(!still_fullscreen(w, MON, &[]), "gone");
         let mut w = facts(full);
         w.iconic = true;
         assert!(!still_fullscreen(w, MON, &[]));
@@ -638,7 +635,7 @@ mod tests {
         assert!(!still_fullscreen(w, MON, &[]));
         assert!(
             !still_fullscreen(facts(r(0, 0, 1920, 1040)), MON, &[]),
-            "tak menutup"
+            "not covering"
         );
     }
 
@@ -647,11 +644,11 @@ mod tests {
         assert!(!accept_abn_false(true, true));
         assert!(
             accept_abn_false(true, false),
-            "jendela hilang/tertutup/keluar fullscreen"
+            "window gone/closed/left fullscreen"
         );
         assert!(
             accept_abn_false(false, true),
-            "tanpa jendela dilacak: logika lama"
+            "no tracked window: old logic"
         );
         assert!(accept_abn_false(false, false));
     }
@@ -724,7 +721,7 @@ mod tests {
             if let Enter::Apply(p) = got {
                 assert_eq!(p.window.is_some(), has_win, "{ctx}");
             }
-            assert_eq!(probed, !on && !own, "probe hanya bila perlu: {ctx}");
+            assert_eq!(probed, !on && !own, "probe only when needed: {ctx}");
         }
     }
 
@@ -796,11 +793,7 @@ mod tests {
         }
         assert_eq!((waits, step, applied), (4, Step::Drop, false));
         assert!(!g.pending());
-        assert_eq!(
-            g.on_timer(true),
-            Step::Drop,
-            "timer nyasar tidak menerapkan"
-        );
+        assert_eq!(g.on_timer(true), Step::Drop, "stray timer does not apply");
     }
 
     #[test]

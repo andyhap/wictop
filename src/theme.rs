@@ -915,11 +915,11 @@ mod tests {
                 // Clear is the most transparent, Classic in between, Frosted the densest.
                 assert!(
                     t.1 < c.1 - 0.15,
-                    "Clear lebih bening dari Classic: {t:?} {c:?}"
+                    "Clear is more transparent than Classic: {t:?} {c:?}"
                 );
                 assert!(
                     g.1 > c.1 + 0.05,
-                    "Frosted lebih pekat dari Classic: {g:?} {c:?}"
+                    "Frosted is more opaque than Classic: {g:?} {c:?}"
                 );
                 assert!(g.1 > t.1 + 0.30);
             }

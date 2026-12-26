@@ -473,7 +473,7 @@ mod tests {
         assert!(should_schedule_close(&c, &s, false, false));
         assert!(
             !should_schedule_close(&Phase::Idle, &s, false, false),
-            "sudah tersambung sebelum dibuka"
+            "already connected before opening"
         );
         assert!(!should_schedule_close(&c, &Phase::Connecting, false, false));
         assert!(!should_schedule_close(
@@ -484,11 +484,11 @@ mod tests {
         ));
         assert!(
             !should_schedule_close(&c, &s, true, false),
-            "sedang mengisi form"
+            "filling in the form"
         );
         assert!(
             !should_schedule_close(&c, &s, false, true),
-            "jaringan terbuka (captive)"
+            "open network (captive)"
         );
     }
 

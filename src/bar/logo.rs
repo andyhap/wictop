@@ -164,9 +164,9 @@ mod tests {
     #[test]
     fn size_limits() {
         assert!(size_ok(1000, 256, 256));
-        assert!(!size_ok(0, 256, 256), "kosong");
-        assert!(!size_ok(MAX_BYTES + 1, 16, 16), "berkas terlalu besar");
-        assert!(!size_ok(1000, 2001, 2000), "lebih dari 4 MP");
+        assert!(!size_ok(0, 256, 256), "empty");
+        assert!(!size_ok(MAX_BYTES + 1, 16, 16), "file too large");
+        assert!(!size_ok(1000, 2001, 2000), "more than 4 MP");
         assert!(size_ok(1000, 2000, 2000));
         assert!(!size_ok(1000, 0, 10));
     }
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(fit_size(32, 32, 64), (32, 32));
         assert_eq!(fit_size(256, 128, 64), (64, 32));
         assert_eq!(fit_size(100, 400, 64), (16, 64));
-        assert_eq!(fit_size(10_000, 1, 64), (64, 1), "tak pernah 0");
+        assert_eq!(fit_size(10_000, 1, 64), (64, 1), "never 0");
     }
 
     #[test]
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn missing_or_bad_path_falls_back_without_panicking() {
-        assert!(load(r"C:\tidak\ada\logo.png").is_none());
+        assert!(load(r"C:\no\such\logo.png").is_none());
         assert!(load("logo.txt").is_none());
         // No COM in tests; sync() with a missing path stays None and does not crash.
         sync("");

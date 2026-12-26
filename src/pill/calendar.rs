@@ -304,8 +304,8 @@ mod tests {
         for (year, month, days) in table {
             assert_eq!(days_in_month(year, month), days, "{year}-{month}");
         }
-        assert_eq!(days_in_month(2025, 0), 31, "bulan 0 dijepit ke Januari");
-        assert_eq!(days_in_month(2025, 99), 31, "bulan 99 dijepit ke Desember");
+        assert_eq!(days_in_month(2025, 0), 31, "month 0 clamped to January");
+        assert_eq!(days_in_month(2025, 99), 31, "month 99 clamped to December");
     }
 
     #[test]
@@ -461,7 +461,7 @@ mod tests {
                         days_in_month(year, month),
                         "{year}-{month} start {start}"
                     );
-                    assert!(!g[0].other || g[0].date.day > 20, "sel pertama");
+                    assert!(!g[0].other || g[0].date.day > 20, "first cell");
                     for pair in g.windows(2) {
                         let (a, b) = (pair[0], pair[1]);
                         assert_eq!(b.weekday, (a.weekday + 1) % 7);

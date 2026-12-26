@@ -643,12 +643,12 @@ mod tests {
         s.play(false, "a", 1000);
         assert!(
             !s.apply(trk("a", true, 5000, 1100), 1100).playing,
-            "niat dipertahankan"
+            "intent is kept"
         );
         assert!(!s.apply(trk("a", true, 5000, 1300), 1300).playing);
         assert!(
             !s.apply(trk("a", false, 5000, 1500), 1500).playing,
-            "cocok, jendela tutup"
+            "match, window closes"
         );
         // Once closed, flapping follows the reports.
         assert!(s.apply(trk("a", true, 5000, 1600), 1600).playing);
@@ -661,7 +661,7 @@ mod tests {
         assert!(s.apply(trk("a", false, 0, 1500), 1500).playing);
         assert!(
             !s.apply(trk("a", false, 0, 2500), 2500).playing,
-            "kadaluarsa: ikuti laporan"
+            "expired: follow the report"
         );
         assert!(!s.apply(trk("a", false, 0, 2600), 2600).playing);
     }
@@ -674,14 +674,14 @@ mod tests {
         assert_eq!(
             r.position_at(10_200),
             48_600 + 200,
-            "posisi niat + waktu berlalu"
+            "intended position + elapsed time"
         );
         let r = s.apply(trk("a", true, 161_200, 10_500), 10_500);
         assert_eq!(r.position_at(10_500), 48_600 + 500);
         let r = s.apply(trk("a", true, 49_000, 10_700), 10_700);
-        assert_eq!(r.position_ms, 49_000, "cocok: laporan dipakai");
+        assert_eq!(r.position_ms, 49_000, "match: report used");
         let r = s.apply(trk("a", true, 161_200, 10_800), 10_800);
-        assert_eq!(r.position_ms, 161_200, "jendela sudah tutup");
+        assert_eq!(r.position_ms, 161_200, "window already closed");
     }
 
     #[test]
@@ -710,7 +710,7 @@ mod tests {
         assert!(s.apply(trk("b", true, 0, 100), 100).playing);
         s.seek(30_000, "a", 0);
         let r = s.apply(trk("b", true, 1000, 100), 100);
-        assert_eq!(r.position_ms, 1000, "lagu lain: laporan dipakai");
+        assert_eq!(r.position_ms, 1000, "other track: report used");
     }
 
     #[test]
@@ -735,7 +735,7 @@ mod tests {
         let Rgb(r, g, b) = tint(&image(10, 10, 90));
         assert!(r > 200 && g < 100 && b < 100, "{r} {g} {b}");
         let Rgb(r, g, b) = tint(&image(20, 20, 20));
-        assert!(r == g && g == b && r > 200, "abu-abu gelap jadi terang");
+        assert!(r == g && g == b && r > 200, "dark gray becomes light");
         assert_eq!(tint(&[]), Rgb(255, 255, 255));
         assert_eq!(tint(&[0, 0, 0, 0].repeat(16)), Rgb(255, 255, 255));
     }
@@ -791,27 +791,27 @@ mod art_tests {
     #[test]
     fn same_track_with_art_is_not_decoded_again() {
         let cache = ArtCache {
-            key: Some(key("lagu")),
+            key: Some(key("song")),
             art: Some(Arc::new(vec![1])),
             misses: 0,
         };
-        assert!(!needs_art_decode(&cache, &key("lagu")));
-        assert!(needs_art_decode(&cache, &key("lagu lain")));
-        assert!(needs_art_decode(&ArtCache::default(), &key("lagu")));
+        assert!(!needs_art_decode(&cache, &key("song")));
+        assert!(needs_art_decode(&cache, &key("other song")));
+        assert!(needs_art_decode(&ArtCache::default(), &key("song")));
     }
 
     #[test]
     fn missing_art_is_retried_a_few_times_then_given_up() {
         let mut cache = ArtCache {
-            key: Some(key("lagu")),
+            key: Some(key("song")),
             art: None,
             misses: 0,
         };
-        assert!(needs_art_decode(&cache, &key("lagu")));
+        assert!(needs_art_decode(&cache, &key("song")));
         cache.misses = ART_RETRIES;
-        assert!(!needs_art_decode(&cache, &key("lagu")));
+        assert!(!needs_art_decode(&cache, &key("song")));
         // A new song is always tried.
-        assert!(needs_art_decode(&cache, &key("baru")));
+        assert!(needs_art_decode(&cache, &key("new")));
     }
 
     #[test]

@@ -425,14 +425,14 @@ mod tests {
     #[test]
     fn claude_ignores_other_and_broken_lines() {
         assert!(parse_claude_line(r#"{"type":"user","message":{"content":"x"}}"#).is_none());
-        assert!(parse_claude_line("{ rusak").is_none());
-        assert!(parse_claude_line(r#"{"type":"assistant","timestamp":"2026-01-01T12:00:00Z","message":{"usage":{"input_tokens":1}}}"#).is_none(), "tanpa id");
+        assert!(parse_claude_line("{ broken").is_none());
+        assert!(parse_claude_line(r#"{"type":"assistant","timestamp":"2026-01-01T12:00:00Z","message":{"usage":{"input_tokens":1}}}"#).is_none(), "no id");
         assert!(
             parse_claude_line(
                 r#"{"type":"assistant","message":{"id":"a","usage":{"output_tokens":1}}}"#
             )
             .is_none(),
-            "tanpa input_tokens/timestamp"
+            "no input_tokens/timestamp"
         );
     }
 
@@ -455,7 +455,7 @@ mod tests {
         assert_eq!(
             c.limits[1].resets_at,
             T0 / 1000 + 3600,
-            "resets_in_seconds relatif ke waktu baris"
+            "resets_in_seconds is relative to the line time"
         );
         // Limits-only line (info null): no tokens.
         let only = r#"{"timestamp":"2026-01-01T12:00:00Z","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"used_percent":5,"window_minutes":300}}}}"#;
@@ -481,7 +481,7 @@ mod tests {
         u.prune(now - 10 * HOUR_MS);
         assert_eq!(u.len(), 3);
         u.add(now, 0);
-        assert_eq!(u.len(), 3, "event nol token tidak disimpan");
+        assert_eq!(u.len(), 3, "zero-token event is not stored");
     }
 
     #[test]

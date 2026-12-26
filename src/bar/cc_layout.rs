@@ -577,7 +577,7 @@ mod tests {
         );
         assert_eq!(c.capsules, d.capsules);
         assert_eq!(c.circles, d.circles);
-        assert!(c.sliders.is_empty(), "daftar slider kosong sah");
+        assert!(c.sliders.is_empty(), "an empty slider list is valid");
         // Wrong count, wrong class.
         let c = CcConfig::from_raw(
             &s(&["wifi", "bluetooth"]),

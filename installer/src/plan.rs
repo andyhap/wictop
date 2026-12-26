@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(
             config_plan(false, true),
             ConfigPlan::Keep,
-            "tidak membuat config kedua"
+            "does not create a second config"
         );
         assert_eq!(config_plan(true, true), ConfigPlan::Keep);
     }
@@ -509,6 +509,6 @@ mod tests {
         assert!(s.starts_with("/c ping -n 3 127.0.0.1 >nul & del /f /q "));
         assert!(s.contains(r#"del /f /q "C:\A B\wictop\uninstall.exe""#));
         assert!(s.ends_with(r#"rmdir "C:\A B\wictop""#));
-        assert!(!s.contains("/s"), "rmdir tanpa /s");
+        assert!(!s.contains("/s"), "rmdir without /s");
     }
 }

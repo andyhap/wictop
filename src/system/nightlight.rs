@@ -62,7 +62,7 @@ fn stamp2_at(on: bool) -> usize {
 
 /// 7-bit little-endian varint of `N` bytes: the last has no high bit; the other N-1 do.
 fn varint_ok(b: &[u8]) -> bool {
-    let (last, rest) = b.split_last().expect("tak kosong");
+    let (last, rest) = b.split_last().expect("not empty");
     last & 0x80 == 0 && rest.iter().all(|x| x & 0x80 != 0)
 }
 
@@ -253,7 +253,7 @@ mod tests {
             let secs = s2(b, on) / TICKS_PER_SEC - UNIX_TO_FILETIME_SECS;
             assert!(
                 secs.abs_diff(s1(b)) <= 1000,
-                "dekat; sampel ON/OFF dari waktu berbeda"
+                "close; ON/OFF samples are from different times"
             );
         }
     }
@@ -289,8 +289,8 @@ mod tests {
     fn stamps_strictly_increase_even_if_clock_is_same_or_behind() {
         for clock in [ft(1_900_000_000, 0), ft(1_000_000_000, 0), 0] {
             let on = toggled(&OFF, true, clock).unwrap();
-            assert!(s1(&on) > s1(&OFF), "cap 1 naik tegas");
-            assert!(s2(&on, true) > s2(&OFF, false), "cap 2 naik tegas");
+            assert!(s1(&on) > s1(&OFF), "cap 1 strictly increases");
+            assert!(s2(&on, true) > s2(&OFF, false), "cap 2 strictly increases");
             let off = toggled(&on, false, clock).unwrap();
             assert!(s1(&off) > s1(&on));
             assert!(s2(&off, false) > s2(&on, true));
@@ -338,26 +338,26 @@ mod tests {
         ];
         assert_eq!(parse(&initial), None);
         assert_eq!(toggled(&initial, true, 1), None);
-        assert_eq!(parse(&OFF[..30]), None, "terpotong");
-        assert_eq!(parse(&ON[..42]), None, "terpotong 1 byte");
+        assert_eq!(parse(&OFF[..30]), None, "truncated");
+        assert_eq!(parse(&ON[..42]), None, "truncated by 1 byte");
         let mut bad = OFF;
         bad[0] = 0;
-        assert_eq!(parse(&bad), None, "penanda salah");
+        assert_eq!(parse(&bad), None, "wrong marker");
         let mut bad = OFF;
         bad[18] = 0x14;
-        assert_eq!(parse(&bad), None, "flag tak dikenal");
+        assert_eq!(parse(&bad), None, "unknown flag");
         let mut bad = OFF;
         bad[10] = 0x01;
-        assert_eq!(parse(&bad), None, "cap 1 bukan varint");
+        assert_eq!(parse(&bad), None, "cap 1 is not a varint");
         let mut bad = OFF;
         bad[25] = 0;
-        assert_eq!(parse(&bad), None, "penanda tengah rusak");
+        assert_eq!(parse(&bad), None, "broken middle marker");
         let mut bad = OFF;
         bad[30] = 0x01;
-        assert_eq!(parse(&bad), None, "cap 2 bukan varint");
+        assert_eq!(parse(&bad), None, "cap 2 is not a varint");
         let mut bad = ON;
         bad[38] = 0x81;
-        assert_eq!(parse(&bad), None, "cap 2 tak berakhir");
+        assert_eq!(parse(&bad), None, "cap 2 does not end");
         let mut bad = OFF;
         bad[23..25].copy_from_slice(&ON_INSERT);
         assert_eq!(parse(&bad), None);

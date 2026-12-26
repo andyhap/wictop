@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(lines_of(&[b"ab", b"c\nde", b"f\ng"]), ["abc", "def"]);
         assert_eq!(lines_of(&[b"a\r\n\n b\n"]), ["a", " b"]);
         // The unfinished line is not emitted.
-        assert!(lines_of(&[b"tanpa newline"]).is_empty());
+        assert!(lines_of(&[b"no newline"]).is_empty());
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
         let mut usage = Usage::default();
         let mut seen = HashMap::new();
         for l in [
-            "{ rusak \"usage\"",
+            "{ broken \"usage\"",
             "\"usage\"",
             "",
             "{\"type\":\"assistant\",\"usage\":",
@@ -493,7 +493,7 @@ mod tests {
             &[],
             1_767_268_800_000,
             0,
-            || panic!("tak boleh dicek"),
+            || panic!("must not be checked"),
             &|| false,
         );
         assert!(!s.wsl_skipped && s.tools.is_empty());

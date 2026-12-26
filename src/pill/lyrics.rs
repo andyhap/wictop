@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn cache_keeps_online_flag_and_replaces_entry() {
-        let key = "tes — lirik cache".to_string();
+        let key = "test — lyrics cache".to_string();
         store(key.clone(), Vec::new(), false);
         assert_eq!(entry(&key), Some((Vec::new(), false)));
         let line = LyricLine {
@@ -479,7 +479,7 @@ mod tests {
         };
         store(key.clone(), vec![line.clone()], true);
         assert_eq!(entry(&key), Some((vec![line], true)));
-        assert_eq!(entry("tidak ada"), None);
+        assert_eq!(entry("missing"), None);
     }
 
     #[test]
@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(
             scroll_target(None),
             -1.0,
-            "intro: baris pertama di bawah tengah"
+            "intro: first line below the middle"
         );
         // A short jump is unchanged; a long jump is cut to the limit.
         assert_eq!(clamp_scroll_start(3.0, 4.0), 3.0);
@@ -571,7 +571,7 @@ mod tests {
         // At the end, and short lyrics.
         assert_eq!(visible_range(10, 9.0), 6..10);
         assert_eq!(visible_range(2, 1.0), 0..2);
-        assert_eq!(visible_range(3, 50.0), 3..3, "jauh di luar daftar = kosong");
+        assert_eq!(visible_range(3, 50.0), 3..3, "far outside the list = empty");
         assert_eq!(visible_range(3, -20.0), 0..0);
     }
 

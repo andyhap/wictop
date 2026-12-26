@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installer wictop.
-#   installer/build.sh                 bangun wictop (release) lalu wictop-setup.exe (muatan = exe itu)
-#   installer/build.sh <perintah cargo>  jalankan cargo di crate installer (mis. test --release, clippy ...)
+# wictop installer.
+#   installer/build.sh                 build wictop (release), then wictop-setup.exe (payload = that exe)
+#   installer/build.sh <cargo args>     run cargo in the installer crate (e.g. test --release, clippy ...)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"

@@ -86,7 +86,7 @@ mod tests {
             changed |= q.apply(&cell, e) == Applied::Changed;
         }
         assert!(changed);
-        assert_eq!(*cell.borrow(), vec![0, 1, 2], "urutan dipertahankan");
+        assert_eq!(*cell.borrow(), vec![0, 1, 2], "order preserved");
         assert!(q.is_empty());
     }
 

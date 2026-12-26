@@ -212,13 +212,9 @@ mod tests {
     #[test]
     fn shutdown_follows_fast_startup_setting() {
         let off = exit_flags(PowerKind::ShutDown, Some(false)).unwrap();
-        assert_eq!(off.1 & 0x0040_0000, 0, "Fast Startup mati = shutdown penuh");
+        assert_eq!(off.1 & 0x0040_0000, 0, "Fast Startup off = full shutdown");
         let unknown = exit_flags(PowerKind::ShutDown, None).unwrap();
-        assert_ne!(
-            unknown.1 & 0x0040_0000,
-            0,
-            "tak terbaca = hybrid seperti sebelumnya"
-        );
+        assert_ne!(unknown.1 & 0x0040_0000, 0, "unreadable = hybrid as before");
         // Restart is never hybrid.
         assert_eq!(
             exit_flags(PowerKind::Restart, Some(true)).unwrap().0 & 0x0040_0000,

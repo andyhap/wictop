@@ -404,7 +404,7 @@ mod tests {
         let (w, h) = (300u32, 90u32);
         crate::testutil::render_png("wictop-hello-frames.png", w * 2, h * 2, |dc| unsafe {
             let factory = dc.GetFactory().unwrap();
-            let script = Script::build(&factory).expect("font skrip");
+            let script = Script::build(&factory).expect("script font");
             let brush = |c: Rgb| dc.CreateSolidColorBrush(&color(c, 1.0), None).unwrap();
             let (sky, black, red) = (
                 brush(Rgb(120, 175, 225)),

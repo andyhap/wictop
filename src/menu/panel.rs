@@ -1679,7 +1679,10 @@ mod anim_tests {
             .fold(0.0, f64::max);
         assert_eq!(out_end, anim::SCREEN_OUT_MS);
         let in_start = t.rows.iter().map(|r| r.delay).fold(f64::MAX, f64::min);
-        assert!(in_start < out_end, "isi baru mulai sebelum yang lama habis");
+        assert!(
+            in_start < out_end,
+            "new content starts before the old one ends"
+        );
         assert!(in_start > 0.0);
         assert!(t.end() <= 250.0);
         // Start: old content full, new content invisible; end: the reverse.

@@ -1189,7 +1189,7 @@ mod tests {
             attempt_failed: true,
         });
         let Mode::Password(t) = &m.mode else {
-            panic!("harus masuk mode password");
+            panic!("must enter password mode");
         };
         assert!(t.had_profile);
         assert_eq!(

@@ -393,8 +393,8 @@ mod tests {
         let r = 12;
         let m = mask(r);
         let n = r as usize;
-        assert_eq!(m[0], 255, "pojok luar tertutup penuh");
-        assert_eq!(m[(n - 1) * n + (n - 1)], 0, "dekat pusat busur bening");
+        assert_eq!(m[0], 255, "outer corner fully covered");
+        assert_eq!(m[(n - 1) * n + (n - 1)], 0, "clear near the arc center");
         // The top/left edges at the far end of the box border the visible part of the screen.
         assert_eq!(m[n - 1], 0);
         assert_eq!(m[(n - 1) * n], 0);

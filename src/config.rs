@@ -682,7 +682,7 @@ impl TryFrom<String> for Rgb {
     type Error = String;
 
     fn try_from(s: String) -> Result<Self, String> {
-        let bad = || format!("warna harus \"#RRGGBB\", bukan \"{s}\"");
+        let bad = || format!("color must be \"#RRGGBB\", not \"{s}\"");
         let hex = s
             .strip_prefix('#')
             .filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -708,7 +708,7 @@ impl TryFrom<String> for Paint {
             "auto" => Paint::Auto,
             "white" => Paint::Fixed(Rgb(255, 255, 255)),
             "black" => Paint::Fixed(Rgb(0, 0, 0)),
-            _ => Paint::Fixed(Rgb::try_from(s).map_err(|e| format!("{e} atau \"auto\""))?),
+            _ => Paint::Fixed(Rgb::try_from(s).map_err(|e| format!("{e} or \"auto\""))?),
         })
     }
 }
@@ -732,7 +732,7 @@ impl TryFrom<String> for Highlight {
             "blue" => Highlight::Blue,
             "accent" => Highlight::Accent,
             _ => Highlight::Fixed(
-                Rgb::try_from(s).map_err(|e| format!("{e}, \"blue\", atau \"accent\""))?,
+                Rgb::try_from(s).map_err(|e| format!("{e}, \"blue\", or \"accent\""))?,
             ),
         })
     }

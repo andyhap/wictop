@@ -489,7 +489,7 @@ mod tests {
     fn step_slot_is_per_generation_and_taken_once() {
         clear();
         *STEP.lock().unwrap() = Some((5, Step::Launched));
-        assert_eq!(take_step(6), None, "generasi lain dibuang");
+        assert_eq!(take_step(6), None, "other generation dropped");
         *STEP.lock().unwrap() = Some((6, Step::Done(Err(CheckError::Verify))));
         assert_eq!(take_step(6), Some(Step::Done(Err(CheckError::Verify))));
         assert_eq!(take_step(6), None);

@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(
             p[0].label(),
             "Jakarta, Indonesia",
-            "admin sama dengan nama -> negara"
+            "admin same as name -> country"
         );
         assert_eq!(p[1].name, "Zürich");
         assert_eq!(p[1].label(), "Zürich, Zurich");

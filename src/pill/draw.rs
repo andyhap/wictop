@@ -1943,13 +1943,13 @@ fn draw_system_tab(p: &Painter, s: &Scene, a: Area) {
 
 fn battery_label(b: Status) -> &'static str {
     if b.charging {
-        "Mengisi daya"
+        "Charging"
     } else if b.plugged {
-        "Tersambung"
+        "Plugged in"
     } else if b.percent <= 20 {
-        "Baterai lemah"
+        "Low battery"
     } else {
-        "Memakai baterai"
+        "On battery"
     }
 }
 
@@ -2093,7 +2093,7 @@ mod eq_tests {
         let tmp = std::env::temp_dir();
         let p = std::fs::read(tmp.join("wictop-eq-partial.png")).unwrap();
         let f = std::fs::read(tmp.join("wictop-eq-full.png")).unwrap();
-        assert!(p == f, "equalizer parsial berbeda dari gambar penuh");
+        assert!(p == f, "partial equalizer differs from the full draw");
     }
 
     /// Calendar tab in notch and island (this month, another month with the Today button, Sunday week start,
@@ -2258,7 +2258,7 @@ mod eq_tests {
                             && rb.left < ra.right
                             && ra.top < rb.bottom
                             && rb.top < ra.bottom;
-                        assert!(!overlap, "{name}: {ha:?} menimpa {hb:?}");
+                        assert!(!overlap, "{name}: {ha:?} overlaps {hb:?}");
                     }
                 }
             });
@@ -2309,8 +2309,8 @@ mod eq_tests {
             "I can hear your voice in every window pane, every quiet street, every slow goodbye that never learned my name",
             "Hold the line, hold the line",
             "Pretend we never said a word",
-            "Dan malam pun berlalu perlahan",
-            "Kita menari di bawah hujan",
+            "And the night slowly drifts away",
+            "We are dancing in the rain",
             "Oh oh oh, whoa",
             "Until the morning finds us here",
         ];
@@ -2440,21 +2440,21 @@ mod eq_tests {
                         Hit::LyricCol | Hit::LyricLine(_) => {
                             assert!(
                                 r.left >= left_edge - 8.0,
-                                "{name}: {hit:?} masuk ke pemutar"
+                                "{name}: {hit:?} reaches into the player"
                             );
                             assert!(
                                 r.right <= area.x + area.w + 0.5,
-                                "{name}: {hit:?} keluar panel"
+                                "{name}: {hit:?} outside the panel"
                             );
                             assert!(
                                 r.top >= area.y - 0.5 && r.bottom <= area.y + area.h + 0.5,
-                                "{name}: {hit:?} keluar tinggi panel"
+                                "{name}: {hit:?} outside the panel height"
                             );
                         }
                         // Everything else (tabs, buttons, seek) stays left, except the Gear on the right.
                         Hit::Gear => {}
                         Hit::Tab(_) => {}
-                        _ => assert!(r.right <= left_edge, "{name}: {hit:?} melewati pemisah"),
+                        _ => assert!(r.right <= left_edge, "{name}: {hit:?} crosses the divider"),
                     }
                 }
                 // Transport buttons do not overlap.
@@ -2479,7 +2479,7 @@ mod eq_tests {
                             && rb.left < ra.right
                             && ra.top < rb.bottom
                             && rb.top < ra.bottom;
-                        assert!(!overlap, "{name}: {ha:?} menimpa {hb:?}");
+                        assert!(!overlap, "{name}: {ha:?} overlaps {hb:?}");
                     }
                 }
                 // The lyrics column swallows clicks everywhere empty.
@@ -2507,7 +2507,7 @@ mod eq_tests {
                 }
                 let part = t.elapsed().as_secs_f64() * 1000.0 / 300.0;
                 println!(
-                    "paint penuh {full:.3} ms, jalur equalizer {part:.3} ms (perekaman perintah)"
+                    "full paint {full:.3} ms, equalizer path {part:.3} ms (command recording)"
                 );
             });
         });

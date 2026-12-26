@@ -587,7 +587,7 @@ mod tests {
         let i = sizes(PillStyle::Island);
         let idle = i.target(Mode::Idle, false, BAR);
         assert_eq!((idle.width, idle.height, idle.radius), (112.0, 22.0, 11.0));
-        assert_eq!(idle.top, 1.0, "pulau di tengah bar setinggi 24");
+        assert_eq!(idle.top, 1.0, "island centered in a 24 high bar");
         let open = i.target(Mode::Open, false, BAR);
         assert_eq!(
             (open.width, open.height, open.radius, open.top),
@@ -760,10 +760,7 @@ mod tests {
             i.target(Mode::Idle, false, BAR).width + 16.0
         );
         assert!(quiet.width < i.target(Mode::Idle, false, BAR).width);
-        assert!(
-            quiet.top > 0.0,
-            "tersembunyi di tempat, tidak naik ke luar layar"
-        );
+        assert!(quiet.top > 0.0, "hidden in place, not moved off screen");
         for m in [
             Mode::Media,
             Mode::Volume,
@@ -796,7 +793,7 @@ mod tests {
         assert_eq!(
             hot.top + hot.height / 2.0,
             calm.top + calm.height / 2.0,
-            "tetap di tengah bar"
+            "stays centered in the bar"
         );
     }
 
@@ -812,8 +809,8 @@ mod tests {
             alpha: 1.0,
         };
         let o = s.resolve(0.0);
-        assert_eq!(o.ear, 10.0, "telinga <= W/4");
-        assert_eq!(o.bottom, 10.0, "bawah <= min(H - telinga, badan/2)");
+        assert_eq!(o.ear, 10.0, "ear <= W/4");
+        assert_eq!(o.bottom, 10.0, "bottom <= min(H - ear, body/2)");
         let pill = Shape {
             ear: 0.0,
             radius: 100.0,
@@ -899,15 +896,15 @@ mod tests {
         let (mut frames, mut overshoot) = (0, false);
         while m.step(16.0, (0.50, 0.64)) {
             let s = m.now();
-            assert!(s.top == 0.0, "celah di atas notch");
+            assert!(s.top == 0.0, "gap above the notch");
             let now = area(&s.outline(CX).0);
-            assert!((now - last).abs() < 6000.0, "lompatan");
+            assert!((now - last).abs() < 6000.0, "jump");
             overshoot |= s.width > open.width + 1.0;
             last = now;
             frames += 1;
             assert!(frames < 300);
         }
-        assert!(overshoot, "membuka harus memantul");
+        assert!(overshoot, "opening must bounce");
         assert_eq!(m.now(), open);
 
         // Interrupted midway: turns back without a jump.
@@ -939,10 +936,7 @@ mod tests {
             lo = lo.min(s.top);
             let top_y = bounds(&s.outline(CX).0).1;
             if s.top == 0.0 {
-                assert!(
-                    top_y.abs() < 1e-3,
-                    "tepi atas outline lepas dari y=0: {top_y}"
-                );
+                assert!(top_y.abs() < 1e-3, "outline top edge left y=0: {top_y}");
             }
             if !m.step(dt * 1000.0, params) {
                 break;
@@ -975,7 +969,7 @@ mod tests {
                 }
             }
         }
-        assert!(worst <= 0.0, "celah maksimum di atas notch: {worst} px");
+        assert!(worst <= 0.0, "maximum gap above the notch: {worst} px");
     }
 
     /// A floating island may bounce but never crosses the top of the screen.
@@ -988,14 +982,14 @@ mod tests {
                 (Mode::Open, false),
                 dt,
             );
-            assert!(lo >= 0.0, "island menembus layar: {lo}");
+            assert!(lo >= 0.0, "island goes past the screen: {lo}");
             let (_, lo) = sweep(
                 PillStyle::Island,
                 (Mode::Open, false),
                 (Mode::Idle, false),
                 dt,
             );
-            assert!(lo >= 0.0, "island menembus layar: {lo}");
+            assert!(lo >= 0.0, "island goes past the screen: {lo}");
         }
     }
 

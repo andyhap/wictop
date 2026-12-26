@@ -561,13 +561,13 @@ mod dismissed_tests {
         let only_two: HashSet<NoticeKey> = [k(2, 200)].into_iter().collect();
         for _ in 0..DISMISSED_PRUNE_AFTER - 1 {
             d.prune(&only_two);
-            assert!(d.contains(&k(1, 100)), "belum waktunya dibuang");
+            assert!(d.contains(&k(1, 100)), "not yet due for removal");
         }
         d.prune(&only_two);
         assert!(!d.contains(&k(1, 100)));
         assert!(
             d.contains(&k(2, 200)),
-            "yang masih ada di Windows tetap disaring"
+            "ones still in Windows stay filtered"
         );
         assert_eq!(d.len(), 1);
     }

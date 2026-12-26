@@ -1096,7 +1096,7 @@ impl Painter<'_> {
             let sink = path.Open()?;
             sink.SetFillMode(D2D1_FILL_MODE_WINDING);
             for figure in figures {
-                let (first, rest) = figure.split_first().expect("poligon kosong");
+                let (first, rest) = figure.split_first().expect("empty polygon");
                 sink.BeginFigure(point(cx + first.0, cy + first.1), D2D1_FIGURE_BEGIN_FILLED);
                 let rest: Vec<Vector2> = rest.iter().map(|p| point(cx + p.0, cy + p.1)).collect();
                 sink.AddLines(&rest);
@@ -1139,12 +1139,12 @@ mod logo_tests {
                     let px = v * scale;
                     assert!(
                         (px - px.round()).abs() < 1e-3,
-                        "tepi {v} bukan piksel di {scale}"
+                        "edge {v} is not on a pixel at {scale}"
                     );
                 }
             }
             let gap = (r[1].0 - (r[0].0 + r[0].2)) * scale;
-            assert!(gap >= 1.0 - 1e-3, "celah {gap} piksel di {scale}");
+            assert!(gap >= 1.0 - 1e-3, "gap of {gap} pixels at {scale}");
             assert!((r[0].2 - r[1].2).abs() < 1e-6 && (r[0].2 - r[3].2).abs() < 1e-6);
         }
     }
@@ -1354,10 +1354,10 @@ mod startup_tests {
         let fonts = Fonts::new(&config).expect("font");
         let v = view(true);
         let cases = [
-            (true, false, "Classic gelap"),
-            (false, false, "Classic terang"),
-            (true, true, "Clear gelap"),
-            (false, true, "Clear terang"),
+            (true, false, "Classic dark"),
+            (false, false, "Classic light"),
+            (true, true, "Clear dark"),
+            (false, true, "Clear light"),
         ];
         let (w, h) = (300u32, 28u32);
         crate::testutil::render_png("wictop-logo-left.png", w, h * 4, |dc| unsafe {
@@ -1502,7 +1502,7 @@ mod startup_tests {
                 let slots = slots_for(&fonts, &config, &v, w as f32);
                 assert!(
                     slots.iter().any(|s| s.item == Item::Search),
-                    "slot ikon AI ada"
+                    "AI icon slot exists"
                 );
                 let frame = Frame {
                     config: &config,
