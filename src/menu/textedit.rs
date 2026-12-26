@@ -1,18 +1,18 @@
-//! Model kolom teks satu baris (murni, diuji tanpa jendela): penyisipan, hapus, caret, seleksi,
-//! topeng, tempel. Isinya bisa password: dihapus dengan menimpa nol. Penyimpanan per-id ada di
-//! `FIELDS` (thread UI), dibaca pemilik panel lewat `text`/`take_text`.
+//! Single-line text field model (pure, tested without a window): insert, delete, caret, selection,
+//! masking, paste. The contents may be a password, so they are wiped by overwriting with zeros. Per-id
+//! storage is in `FIELDS` (UI thread), read by the panel owner through `text`/`take_text`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Karakter pengganti saat dimasking.
+/// Replacement character when masked.
 pub const MASK: char = '•';
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
     chars: Vec<char>,
     caret: usize,
-    /// Ujung lain seleksi; sama dengan `caret` bila tidak ada seleksi.
+    /// The other end of the selection; equals `caret` when there is no selection.
     anchor: usize,
     max_len: usize,
 }
@@ -36,7 +36,7 @@ impl TextEdit {
         self.caret
     }
 
-    /// Rentang seleksi (kosong bila tidak ada).
+    /// Selection range (empty when there is none).
     pub fn selection(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
@@ -54,7 +54,7 @@ impl TextEdit {
         self.chars[a..b].iter().collect()
     }
 
-    /// Teks yang digambar: asli, atau bullet bila `masked`.
+    /// Drawn text: as is, or bullets when `masked`.
     pub fn display(&self, masked: bool) -> String {
         if masked {
             self.chars.iter().map(|_| MASK).collect()
@@ -63,7 +63,7 @@ impl TextEdit {
         }
     }
 
-    /// Teks tampilan sampai indeks `i` (untuk mengukur posisi caret).
+    /// Display text up to index `i` (to measure the caret position).
     pub fn display_prefix(&self, i: usize, masked: bool) -> String {
         let i = i.min(self.chars.len());
         if masked {
@@ -87,8 +87,8 @@ impl TextEdit {
         true
     }
 
-    /// Sisipkan teks di caret (mengganti seleksi). Karakter kontrol dibuang; dibatasi `max_len`.
-    /// Mengembalikan true bila isi berubah.
+    /// Insert text at the caret (replacing the selection). Control characters are dropped; capped at
+    /// `max_len`. Returns true if the contents changed.
     pub fn insert(&mut self, s: &str) -> bool {
         let mut changed = self.delete_selection();
         for c in s.chars().filter(|c| !c.is_control()) {
@@ -103,7 +103,7 @@ impl TextEdit {
         changed
     }
 
-    /// Tempel: hanya baris pertama.
+    /// Paste: first line only.
     pub fn paste(&mut self, s: &str) -> bool {
         let line = s.split(['\r', '\n']).next().unwrap_or("");
         self.insert(line)
@@ -174,15 +174,15 @@ impl TextEdit {
         self.caret = self.chars.len();
     }
 
-    /// Klik/seret mouse: pindahkan caret (seleksi bila `extend`).
+    /// Mouse click/drag: move the caret (select when `extend`).
     pub fn set_caret(&mut self, i: usize, extend: bool) {
         self.move_to(i, extend);
     }
 
-    /// Timpa dengan nol lalu kosongkan.
+    /// Overwrite with zeros, then clear.
     pub fn wipe(&mut self) {
         for c in &mut self.chars {
-            // SAFETY: referensi valid.
+            // SAFETY: valid reference.
             unsafe { std::ptr::write_volatile(c, '\0') };
         }
         self.chars.clear();
@@ -197,7 +197,7 @@ impl Drop for TextEdit {
     }
 }
 
-/// Indeks caret terdekat untuk posisi `x` (relatif awal teks) memakai fungsi lebar prefiks.
+/// Caret index nearest to position `x` (relative to the text start) using the prefix width function.
 pub fn caret_at(len: usize, x: f32, width_of_prefix: impl Fn(usize) -> f32) -> usize {
     let mut best = (0usize, f32::MAX);
     for i in 0..=len {
@@ -209,7 +209,7 @@ pub fn caret_at(len: usize, x: f32, width_of_prefix: impl Fn(usize) -> f32) -> u
     best.0
 }
 
-/// Kedip caret: periode 1060 ms, menyala di paruh pertama; reset (menyala) tepat setelah masukan.
+/// Caret blink: 1060 ms period, on for the first half; resets (on) right after input.
 pub fn caret_on(now_ms: f64, last_input_ms: f64) -> bool {
     let t = (now_ms - last_input_ms).max(0.0) % 1060.0;
     t < 530.0
@@ -219,17 +219,17 @@ thread_local! {
     static FIELDS: RefCell<HashMap<u32, TextEdit>> = RefCell::new(HashMap::new());
 }
 
-/// Akses kolom `id` (dibuat bila belum ada; batas 256 karakter).
+/// Access field `id` (created if missing; 256 character limit).
 pub fn with<R>(id: u32, f: impl FnOnce(&mut TextEdit) -> R) -> R {
     FIELDS.with_borrow_mut(|m| f(m.entry(id).or_insert_with(|| TextEdit::new(256))))
 }
 
-/// Salinan teks (pemanggil wajib menimpanya dengan `wifi_model::zeroize` setelah dipakai).
+/// Copy of the text (the caller must wipe it with `wifi_model::zeroize` after use).
 pub fn text(id: u32) -> String {
     with(id, |t| t.text())
 }
 
-/// Hapus dan timpa satu kolom.
+/// Delete and wipe one field.
 pub fn clear(id: u32) {
     FIELDS.with_borrow_mut(|m| {
         if let Some(mut t) = m.remove(&id) {
@@ -238,7 +238,7 @@ pub fn clear(id: u32) {
     });
 }
 
-/// Hapus dan timpa semua kolom (panel ditutup).
+/// Delete and wipe all fields (panel closed).
 pub fn clear_all() {
     FIELDS.with_borrow_mut(|m| {
         for t in m.values_mut() {
@@ -353,7 +353,7 @@ mod tests {
 
     #[test]
     fn caret_hit_and_blink() {
-        // Tiap karakter lebar 10: klik di x=14 -> setelah karakter ke-1.
+        // Each character is 10 wide: a click at x=14 lands after character 1.
         assert_eq!(caret_at(4, 14.0, |i| i as f32 * 10.0), 1);
         assert_eq!(caret_at(4, 99.0, |i| i as f32 * 10.0), 4);
         assert_eq!(caret_at(4, -5.0, |i| i as f32 * 10.0), 0);

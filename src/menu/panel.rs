@@ -1,9 +1,9 @@
-//! Jendela panel status (Baterai, Suara, dan panel berikutnya) di atas mesin blur `menu::host`.
+//! Status panel window (Battery, Sound, and later panels) on top of the `menu::host` blur engine.
 //!
-//! Menutup otomatis saat kehilangan fokus (klik di luar, Alt+Tab, tombol Windows), tekan Esc,
-//! atau klik ulang di bar (dengan penjaga 300 ms agar klik ulang tidak langsung membuka lagi).
-//! Tidak ada timer saat tertutup; timer segarkan (opsional, mis. 1 dtk untuk Baterai) hanya hidup
-//! selama panel terbuka.
+//! Closes automatically on focus loss (click outside, Alt+Tab, Windows key), on Esc, or on a second
+//! click on the bar (with a 300 ms guard so that click does not reopen it at once).
+//! No timers while closed; the refresh timer (optional, e.g. 1 s for Battery) lives only while the panel
+//! is open.
 
 use std::cell::{OnceCell, RefCell};
 use std::time::{Duration, Instant};
@@ -33,7 +33,7 @@ use crate::motion::Motion;
 use crate::render::Gpu;
 use crate::theme::PanelLook;
 
-/// Panel tertutup. wparam = tag panel.
+/// Panel closed. wparam = panel tag.
 pub const WM_PANEL_DONE: u32 = WM_APP + 45;
 
 const CLASS: PCWSTR = w!("WictopPanel");
@@ -43,54 +43,54 @@ const TIMER_REFRESH: usize = 1;
 const TIMER_GHOST: usize = 2;
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
 
-/// Kejadian interaksi dari dalam panel.
+/// Interaction event from inside the panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     Click(u32),
-    /// Klik kanan pada baris yang bisa diklik (mis. aplikasi tray: menu konteks aslinya).
+    /// Right click on a clickable row (e.g. a tray app: its native context menu).
     RightClick(u32),
     Toggle(u32),
     Slide(u32, f32),
     WheelSlider(u32, i32, bool),
     Refresh,
-    /// Isi kolom teks berubah (id kolom).
+    /// Text field contents changed (field id).
     Changed(u32),
-    /// Enter pada kolom teks (id kolom).
+    /// Enter in a text field (field id).
     Submit(u32),
-    /// Esc saat ada kolom teks: batalkan mode input (bukan tutup panel).
+    /// Esc while a text field exists: cancel input mode (not close the panel).
     Cancel,
 }
 
-/// Tanggapan pemilik terhadap kejadian panel.
+/// Owner's response to a panel event.
 pub enum Outcome {
     Keep,
     Update(PanelSpec),
     Close,
 }
 
-/// Callback kejadian panel.
+/// Panel event callback.
 pub type Handler = Box<dyn FnMut(Event) -> Outcome>;
 
 pub struct Request {
     pub owner: HWND,
     pub tag: usize,
-    /// Sudut kiri atas kartu (piksel layar): tepi kiri item, tepi bawah bar + 1 pt.
+    /// Top-left corner of the card (screen pixels): left edge of the item, bottom of the bar + 1 pt.
     pub x: i32,
     pub y: i32,
     pub look: PanelLook,
     pub font: String,
     pub font_size: f32,
     pub spec: PanelSpec,
-    /// Radius minimum gaya tampilan (`min_radius`); berlaku untuk spec awal DAN setiap pembaruan.
+    /// Minimum radius of the look (`min_radius`); applies to the initial spec AND every update.
     pub min_radius: f32,
-    /// Interval segarkan saat terbuka (ms); None = tanpa timer.
+    /// Refresh interval while open (ms); None = no timer.
     pub refresh_ms: Option<u32>,
     pub on_event: Handler,
 }
 
 struct Session {
     owner: HWND,
-    /// Jendela depan sebelum panel dibuka; fokus dikembalikan ke sana saat panel ditutup.
+    /// Foreground window before the panel opened; focus returns there when it closes.
     previous: HWND,
     tag: usize,
     hwnd: HWND,
@@ -115,36 +115,36 @@ struct Session {
     drag: Option<(u32, f32, f32)>,
     tracking: bool,
     shadow_dirty: bool,
-    /// Halaman terakhir digambar sebagai modul kaca terpisah.
+    /// The last page painted was separate glass modules.
     floating: bool,
     refresh_ms: Option<u32>,
     on_event: Box<dyn FnMut(Event) -> Outcome>,
-    /// Posisi mouse terakhir (koordinat kartu); None = di luar. Dipakai menghitung ulang hover saat isi berubah.
+    /// Last mouse position (card coordinates); None = outside. Used to recompute hover when content changes.
     mouse: Option<(f32, f32)>,
-    /// Kolom teks yang memegang fokus keyboard.
+    /// Text field holding keyboard focus.
     focus: Option<u32>,
-    /// Waktu masukan terakhir (ms jam frame): caret menyala tepat setelah mengetik.
+    /// Time of the last input (frame-clock ms): the caret is lit right after typing.
     last_input: f64,
-    /// Fase kedip caret yang terakhir digambar.
+    /// Last painted caret blink phase.
     caret_phase: bool,
-    /// Setengah depan pasangan surrogate dari WM_CHAR.
+    /// High half of a surrogate pair from WM_CHAR.
     high: Option<u16>,
-    /// Seret mouse memilih teks pada kolom ini.
+    /// Mouse drag is selecting text in this field.
     field_drag: Option<u32>,
     anim: Option<Anim>,
     press: Option<Pressing>,
-    /// Berlangganan jam frame (hanya selama ada animasi).
+    /// Subscribed to the frame clock (only while animating).
     framing: bool,
     last_ms: f64,
-    /// Tinggi kartu yang terlihat sedang berubah mulus (jendela tidak di-resize per frame).
+    /// The visible card height is changing smoothly (the window is not resized per frame).
     card_anim: Option<CardAnim>,
-    /// Kapan kolom teks mendapat fokus (cincin fokus memudar masuk).
+    /// When the text field gained focus (the focus ring fades in).
     focus_since: f64,
-    /// Tombol utama yang sedang memudar aktif/nonaktif.
+    /// Primary button fading between enabled and disabled.
     btn: Option<BtnFade>,
 }
 
-/// Pudar aktif/nonaktif tombol utama (ButtonPair): dari `from` ke `to` sejak `since`.
+/// Primary button (ButtonPair) enable/disable fade: from `from` to `to` starting at `since`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BtnFade {
     ok_id: u32,
@@ -163,7 +163,7 @@ impl BtnFade {
     }
 }
 
-/// Tombol utama pertama pada spec: (ok_id, aktif).
+/// First primary button in the spec: (ok_id, enabled).
 fn main_button(spec: &PanelSpec) -> Option<(u32, bool)> {
     spec.widgets.iter().find_map(|w| match w {
         widgets::Widget::ButtonPair {
@@ -173,20 +173,20 @@ fn main_button(spec: &PanelSpec) -> Option<(u32, bool)> {
     })
 }
 
-/// Isi spec baru dianimasikan hanya bila animasi sistem menyala dan kedua spec ikut animasi
-/// (reduce motion = langsung ke keadaan akhir).
+/// New spec content is animated only if system animations are on and both specs take part
+/// (reduce motion = straight to the end state).
 pub(crate) fn should_animate(motion: bool, old: &PanelSpec, new: &PanelSpec) -> bool {
     motion && widgets::animates_content(old) && widgets::animates_content(new)
 }
 
-/// Perubahan tinggi kartu yang terlihat: dari `from` ke `to` (piksel) sejak `start`. Jendela
-/// hanya di-resize dua kali: ke tinggi terbesar di awal (bila perlu) dan ke `target` di akhir.
+/// Change of the visible card height: from `from` to `to` (pixels) since `start`. The window is resized
+/// only twice: to the largest height at the start (if needed) and to `target` at the end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CardAnim {
     from: f32,
     to: f32,
     start: f64,
-    /// Kartu akhir (koordinat layar) yang dipasang pada jendela setelah selesai.
+    /// Final card (screen coordinates) applied to the window when done.
     target: Rect,
 }
 
@@ -200,12 +200,12 @@ impl CardAnim {
     }
 }
 
-/// Keputusan perubahan tinggi kartu.
+/// What to do about a card height change.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum CardMove {
-    /// Langsung ke ukuran akhir (reduce motion, tinggi sama, atau posisi atas berubah).
+    /// Jump to the final size (reduce motion, same height, or the top position changed).
     Immediate,
-    /// Animasikan dari `from` ke `to`; `grow_window` = jendela perlu diperbesar dulu (sekali).
+    /// Animate from `from` to `to`; `grow_window` = the window must be enlarged first (once).
     Animate {
         from: f32,
         to: f32,
@@ -213,8 +213,8 @@ pub(crate) enum CardMove {
     },
 }
 
-/// `window_h` = tinggi kartu pada jendela sekarang, `shown_h` = tinggi yang sedang terlihat
-/// (interupsi mulai dari sini), `new_h` = tinggi akhir; semuanya piksel.
+/// `window_h` = card height the window has now, `shown_h` = height currently visible (an interruption
+/// starts from here), `new_h` = final height; all in pixels.
 pub(crate) fn plan_card(
     motion: bool,
     same_top: bool,
@@ -232,19 +232,19 @@ pub(crate) fn plan_card(
     }
 }
 
-/// Setelah animasi: jendela hanya perlu diubah bila ukurannya berbeda dari kartu akhir.
+/// After the animation the window only needs a change if its size differs from the final card.
 pub(crate) fn needs_final_resize(window_h: i32, target_h: i32) -> bool {
     window_h != target_h
 }
 
-/// Selama perubahan tinggi, area jendela di bawah kartu yang terlihat tidak menangkap klik.
+/// While the height changes, window area below the visible card does not capture clicks.
 pub(crate) fn outside_card(card: Rect, shown_h: f32, x: i32, y: i32) -> bool {
     x < card.left || x >= card.right || y < card.top || (y as f32) >= card.top as f32 + shown_h
 }
 
-/// Rencana animasi isi saat spec berganti: pergantian layar (isi lama keluar, baru masuk) atau
-/// transisi baris menurut kunci identitas; ditambah getar bila penghitung getar naik. Murni
-/// (tanpa Win32) agar bisa diuji dan dirender sebagai filmstrip.
+/// Content animation plan for a spec change: screen change (old leaves, new enters) or row transition
+/// by identity key, plus a shake if the shake counter went up. Pure (no Win32) so it can be tested and
+/// rendered as a filmstrip.
 pub(crate) fn plan_content(
     old: &PanelSpec,
     old_rows: &[(f32, f32)],
@@ -306,20 +306,20 @@ struct Ghost {
     _host: Host,
 }
 
-/// Animasi isi yang sedang berjalan (jam: `frame::now_ms`).
+/// Content animation in progress (clock: `frame::now_ms`).
 struct Anim {
     start: f64,
-    /// Sejajar dengan `spec.widgets`.
+    /// Parallel to `spec.widgets`.
     rows: Vec<RowAnim>,
-    /// Sel kisi Pusat Kontrol (`widgets::GRID_SLOTS`); kosong bila bukan panel berurutan.
+    /// Control Center grid cells (`widgets::GRID_SLOTS`); empty unless this is a sequenced panel.
     cells: Vec<RowAnim>,
-    /// Baris yang keluar: jadwal, widget lama, dan posisi lamanya di kartu.
+    /// Leaving rows: schedule, old widget, and its old position on the card.
     leaving: Vec<(LeaveAnim, widgets::Widget, (f32, f32))>,
-    /// Lama total (ms sejak `start`).
+    /// Total duration (ms since `start`).
     end: f64,
 }
 
-/// Baris yang sedang ditekan, untuk umpan balik tekan.
+/// Row being pressed, for press feedback.
 #[derive(Clone, Copy)]
 struct Pressing {
     row: usize,
@@ -337,7 +337,7 @@ thread_local! {
 fn drop_ghosts() {
     let list = GHOSTS.with_borrow_mut(std::mem::take);
     for g in list {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = KillTimer(Some(g.hwnd), TIMER_GHOST);
             drop(g._host);
@@ -350,7 +350,7 @@ fn register() {
     thread_local! { static DONE: OnceCell<()> = const { OnceCell::new() }; }
     DONE.with(|d| {
         d.get_or_init(|| {
-            // SAFETY: pendaftaran kelas jendela biasa.
+            // SAFETY: ordinary window class registration.
             unsafe {
                 let Ok(module) = GetModuleHandleW(None) else {
                     return;
@@ -370,7 +370,7 @@ fn register() {
 
 pub fn open(gpu: &Gpu, req: Request) -> bool {
     register();
-    // Tutup panel lama dan sisa animasi tutup sebelumnya secara instan.
+    // Instantly close the old panel and any leftover close animation.
     drop_ghosts();
     let old = SESSION.with_borrow_mut(|slot| slot.take());
     if let Some(s) = old {
@@ -409,19 +409,19 @@ pub fn open_tag() -> Option<usize> {
     })
 }
 
-/// True kalau panel dengan `tag` ini baru saja ditutup (< 300 ms lalu).
+/// True if the panel with this `tag` was just closed (< 300 ms ago).
 pub fn recently_closed(tag: usize) -> bool {
     LAST_CLOSED
         .with_borrow(|last| last.is_some_and(|(t, at)| t == tag && at.elapsed() < REOPEN_GUARD))
 }
 
-/// Perbarui isi panel yang sedang terbuka (mis. dari WM_VOLUME / WM_POWERBROADCAST).
-/// Radius kartu yang dipakai panel: spec boleh meminta lebih kecil dari minimum gaya, tidak boleh dipakai.
+/// Update the open panel's content (e.g. from WM_VOLUME / WM_POWERBROADCAST).
+/// Card radius used by the panel: a spec asking for less than the look's minimum is raised to it.
 pub fn effective_radius(requested: f32, min_radius: f32) -> f32 {
     requested.max(min_radius)
 }
 
-/// Radius minimum kartu panel per gaya tampilan.
+/// Minimum panel card radius per look.
 pub fn min_radius(look: crate::config::LookStyle) -> f32 {
     use crate::config::LookStyle;
     match look {
@@ -441,12 +441,12 @@ pub fn update(spec: PanelSpec) {
     });
 }
 
-/// Naikkan panel ke atas bar dan pill.
+/// Raise the panel above the bar and pill.
 pub fn raise() {
     SESSION.with(|slot| {
         if let Ok(slot) = slot.try_borrow() {
             if let Some(s) = slot.as_ref() {
-                // SAFETY: jendela milik kita.
+                // SAFETY: our own window.
                 unsafe {
                     let _ = SetWindowPos(
                         s.hwnd,
@@ -472,7 +472,7 @@ fn finish(s: Session, animate: bool) {
 }
 
 impl Session {
-    /// Gerak buka/tutup: Pusat Kontrol Clear/Frosted punya kurvanya sendiri.
+    /// Open/close motion: Clear/Frosted Control Center has its own curve.
     fn motion(&self) -> Motion {
         if self.look.floating {
             Motion::control_center()
@@ -503,7 +503,7 @@ impl Session {
             card.width() + 2 * m,
             card.height() + 2 * m,
         );
-        // SAFETY: kelas sudah terdaftar; jendela popup tanpa pointer data.
+        // SAFETY: the class is registered; popup window with no data pointer.
         let hwnd = unsafe {
             let module = GetModuleHandleW(None).ok()?;
             CreateWindowExW(
@@ -525,7 +525,7 @@ impl Session {
         let host = with_composer(gpu, |c| Host::new(c, gpu, hwnd, r.look.glass).ok());
         let mut s = Self {
             owner: r.owner,
-            // SAFETY: tanpa prasyarat; dibaca sebelum panel mengambil fokus.
+            // SAFETY: no preconditions; read before the panel takes focus.
             previous: unsafe { GetForegroundWindow() },
             tag: r.tag,
             hwnd,
@@ -600,7 +600,7 @@ impl Session {
                 }
             });
         }
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_SHOWWINDOW);
             if let Some(ms) = s.refresh_ms {
@@ -628,13 +628,13 @@ impl Session {
         )
     }
 
-    /// Tinggi kartu yang terlihat (piksel): berinterpolasi selama `card_anim`.
+    /// Visible card height (pixels): interpolated during `card_anim`.
     fn shown_px(&self, now: f64) -> f32 {
         self.card_anim
             .map_or(self.card.height() as f32, |a| a.height(now))
     }
 
-    /// Hit-test: selama tinggi berubah, area jendela di luar kartu yang terlihat tembus klik.
+    /// Hit test: while the height changes, window area outside the visible card is click-through.
     fn click_through(&self, x: i32, y: i32) -> bool {
         self.card_anim
             .is_some_and(|a| outside_card(self.card, a.height(frame::now_ms()), x, y))
@@ -692,8 +692,8 @@ impl Session {
             id: p.id,
             amount: p.amount,
         });
-        // Kaca melayang tidak punya wadah: selama tinggi berubah isi digambar di seluruh jendela
-        // (baris yang keluar tidak terpotong); wadah biasa mengikuti tinggi yang terlihat.
+        // Floating glass has no container: while the height changes, paint across the whole window (leaving
+        // rows are not clipped); an ordinary container follows the visible height.
         let draw_view = if self.card_anim.is_some() && widgets::floats(&self.spec, &self.look) {
             self.card.height() as f32 / self.scale
         } else {
@@ -724,7 +724,7 @@ impl Session {
         let size = (self.layout.width, draw_view);
         let margin = self.margin;
         let radius = self.spec.radius;
-        // Modul kaca terpisah: tanpa bayangan wadah.
+        // Separate glass modules: no container shadow.
         let floating = widgets::floats(&self.spec, &self.look);
         if floating != self.floating {
             self.floating = floating;
@@ -751,7 +751,7 @@ impl Session {
         }
     }
 
-    /// Ubah ukuran jendela dan kartu ke `new_card` (sekali, ke ukuran akhir).
+    /// Resize the window and card to `new_card` (once, to the final size).
     fn resize_to(&mut self, new_card: Rect) {
         self.card_anim = None;
         let resized = new_card != self.card;
@@ -759,7 +759,7 @@ impl Session {
         self.view = self.card.height() as f32 / self.scale;
         if resized {
             let (wx, wy, ww, wh) = self.window_rect();
-            // SAFETY: jendela milik kita.
+            // SAFETY: our own window.
             unsafe {
                 let _ = SetWindowPos(
                     self.hwnd,
@@ -775,14 +775,14 @@ impl Session {
         }
     }
 
-    /// Ubah jendela (SetWindowPos) ke `card` tanpa menyentuh tinggi yang terlihat.
+    /// Move/resize the window (SetWindowPos) to `card` without touching the visible height.
     fn resize_window(&mut self, card: Rect) {
         if card == self.card {
             return;
         }
         self.card = card;
         let (wx, wy, ww, wh) = self.window_rect();
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -797,16 +797,16 @@ impl Session {
         self.arrange();
     }
 
-    /// Tinggi logis yang terlihat untuk hover/gulir/gambar mengikuti `card_anim`.
+    /// The visible logical height for hover, scroll, and paint follows `card_anim`.
     fn sync_view(&mut self, now: f64) {
         self.view = self.shown_px(now) / self.scale;
     }
 
     fn apply_spec(&mut self, mut spec: PanelSpec) {
-        // Pembaruan dari pemilik panel tidak membawa radius minimum gaya; tanpa ini sudut kartu
-        // dan wilayah blur berganti radius pada pembaruan pertama.
+        // Owner updates do not carry the look's minimum radius; without this the card corners and blur region
+        // would change radius on the first update.
         spec.radius = effective_radius(spec.radius, self.min_radius);
-        // Panel bernomor layar: refresh berkala yang tidak mengubah apa pun tidak perlu menggambar.
+        // Screen-numbered panel: a periodic refresh that changes nothing need not repaint.
         if spec.anim.screen.is_some() && spec == self.spec {
             return;
         }
@@ -832,7 +832,7 @@ impl Session {
         if radius_changed {
             self.arrange();
         }
-        // Transisi isi: pergantian layar, baris bergeser/masuk/keluar, getar.
+        // Content transition: screen change, rows moving/entering/leaving, shake.
         let mut planned = false;
         let mut screen_change = false;
         if let (Some(old_widgets), Some(old_spec)) = (old_widgets, old_spec) {
@@ -859,7 +859,7 @@ impl Session {
         if !planned && keep_anim_len != Some(self.spec.widgets.len()) {
             self.anim = None;
         }
-        // Tombol utama aktif/nonaktif memudar (bukan melompat).
+        // Primary button enabled state fades (no jump).
         if motion && !screen_change {
             let now = frame::now_ms();
             if let (Some((id0, _)), Some((id1, en1))) = (old_button, main_button(&self.spec)) {
@@ -884,12 +884,12 @@ impl Session {
         } else {
             self.btn = None;
         }
-        // Panel mengecil: jendela baru diperkecil setelah baris selesai bergeser (kaca melayang tidak
-        // punya wadah, jadi tinggi lama tidak terlihat); panel bernomor layar juga menunggu agar isi
-        // lama yang memudar tidak terpotong; selain itu langsung ke ukuran akhir.
+        // Shrinking panel: the window shrinks only after rows finish moving (floating glass has no container,
+        // so the old height is invisible); a screen-numbered panel also waits so fading old content is not
+        // clipped; otherwise go straight to the final size.
         let now = frame::now_ms();
         if self.card_anim.is_some_and(|a| a.target == new_card) {
-            // Tinggi akhir tidak berubah: animasi berjalan diteruskan.
+            // Final height unchanged: keep the running animation.
         } else {
             let shown = self.shown_px(now);
             let same_top = new_card.top == self.card.top && new_card.left == self.card.left;
@@ -907,8 +907,8 @@ impl Session {
                     grow_window,
                 } => {
                     if grow_window {
-                        // Satu-satunya pembesaran jendela: ke tinggi akhir; kartu yang terlihat
-                        // tetap `from` lalu tumbuh di dalamnya.
+                        // The only window enlargement: to the final height; the visible card stays at
+                        // `from` and grows inside it.
                         let big = Rect {
                             bottom: new_card.bottom,
                             ..self.card
@@ -939,13 +939,13 @@ impl Session {
         self.paint();
     }
 
-    /// Fokus kolom teks mengikuti spec; spinner/caret butuh frame clock.
+    /// Text field focus follows the spec; spinner and caret need the frame clock.
     fn sync_live(&mut self) {
         let fields = widgets::fields(&self.spec);
         if self.focus.is_none_or(|f| !fields.contains(&f)) {
             self.focus = fields.first().copied();
             self.last_input = frame::now_ms();
-            // Cincin fokus memudar masuk; tanpa animasi sistem langsung penuh.
+            // The focus ring fades in; without system animations it is full at once.
             self.focus_since = if !crate::motion::reduced() {
                 frame::now_ms()
             } else {
@@ -965,7 +965,7 @@ impl Session {
         }
     }
 
-    /// Satu langkah jam frame: gerakkan umpan balik tekan dan animasi isi, gambar, berhenti bila selesai.
+    /// One frame-clock step: advance press feedback and content animation, paint, stop when done.
     fn tick(&mut self) -> bool {
         let now = frame::now_ms();
         let dt = (now - self.last_ms).clamp(0.0, 50.0);
@@ -990,7 +990,7 @@ impl Session {
         }
         if let Some(a) = self.card_anim {
             if a.done(now) {
-                // Akhir: jendela diperkecil sekali ke kartu akhir (bila memang lebih besar).
+                // End: shrink the window once to the final card (if it is in fact larger).
                 let target = a.target;
                 self.card_anim = None;
                 if needs_final_resize(self.card.height(), target.height()) {
@@ -1027,7 +1027,7 @@ impl Session {
         false
     }
 
-    /// Hover (baris dan id) di titik kartu `(cx, cy)`.
+    /// Hover (row and id) at card point `(cx, cy)`.
     fn hover_at(&self, cx: f32, cy: f32) -> (Option<usize>, Option<u32>) {
         if cx < 0.0 || cx > self.layout.width || cy < 0.0 || cy > self.view {
             return (None, None);
@@ -1041,14 +1041,14 @@ impl Session {
             );
         let row = widgets::row_at(&self.layout, cy, self.offset)
             .filter(|&i| self.spec.widgets[i].hoverable())
-            // Kapsul Clear hanya menyala bila kursor di dalam kapsul.
+            // The Clear capsule only lights when the cursor is inside it.
             .filter(|&i| {
                 !matches!(self.spec.widgets[i], widgets::Widget::NcClear { .. }) || hid.is_some()
             });
         (row, hid)
     }
 
-    /// Hitung ulang hover dari posisi mouse terakhir (isi bisa berpindah di bawah kursor yang diam).
+    /// Recompute hover from the last mouse position (content may move under a still cursor).
     fn refresh_hover(&mut self) {
         let (row, id) = match self.mouse {
             Some((cx, cy)) => self.hover_at(cx, cy),
@@ -1069,7 +1069,7 @@ impl Session {
             Outcome::Keep => false,
             Outcome::Update(mut spec) => {
                 spec.radius = effective_radius(spec.radius, self.min_radius);
-                // Refresh berkala tanpa perubahan isi: tidak perlu menggambar ulang.
+                // Periodic refresh with unchanged content: no repaint needed.
                 if matches!(ev, Event::Refresh) && !anim::needs_repaint(&self.spec, &spec) {
                     return false;
                 }
@@ -1100,7 +1100,7 @@ impl Session {
                 hwndTrack: self.hwnd,
                 dwHoverTime: 0,
             };
-            // SAFETY: struct lokal valid.
+            // SAFETY: valid local struct.
             unsafe {
                 let _ = TrackMouseEvent(&mut tme);
             }
@@ -1119,7 +1119,7 @@ impl Session {
     fn button_down(&mut self, lparam: LPARAM) -> bool {
         let (cx, cy) = self.card_point(lparam);
         if cx < 0.0 || cx > self.layout.width || cy < 0.0 || cy > self.view {
-            // Klik di area bayangan di luar kartu -> tutup panel.
+            // A click in the shadow area outside the card closes the panel.
             return true;
         }
         let Some((_, hit)) = widgets::hit(&self.spec, &self.layout, cx, cy, self.offset) else {
@@ -1127,7 +1127,7 @@ impl Session {
         };
         if let Hit::Click(id) = hit {
             if widgets::fields(&self.spec).contains(&id) {
-                // Klik di kolom teks: fokus dan posisi caret (tanpa mengirim Click ke pemilik).
+                // Click in a text field: focus and place the caret (no Click sent to the owner).
                 let (ox, _) = widgets::field_text_origin(&self.spec);
                 let masked = self.masked(id);
                 let idx = widgets::field_caret_at(id, masked, cx - ox, &self.fonts);
@@ -1136,7 +1136,7 @@ impl Session {
                 self.focus = Some(id);
                 self.field_drag = Some(id);
                 self.last_input = frame::now_ms();
-                // SAFETY: jendela milik kita.
+                // SAFETY: our own window.
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -1151,7 +1151,7 @@ impl Session {
                 track_right,
             } => {
                 self.drag = Some((id, track_left, track_right));
-                // SAFETY: jendela milik kita.
+                // SAFETY: our own window.
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -1187,7 +1187,7 @@ impl Session {
 
     fn button_up(&mut self, lparam: LPARAM) -> bool {
         if self.drag.take().is_some() {
-            // SAFETY: capture milik kita.
+            // SAFETY: our own capture.
             unsafe {
                 if GetCapture() == self.hwnd {
                     let _ = ReleaseCapture();
@@ -1196,7 +1196,7 @@ impl Session {
             return false;
         }
         if self.field_drag.take().is_some() {
-            // SAFETY: capture milik kita.
+            // SAFETY: our own capture.
             unsafe {
                 if GetCapture() == self.hwnd {
                     let _ = ReleaseCapture();
@@ -1247,7 +1247,7 @@ impl Session {
             x: (lparam.0 & 0xFFFF) as i16 as i32,
             y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
         };
-        // SAFETY: hwnd milik kita.
+        // SAFETY: our own hwnd.
         if !unsafe { ScreenToClient(self.hwnd, &mut p) }.as_bool() {
             return false;
         }
@@ -1261,7 +1261,7 @@ impl Session {
         if let Some((_, Hit::Slider { id, .. })) =
             widgets::hit(&self.spec, &self.layout, cx, cy, self.offset)
         {
-            // SAFETY: tanpa prasyarat.
+            // SAFETY: no preconditions.
             let fine = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             return self.emit(Event::WheelSlider(id, notches, fine));
         }
@@ -1276,7 +1276,7 @@ impl Session {
         false
     }
 
-    /// Tanda isi kolom berubah: ke pemilik, lalu gambar ulang.
+    /// A field changed: notify the owner, then repaint.
     fn field_changed(&mut self, id: u32) -> bool {
         self.last_input = frame::now_ms();
         let close = self.emit(Event::Changed(id));
@@ -1291,7 +1291,7 @@ impl Session {
     }
 
     fn key(&mut self, vk: u16) -> bool {
-        // SAFETY: tanpa prasyarat.
+        // SAFETY: no preconditions.
         let (ctrl, shift) = unsafe {
             (
                 GetKeyState(VK_CONTROL.0 as i32) < 0,
@@ -1300,7 +1300,7 @@ impl Session {
         };
         let key = VIRTUAL_KEY(vk);
         if let Some(f) = self.focus {
-            // 0 = tak ada, 1 = hanya caret/seleksi bergerak, 2 = isi berubah.
+            // 0 = nothing, 1 = only the caret/selection moved, 2 = content changed.
             let effect = match key {
                 VK_ESCAPE => return self.emit(Event::Cancel),
                 VK_RETURN => return self.emit(Event::Submit(f)),
@@ -1350,7 +1350,7 @@ impl Session {
                     None => 0,
                 },
                 VIRTUAL_KEY(0x43) | VIRTUAL_KEY(0x58) if ctrl => {
-                    // Salin/potong hanya bila tidak dimasking.
+                    // Copy/cut only when not masked.
                     let mut e = 0;
                     if !self.masked(f) {
                         let sel = textedit::with(f, |t| t.selected_text());
@@ -1384,7 +1384,7 @@ impl Session {
             _ => None,
         };
         if let Some(dir) = dir {
-            // Pemilih (daftar kontrol): panah memindahkan sorotan; sama dengan hover mouse.
+            // Picker (control list): arrows move the highlight, same as mouse hover.
             let items = widgets::nav_items(&self.spec);
             let cur = self
                 .hover_id
@@ -1422,7 +1422,7 @@ impl Session {
         }
     }
 
-    /// WM_CHAR: sisipkan karakter ke kolom berfokus (surrogate digabung; IME datang lewat sini).
+    /// WM_CHAR: insert a character into the focused field (surrogates joined; IME arrives here).
     fn on_char(&mut self, unit: u16) -> bool {
         let Some(f) = self.focus else {
             return false;
@@ -1455,7 +1455,7 @@ impl Session {
 
     fn destroy(mut self, animate: bool) {
         let hwnd = self.hwnd;
-        // SAFETY: jendela dan timer milik kita.
+        // SAFETY: our own window and timer.
         unsafe {
             let _ = KillTimer(Some(hwnd), TIMER_REFRESH);
             frame::stop(hwnd);
@@ -1463,7 +1463,7 @@ impl Session {
             if GetCapture() == hwnd {
                 let _ = ReleaseCapture();
             }
-            // Kembalikan fokus segera supaya interaksi pengguna tidak tertunda oleh animasi tutup.
+            // Return focus right away so user input is not delayed by the close animation.
             if GetForegroundWindow() == hwnd && IsWindow(Some(self.previous)).as_bool() {
                 let _ = SetForegroundWindow(self.previous);
             }
@@ -1475,8 +1475,8 @@ impl Session {
                 let motion = self.motion();
                 let started = with_composer(&self.gpu, |c| host.close_anim(c, anchor, &motion));
                 if started {
-                    // Jadikan jendela tembus klik selama animasi tutup berlangsung.
-                    // SAFETY: jendela milik kita.
+                    // Make the window click-through while the close animation runs.
+                    // SAFETY: our own window.
                     unsafe {
                         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
                         SetWindowLongW(
@@ -1493,20 +1493,20 @@ impl Session {
             }
         }
         drop(self.host);
-        // SAFETY: jendela milik kita, di thread ini.
+        // SAFETY: our own window, on this thread.
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
     }
 }
 
-/// Teks clipboard (CF_UNICODETEXT) atau None.
+/// Clipboard text (CF_UNICODETEXT) or None.
 pub(crate) fn read_clipboard_text() -> Option<String> {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
-    // SAFETY: clipboard dibuka dan ditutup di sini; memori global dikunci selama dibaca.
+    // SAFETY: the clipboard is opened and closed here; global memory is locked while read.
     unsafe {
         OpenClipboard(None).ok()?;
         let result = (|| {
@@ -1528,7 +1528,7 @@ pub(crate) fn read_clipboard_text() -> Option<String> {
     }
 }
 
-/// Salin teks ke clipboard (CF_UNICODETEXT).
+/// Copy text to the clipboard (CF_UNICODETEXT).
 fn write_clipboard_text(owner: HWND, text: &str) {
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
@@ -1537,7 +1537,7 @@ fn write_clipboard_text(owner: HWND, text: &str) {
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
     const CF_UNICODETEXT: u32 = 13;
     let wide: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: memori global diserahkan ke clipboard bila berhasil; dibebaskan sistem.
+    // SAFETY: global memory is handed to the clipboard on success; the system frees it.
     unsafe {
         if OpenClipboard(Some(owner)).is_err() {
             return;
@@ -1574,7 +1574,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         return LRESULT(0);
     }
     if msg == WM_NCHITTEST {
-        // Selama tinggi kartu berubah, bagian jendela di luar kartu yang terlihat tembus klik.
+        // While the card height changes, window area outside the visible card is click-through.
         let through = SESSION.with(|slot| {
             slot.try_borrow().ok().is_some_and(|slot| {
                 slot.as_ref().is_some_and(|s| {
@@ -1591,7 +1591,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
     }
     if msg == frame::message() {
-        // Sebelum borrow: frame berikutnya boleh dikirim walau pesan ini tidak tertangani.
+        // Before the borrow: the next frame may be posted even if this message is not handled.
         frame::ack(hwnd);
     }
     let handled = SESSION.with(|slot| {
@@ -1658,7 +1658,7 @@ mod anim_tests {
         assert!(screen);
         assert_eq!(t.leaving.len(), list.widgets.len());
         assert_eq!(t.rows.len(), pw.widgets.len());
-        // Maju: isi lama ke kiri (-6), isi baru dari kanan (+8).
+        // Forward: old content to the left (-6), new content from the right (+8).
         assert!(t.leaving.iter().all(|l| l.slide == -anim::SCREEN_OUT_SLIDE));
         assert!(t
             .rows
@@ -1682,12 +1682,12 @@ mod anim_tests {
         assert!(in_start < out_end, "isi baru mulai sebelum yang lama habis");
         assert!(in_start > 0.0);
         assert!(t.end() <= 250.0);
-        // Awal: isi lama penuh, isi baru tak terlihat; akhir: sebaliknya.
+        // Start: old content full, new content invisible; end: the reverse.
         assert_eq!(t.leaving[0].fx(0.0).alpha, 1.0);
         assert_eq!(t.rows[0].fx(0.0).alpha, 0.0);
         assert_eq!(t.leaving[0].fx(t.end()).alpha, 0.0);
         assert_eq!(t.rows[0].fx(t.end()), anim::RowFx::NONE);
-        // Kemajuan monoton.
+        // Monotonic progress.
         let a: Vec<f32> = (0..=25)
             .map(|k| t.rows[0].fx(k as f64 * 10.0).alpha)
             .collect();
@@ -1698,8 +1698,8 @@ mod anim_tests {
     fn identical_spec_has_no_animation_and_interrupt_reaches_final_state() {
         let list = wifi::preview_spec("list");
         assert!(plan(&list, &list).is_none());
-        // Interupsi: list -> password lalu langsung kembali ke list sebelum selesai: rencana baru
-        // dihitung dari spec saat ini, dan keadaan akhir adalah spec baru tanpa sisa efek.
+        // Interruption: list -> password, then back to the list before finishing: the new plan is computed
+        // from the current spec, and the end state is the new spec with no leftover effects.
         let pw = wifi::preview_spec("password");
         let (t, _) = plan(&pw, &list).unwrap();
         assert_eq!(t.rows.len(), list.widgets.len());
@@ -1727,7 +1727,7 @@ mod anim_tests {
             .enumerate()
             .all(|(i, r)| i == field || r.shake == 0.0));
         assert!(t.end() <= 250.0);
-        // Pesan galat turun dari atas (-6) sambil memudar masuk.
+        // The error message drops from above (-6) while fading in.
         let err = wrong
             .widgets
             .iter()
@@ -1735,7 +1735,7 @@ mod anim_tests {
             .unwrap();
         assert_eq!(t.rows[err].dy0, -anim::ERROR_DROP);
         assert_eq!(t.rows[err].alpha0, 0.0);
-        // Getar: dua siklus, di dalam +-4 pt, berakhir diam.
+        // Shake: two cycles, within +-4 pt, ending at rest.
         let samples: Vec<f32> = (0..220).map(|ms| t.rows[field].fx(ms as f64).dx).collect();
         assert!(samples.iter().all(|d| d.abs() <= anim::SHAKE_AMP + 1e-3));
         let crossings = samples.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
@@ -1775,7 +1775,7 @@ mod anim_tests {
         let (a, b) = (wifi::preview_spec("list"), wifi::preview_spec("password"));
         assert!(should_animate(true, &a, &b));
         assert!(!should_animate(false, &a, &b));
-        // Panel tanpa nomor layar dan bukan Pusat Notifikasi tidak ikut.
+        // Panels without a screen number, other than Notification Center, take no part.
         let plain = PanelSpec {
             anim: SpecAnim::default(),
             ..a.clone()
@@ -1796,18 +1796,18 @@ mod anim_tests {
             assert!(hs.windows(2).all(|w| (w[1] - w[0]) * dir >= 0.0), "{hs:?}");
             assert!(hs.iter().all(|h| *h >= from.min(to) && *h <= from.max(to)));
         }
-        // Ease-out: sudah lebih dari separuh jalan di tengah waktu.
+        // Ease-out: more than half way at mid time.
         let mid = anim::card_height(600.0, 160.0, anim::CARD_MS / 2.0);
         assert!(mid < 380.0, "{mid}");
     }
 
     #[test]
     fn card_move_decisions() {
-        // Reduce motion, tinggi sama, atau posisi atas berubah: langsung.
+        // Reduce motion, same height, or the top position changed: jump.
         assert_eq!(plan_card(false, true, 600, 600.0, 160), CardMove::Immediate);
         assert_eq!(plan_card(true, false, 600, 600.0, 160), CardMove::Immediate);
         assert_eq!(plan_card(true, true, 600, 160.0, 160), CardMove::Immediate);
-        // Mengecil: jendela tidak diperbesar; animasi dari tinggi terlihat.
+        // Shrinking: the window is not enlarged; animate from the visible height.
         assert_eq!(
             plan_card(true, true, 600, 600.0, 160),
             CardMove::Animate {
@@ -1816,7 +1816,7 @@ mod anim_tests {
                 grow_window: false
             }
         );
-        // Membesar: jendela diperbesar sekali.
+        // Growing: the window is enlarged once.
         assert_eq!(
             plan_card(true, true, 160, 160.0, 600),
             CardMove::Animate {
@@ -1827,9 +1827,9 @@ mod anim_tests {
         );
     }
 
-    /// Hitung panggilan SetWindowPos pada urutan perubahan tinggi (model jendela murni).
+    /// Count SetWindowPos calls over a sequence of height changes (pure window model).
     fn window_calls(steps: &[(f32, i32)]) -> (usize, i32) {
-        // (tinggi terlihat saat perubahan, tinggi baru); jendela dimulai di tinggi pertama.
+        // (visible height at the change, new height); the window starts at the first height.
         let mut window = steps[0].1;
         let mut calls = 0;
         let mut target = window;
@@ -1853,16 +1853,16 @@ mod anim_tests {
 
     #[test]
     fn window_is_resized_at_most_twice_per_transition() {
-        // Mengecil: 0 di awal + 1 di akhir. Membesar: 1 di awal + 0 di akhir.
+        // Shrinking: 0 at the start + 1 at the end. Growing: 1 at the start + 0 at the end.
         assert_eq!(window_calls(&[(600.0, 600), (600.0, 160)]), (1, 160));
         assert_eq!(window_calls(&[(160.0, 160), (160.0, 600)]), (1, 600));
-        // Interupsi: mengecil lalu membesar di tengah jalan (terlihat 400): 1 pembesaran? jendela
-        // masih 600, jadi tidak perlu; akhir 1 kali.
+        // Interruption: shrink, then grow midway (visible 400): the window is still 600,
+        // so no enlargement is needed; 1 call at the end.
         assert_eq!(
             window_calls(&[(600.0, 600), (600.0, 160), (400.0, 500)]),
             (1, 500)
         );
-        // Membesar lalu kembali mengecil di tengah: pembesaran 1 + akhir 1 = 2.
+        // Grow then shrink midway: 1 enlargement + 1 at the end = 2.
         assert_eq!(
             window_calls(&[(160.0, 160), (160.0, 600), (300.0, 100)]),
             (2, 100)
@@ -1879,7 +1879,7 @@ mod anim_tests {
         };
         let mid = a.height(1100.0);
         assert!(mid < 600.0 && mid > 160.0);
-        // Interupsi ke 400: animasi baru dimulai dari `mid`, bukan 160 maupun 600.
+        // Interrupt to 400: the new animation starts from `mid`, not 160 or 600.
         match plan_card(true, true, 600, mid, 400) {
             CardMove::Animate { from, to, .. } => {
                 assert_eq!((from, to), (mid, 400.0));
@@ -1904,7 +1904,7 @@ mod anim_tests {
             right: 420,
             bottom: 650,
         };
-        // Tinggi terlihat 200: y sampai 250 milik kartu, di bawahnya tembus.
+        // Visible height 200: y up to 250 belongs to the card, below that is click-through.
         assert!(!outside_card(card, 200.0, 200, 100));
         assert!(!outside_card(card, 200.0, 100, 50));
         assert!(outside_card(card, 200.0, 200, 250));
@@ -1916,7 +1916,7 @@ mod anim_tests {
 
     #[test]
     fn rows_move_between_sections_instead_of_leaving() {
-        // Perangkat yang berpindah dari Other ke My Devices dikenali menurut nama (id berubah).
+        // A device moving from Other to My Devices is recognized by name (the id changes).
         let dev = |id: u32, label: &str| Widget::DeviceRow {
             id,
             label: label.into(),
@@ -1936,7 +1936,7 @@ mod anim_tests {
         );
         let mut old = bluetooth::preview_spec("list");
         let mut new = old.clone();
-        // Perangkat terakhir (Unknown Device) dihapus, perangkat pertama dipindah ke akhir.
+        // The last device (Unknown Device) is removed, the first moves to the end.
         new.widgets.pop();
         assert!(old.anim.screen == new.anim.screen);
         old.widgets.push(Widget::Separator);
@@ -1962,7 +1962,7 @@ mod anim_tests {
         assert_eq!(pops.len(), 1);
         assert_eq!(pops[0].dur, anim::POP_MS);
         assert!(pops[0].fx(0.0).scale < 1.0 && pops[0].fx(anim::POP_MS).scale == 1.0);
-        // Kode PIN: skala 0.96 -> 1 + fade saat layar pairing masuk.
+        // PIN code: scale 0.96 -> 1 plus fade when the pairing screen enters.
         let (t, _) = plan(
             &bluetooth::preview_spec("list"),
             &bluetooth::preview_spec("pair-match"),
@@ -1993,7 +1993,7 @@ mod anim_tests {
             .map(|k| f.amount(1000.0 + 10.0 * k as f64))
             .collect();
         assert!(v.windows(2).all(|w| w[0] <= w[1]));
-        // Dibalik di tengah jalan: mulai dari nilai yang sedang tampak (tanpa lompat).
+        // Reversed midway: starts from the visible value (no jump).
         let mid = f.amount(1040.0);
         let back = BtnFade {
             ok_id: 11,
@@ -2003,7 +2003,7 @@ mod anim_tests {
         };
         assert!((back.amount(1040.0) - mid).abs() < 1e-6);
         assert!(back.amount(1140.0) < 1e-6);
-        // Cincin fokus: 0 -> 1 dalam 120 ms.
+        // Focus ring: 0 -> 1 over 120 ms.
         assert_eq!(anim::fade_amount(5.0, 5.0, anim::FOCUS_FADE_MS), 0.0);
         assert_eq!(
             anim::fade_amount(5.0, 5.0 + anim::FOCUS_FADE_MS, anim::FOCUS_FADE_MS),
@@ -2014,7 +2014,7 @@ mod anim_tests {
     #[test]
     fn card_radius_never_drops_below_the_look_minimum_on_updates() {
         use crate::config::LookStyle;
-        // Spec awal dan pembaruan berkala (radius 12 dari pemilik) harus berujung radius yang sama.
+        // The initial spec and periodic updates (radius 12 from the owner) must end up with the same radius.
         for look in [LookStyle::Classic, LookStyle::Clear, LookStyle::Frosted] {
             let min = min_radius(look);
             let open = effective_radius(12.0, min);

@@ -1,50 +1,49 @@
-//! Bahan kaca Clear dan Frosted (resep blur/saturasi untuk host backdrop di `host.rs`) dan kekuatan
-//! tepi spekular (`draw::draw_glass_rim`) yang dipakai bersama menu, panel, Pusat Kontrol, dan alert.
-//! Clean-room: tampilan saja, tanpa kode, shader, atau aset pihak lain.
+//! Clear and Frosted glass material (blur/saturation recipe for the host backdrop in `host.rs`) and the
+//! specular edge strength (`draw::draw_glass_rim`) shared by menus, panels, Control Center, and alerts.
+//! Clean-room: appearance only, no third-party code, shaders, or assets.
 //!
-//! Dulu menu memakai lapisan tambahan (pita bevel, dispersi warna, gradasi wajah) yang membuat tepi kiri,
-//! kanan, dan bawah terlalu berkilau dan berbeda dari panel; lapisan itu dihapus
-//! supaya menu dan panel satu bahasa: kaca bening/susu dengan satu tepi spekular tipis. Lebih ringan juga:
-//! tidak ada lapisan potong dan gradien tambahan pada tiap paint menu.
+//! Extra menu layers (bevel band, color dispersion, face gradient) are left out on purpose: they made
+//! the left, right, and bottom edges too shiny and unlike the panels. Menus and panels share one
+//! language (clear or milky glass with one thin specular edge), and each menu paint costs less.
 
 use crate::theme::GlassMaterial;
 
-/// Kekuatan lapisan kaca per gaya.
+/// Glass layer strength per look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strength {
-    /// Kekuatan tepi spekular (`draw_glass_rim`) pada kartu dan modul.
+    /// Specular edge strength (`draw_glass_rim`) on cards and modules.
     pub rim: f32,
 }
 
 impl Strength {
-    /// Clear: kaca jernih dengan kilau penuh.
+    /// Clear: clear glass with full shine.
     pub const CLEAR: Strength = Strength { rim: 1.0 };
-    /// Frosted: kaca susu, tepi lebih lembut.
+    /// Frosted: milky glass, softer edge.
     pub const FROSTED: Strength = Strength { rim: 0.55 };
 }
 
-/// Resep kaca per material: blur tambahan di atas blur DWM, saturasi, dan kekuatan lapisan.
+/// Glass recipe per material: extra blur on top of the DWM blur, saturation, and layer strength.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recipe {
-    /// Deviasi blur gaussian tambahan (0 = hanya blur DWM, kaca jernih).
+    /// Extra Gaussian blur deviation (0 = DWM blur only, clear glass).
     pub blur: f32,
-    /// Saturasi latar di belakang kaca (1 = apa adanya).
+    /// Saturation of the backdrop behind the glass (1 = unchanged).
     pub saturation: f32,
     pub strength: Strength,
 }
 
 impl Recipe {
-    /// `None` untuk Classic (acrylic DWM polos, tanpa lapisan kaca).
+    /// `None` for Classic (plain DWM acrylic, no glass layer).
     pub fn of(material: GlassMaterial) -> Option<Recipe> {
         match material {
             GlassMaterial::Classic => None,
-            // Clear: bening dan hidup (saturasi tinggi), tanpa blur tambahan.
+            // Clear: transparent and vivid (high saturation), no extra blur.
             GlassMaterial::Clear => Some(Recipe {
                 blur: 0.0,
                 saturation: 1.65,
                 strength: Strength::CLEAR,
             }),
-            // Frosted: susu; blur dalam, warna latar diredam.
+            // Frosted: milky; deep blur, muted backdrop colors.
             GlassMaterial::Frosted => Some(Recipe {
                 blur: 18.0,
                 saturation: 1.05,
@@ -65,10 +64,10 @@ mod tests {
         let t = Recipe::of(Clear).unwrap();
         let g = Recipe::of(Frosted).unwrap();
         assert_ne!(t, g);
-        // Clear jernih: tanpa blur tambahan, saturasi tinggi, kilau penuh.
+        // Clear: no extra blur, high saturation, full shine.
         assert_eq!(t.blur, 0.0);
         assert!(t.saturation > g.saturation + 0.4);
-        // Frosted susu: blur dalam, tepi lebih halus.
+        // Frosted: deep blur, softer edge.
         assert!(g.blur >= 12.0);
         assert!(g.strength.rim < t.strength.rim);
     }

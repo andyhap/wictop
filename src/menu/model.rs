@@ -1,12 +1,12 @@
-//! Isi menu, ukuran baris (Classic), tata letak, hit test, navigasi keyboard, dan penempatan di
-//! layar. Logika murni: satuan piksel logis kecuali penempatan (piksel layar).
+//! Menu contents, row sizes (Classic), layout, hit testing, keyboard navigation, and on-screen
+//! placement. Pure logic: logical pixels except placement (screen pixels).
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Item,
     Separator,
-    /// Judul bagian (tidak bisa dipilih). Belum dipakai menu bar; disiapkan untuk menu status
-    /// berikutnya (mis. "Output" di menu suara).
+    /// Section title (not selectable). The bar menus do not use it yet; it is meant for later status menus
+    /// (e.g. "Output" in a sound menu).
     #[cfg_attr(not(test), allow(dead_code))]
     Header,
 }
@@ -15,13 +15,13 @@ pub enum Kind {
 pub struct Row {
     pub kind: Kind,
     pub label: String,
-    /// Teks pintasan di kanan (mis. "Ctrl+T").
+    /// Shortcut text on the right (e.g. "Ctrl+T").
     pub shortcut: String,
-    /// Dikembalikan ke pemilik saat dipilih; 0 = tidak ada aksi.
+    /// Returned to the owner when chosen; 0 = no action.
     pub id: u32,
     pub enabled: bool,
     pub checked: bool,
-    /// Baris yang bisa dicentang: menu mendapat kolom centang.
+    /// Checkable row: the menu gets a check column.
     pub checkable: bool,
     pub submenu: Option<Menu>,
 }
@@ -84,7 +84,7 @@ impl Row {
         self
     }
 
-    /// Bisa disorot dan dipilih (dengan mouse atau keyboard).
+    /// Can be highlighted and chosen (mouse or keyboard).
     pub fn selectable(&self) -> bool {
         self.kind == Kind::Item && self.enabled
     }
@@ -95,7 +95,7 @@ impl Menu {
         Self { rows }
     }
 
-    /// Pemisah di awal/akhir dan pemisah ganda dibuang (menu hasil susunan otomatis).
+    /// Drops leading/trailing and doubled separators (for automatically assembled menus).
     pub fn tidy(mut self) -> Self {
         let mut rows: Vec<Row> = Vec::with_capacity(self.rows.len());
         for row in self.rows.drain(..) {
@@ -112,41 +112,41 @@ impl Menu {
     }
 }
 
-/// Ukuran menu, piksel logis (Classic).
+/// Menu metrics, logical pixels (Classic).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
     pub row: f32,
     pub header: f32,
     pub separator: f32,
-    /// Jarak atas/bawah di dalam kartu.
+    /// Top/bottom padding inside the card.
     pub pad: f32,
-    /// Garis pemisah menjorok dari kiri dan kanan.
+    /// Separator inset from left and right.
     pub separator_inset: f32,
-    /// Sorotan menjorok dari kiri dan kanan.
+    /// Highlight inset from left and right.
     pub highlight_inset: f32,
     pub highlight_radius: f32,
     pub radius: f32,
     pub min_width: f32,
     pub max_width: f32,
     pub text_x: f32,
-    /// Awal teks kalau ada kolom centang.
+    /// Text start when there is a check column.
     pub text_x_check: f32,
-    /// Pintasan rata kanan sejauh ini dari tepi kanan.
+    /// Shortcuts are right-aligned this far from the right edge.
     pub shortcut_right: f32,
-    /// Jarak minimum teks ke pintasan atau panah submenu.
+    /// Minimum gap between text and the shortcut or submenu arrow.
     pub shortcut_gap: f32,
     pub chevron_right: f32,
     pub chevron_width: f32,
     pub chevron_height: f32,
-    /// Jarak kanan untuk baris tanpa pintasan/panah.
+    /// Right padding for rows without a shortcut or arrow.
     pub right_pad: f32,
-    /// Zona panah gulir atas/bawah pada menu yang terlalu tinggi.
+    /// Top/bottom scroll arrow zone on a menu that is too tall.
     pub scroll_zone: f32,
-    /// Ruang bayangan di sekeliling kartu.
+    /// Shadow space around the card.
     pub margin: f32,
-    /// Submenu menumpuk induknya sebesar ini.
+    /// A submenu overlaps its parent by this much.
     pub overlap: f32,
-    /// Jarak minimum dari tepi layar.
+    /// Minimum distance from the screen edge.
     pub edge: f32,
     pub font: f32,
     pub header_font: f32,
@@ -183,20 +183,20 @@ impl Default for Metrics {
     }
 }
 
-/// Jenis teks untuk mengukur lebar.
+/// Text kind for width measurement.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Font {
     Row,
     Header,
 }
 
-/// Posisi baris di dalam kartu (sebelum digulir).
+/// Row positions inside the card (before scrolling).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
     pub width: f32,
-    /// Tinggi seluruh isi, termasuk `pad` atas dan bawah.
+    /// Height of all content, including `pad` top and bottom.
     pub height: f32,
-    /// (atas, bawah) tiap baris.
+    /// (top, bottom) of each row.
     pub rows: Vec<(f32, f32)>,
     pub text_x: f32,
 }
@@ -240,7 +240,7 @@ pub fn layout(menu: &Menu, m: &Metrics, measure: &dyn Fn(&str, Font) -> f32) -> 
 }
 
 impl Layout {
-    /// Baris di ketinggian `y` (koordinat kartu). `offset` = isi yang tergulir ke atas.
+    /// Row at height `y` (card coordinates). `offset` = how far the content is scrolled up.
     pub fn hit(&self, y: f32, offset: f32) -> Option<usize> {
         let y = y + offset;
         self.rows
@@ -248,14 +248,13 @@ impl Layout {
             .position(|&(top, bottom)| y >= top && y < bottom)
     }
 
-    /// Bisa digulir dalam kartu setinggi `view`?
+    /// Scrollable in a card of height `view`?
     pub fn scrolls(&self, view: f32) -> bool {
         self.height > view + 0.5
     }
 
-    /// Rentang `offset` untuk kartu setinggi `view`. Menu yang digulir memakai zona panah setinggi
-    /// `zone` di atas dan bawah sebagai pengganti `pad`, jadi baris pertama/terakhir tepat di
-    /// bawah/atas zona itu.
+    /// `offset` range for a card of height `view`. A scrolled menu uses arrow zones of height `zone` at
+    /// top and bottom in place of `pad`, so the first/last row sits right below/above that zone.
     pub fn offsets(&self, view: f32, zone: f32, pad: f32) -> (f32, f32) {
         if !self.scrolls(view) {
             return (0.0, 0.0);
@@ -263,7 +262,7 @@ impl Layout {
         (pad - zone, self.height - view + zone - pad)
     }
 
-    /// `offset` supaya baris `index` terlihat penuh di antara zona panah.
+    /// `offset` that shows row `index` fully between the arrow zones.
     pub fn reveal(&self, index: usize, offset: f32, view: f32, zone: f32, pad: f32) -> f32 {
         let (min, max) = self.offsets(view, zone, pad);
         let Some(&(top, bottom)) = self.rows.get(index) else {
@@ -283,8 +282,8 @@ impl Layout {
     }
 }
 
-/// Baris yang bisa dipilih berikutnya ke arah `dir` (+1 / -1), berputar dan melewati pemisah,
-/// judul, dan baris nonaktif. `from` None: mulai dari ujung.
+/// Next selectable row in direction `dir` (+1 / -1), wrapping and skipping separators, titles, and
+/// disabled rows. `from` None starts at the end.
 pub fn step(menu: &Menu, from: Option<usize>, dir: i32) -> Option<usize> {
     let n = menu.rows.len();
     if n == 0 {
@@ -300,7 +299,7 @@ pub fn step(menu: &Menu, from: Option<usize>, dir: i32) -> Option<usize> {
         .find(|&i| menu.rows[i].selectable())
 }
 
-/// Baris berikutnya (setelah `from`, berputar) yang teksnya diawali huruf `c`.
+/// Next row (after `from`, wrapping) whose text starts with the letter `c`.
 pub fn find_letter(menu: &Menu, from: Option<usize>, c: char) -> Option<usize> {
     let n = menu.rows.len();
     let start = from.map_or(0, |i| i + 1);
@@ -315,7 +314,7 @@ pub fn find_letter(menu: &Menu, from: Option<usize>, c: char) -> Option<usize> {
     })
 }
 
-/// Persegi piksel layar.
+/// Screen pixel rectangle.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
     pub left: i32,
@@ -338,8 +337,8 @@ impl Rect {
     }
 }
 
-/// Kartu menu utama: tepi kiri di `x`, tepi atas di `y` (bawah bar), digeser masuk layar kalau
-/// melewati tepi kanan/kiri, tingginya dipotong (lalu bisa digulir) kalau melewati tepi bawah.
+/// Main menu card: left edge at `x`, top at `y` (bar bottom), shifted on screen if it crosses the
+/// left/right edge, height clipped (then scrollable) if it crosses the bottom.
 pub fn place_root(x: i32, y: i32, size: (i32, i32), area: Rect, edge: i32) -> Rect {
     let (w, h) = size;
     let left = x.min(area.right - edge - w).max(area.left + edge);
@@ -353,9 +352,9 @@ pub fn place_root(x: i32, y: i32, size: (i32, i32), area: Rect, edge: i32) -> Re
     }
 }
 
-/// Kartu submenu di samping kartu induk `parent`, baris pertamanya sejajar baris induk yang
-/// atasnya `row_top` (`pad` = jarak atas isi). Pindah ke kiri kalau tidak muat di kanan; naik
-/// kalau melewati tepi bawah; dipotong kalau lebih tinggi dari layar.
+/// Submenu card beside the parent card `parent`, its first row level with the parent row whose top is
+/// `row_top` (`pad` = content top padding). Flips left if it does not fit on the right; moves up if it
+/// crosses the bottom; clipped if taller than the screen.
 pub fn place_sub(
     parent: Rect,
     row_top: i32,
@@ -388,7 +387,7 @@ pub fn place_sub(
 mod tests {
     use super::*;
 
-    /// 7 px per huruf.
+    /// 7 px per letter.
     fn measure(s: &str, _: Font) -> f32 {
         s.chars().count() as f32 * 7.0
     }
@@ -413,7 +412,7 @@ mod tests {
         assert_eq!(l.rows[2], (38.0, 58.0));
         assert_eq!(l.height, 5.0 + 22.0 + 11.0 + 20.0 + 22.0 * 3.0 + 5.0);
         assert_eq!(l.text_x, 15.0);
-        assert_eq!(l.width, 190.0); // teks pendek: lebar minimum
+        assert_eq!(l.width, 190.0); // Short text: minimum width.
     }
 
     #[test]
@@ -442,15 +441,15 @@ mod tests {
         let view = 60.0;
         let (min, max) = l.offsets(view, 14.0, 5.0);
         assert_eq!((min, max), (-9.0, l.height - 60.0 + 9.0));
-        // Di offset terkecil baris pertama tepat di bawah zona atas.
+        // At the smallest offset the first row is right below the top zone.
         assert_eq!(l.rows[0].0 - min, 14.0);
-        // Di offset terbesar baris terakhir tepat di atas zona bawah.
+        // At the largest offset the last row is right above the bottom zone.
         let last = l.rows.len() - 1;
         assert_eq!(l.rows[last].1 - max, view - 14.0);
         assert_eq!(l.reveal(last, min, view, 14.0, 5.0), max);
         assert_eq!(l.reveal(0, max, view, 14.0, 5.0), min);
         assert_eq!(l.reveal(0, 0.0, 1000.0, 14.0, 5.0), 0.0);
-        // Baris yang sudah terlihat tidak menggeser.
+        // An already visible row does not scroll.
         assert_eq!(l.reveal(0, min, view, 14.0, 5.0), min);
     }
 
@@ -467,7 +466,7 @@ mod tests {
         assert_eq!(step(&Menu::default(), None, 1), None);
         assert_eq!(find_letter(&menu, None, 'r'), Some(5));
         assert_eq!(find_letter(&menu, Some(0), 'a'), Some(0));
-        assert_eq!(find_letter(&menu, None, 'd'), None); // nonaktif
+        assert_eq!(find_letter(&menu, None, 'd'), None); // Disabled.
     }
 
     #[test]
@@ -504,13 +503,13 @@ mod tests {
                 bottom: 324
             }
         );
-        // Tepi kanan: digeser masuk.
+        // Right edge: shifted on screen.
         let r = place_root(1850, 24, (200, 300), SCREEN, 5);
         assert_eq!((r.left, r.right), (1715, 1915));
-        // Terlalu tinggi: dipotong di tepi bawah.
+        // Too tall: clipped at the bottom edge.
         let r = place_root(0, 24, (200, 2000), SCREEN, 5);
         assert_eq!((r.left, r.top, r.bottom), (5, 24, 1075));
-        // Monitor kedua di kanan.
+        // Second monitor to the right.
         let second = Rect {
             left: 1920,
             right: 3840,
@@ -537,7 +536,7 @@ mod tests {
                 bottom: 155
             }
         );
-        // Tidak muat di kanan: ke kiri induk.
+        // Does not fit on the right: left of the parent.
         let near = Rect {
             left: 1700,
             top: 24,
@@ -546,10 +545,10 @@ mod tests {
         };
         let r = place_sub(near, 60, (200, 100), SCREEN, 3, 5, 5);
         assert_eq!((r.left, r.right), (1503, 1703));
-        // Dekat bawah: naik.
+        // Near the bottom: moves up.
         let r = place_sub(parent, 1050, (200, 100), SCREEN, 3, 5, 5);
         assert_eq!((r.top, r.bottom), (975, 1075));
-        // Lebih tinggi dari layar: dipotong.
+        // Taller than the screen: clipped.
         let r = place_sub(parent, 60, (200, 5000), SCREEN, 3, 5, 5);
         assert_eq!((r.top, r.bottom), (5, 1075));
     }

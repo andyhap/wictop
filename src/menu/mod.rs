@@ -1,17 +1,17 @@
-//! Mesin menu dropdown sendiri (pengganti menu popup Win32), dipakai semua menu bar.
+//! Own dropdown menu engine (replaces Win32 popup menus), used by every bar menu.
 //!
-//! Tiap tingkat (menu utama, submenu) adalah jendela popup topmost dengan blur DWM di belakang
-//! kartu membulat, lapisan warna, tepi 1 px, dan bayangan (lihat `host` dan `draw`). Menu utama
-//! menjadi jendela depan dan memegang capture mouse selama terbuka, jadi semua gerak/klik dan
-//! tombol keyboard datang ke sini tanpa hook: klik di luar menutup (dan tidak diteruskan), klik di
-//! bar diteruskan ke bar, menyorot judul lain di bar meminta bar berganti menu.
+//! Each level (main menu, submenu) is a topmost popup window with DWM blur behind a rounded card, a
+//! color layer, a 1 px edge, and a shadow (see `host` and `draw`). The main menu becomes the foreground
+//! window and holds mouse capture while open, so all moves, clicks, and keys arrive here without hooks:
+//! a click outside closes it (and is not passed on), a click on the bar is passed to the bar, and hovering
+//! another title on the bar asks the bar to switch menus.
 //!
-//! Tidak ada timer saat menu tertutup; selama terbuka hanya timer sekali pakai (tunda submenu,
-//! kedip pilihan, pudar) dan gulir tepi saat kursor diam di zona panah. Jendela dan permukaan
-//! dilepas saat menu tertutup.
+//! There are no timers while closed; while open only one-shot timers (submenu delay, choice blink, fade)
+//! and edge scrolling while the cursor rests in an arrow zone. Windows and surfaces are released when the
+//! menu closes.
 //!
-//! Pemilik (bar) menerima pesan `WM_MENU_*` lewat PostMessage, jadi tidak ada panggilan balik
-//! bersarang.
+//! The owner (the bar) receives `WM_MENU_*` messages through PostMessage, so there are no nested
+//! callbacks.
 
 pub mod alert;
 pub mod anim;
@@ -49,13 +49,13 @@ use crate::motion::Motion;
 use crate::render::Gpu;
 use crate::theme::MenuLook;
 
-/// Menu tertutup. wparam = id baris yang dipilih, 0 = ditutup tanpa pilihan.
+/// Menu closed. wparam = chosen row id, 0 = closed without a choice.
 pub const WM_MENU_DONE: u32 = WM_APP + 40;
-/// Kursor menyorot zona lain (judul di bar). wparam = tag zona.
+/// Cursor hovers another zone (a bar title). wparam = zone tag.
 pub const WM_MENU_ZONE: u32 = WM_APP + 41;
-/// Klik di bar selama menu terbuka. wparam = x, lparam = y (piksel layar).
+/// Click on the bar while the menu is open. wparam = x, lparam = y (screen pixels).
 pub const WM_MENU_BAR: u32 = WM_APP + 42;
-/// Panah kiri/kanan di menu utama: pindah ke judul sebelah. wparam = 1 kanan, 0 kiri.
+/// Left/right arrow in the main menu: move to the adjacent title. wparam = 1 right, 0 left.
 pub const WM_MENU_TRAVEL: u32 = WM_APP + 43;
 
 const CLASS: PCWSTR = w!("WictopMenu");
@@ -65,38 +65,38 @@ const TIMER_SCROLL: usize = 3;
 const TIMER_BLINK: usize = 4;
 const TIMER_FADE: usize = 5;
 const TIMER_GHOST: usize = 6;
-/// Submenu terbuka setelah disorot sekian, tertutup setelah ditinggal sekian.
+/// A submenu opens after this long hovered and closes after this long left.
 const OPEN_MS: u32 = 140;
 const CLOSE_MS: u32 = 260;
-/// Gulir tepi: satu baris per langkah.
+/// Edge scroll: one row per step.
 const SCROLL_MS: u32 = 50;
-/// Pilihan berkedip (padam, nyala) lalu menu memudar.
+/// The choice blinks (off, on), then the menu fades.
 const BLINK_MS: u32 = 50;
 const FADE_MS: u32 = 160;
-/// Roda mouse: baris per takik.
+/// Mouse wheel: rows per notch.
 const WHEEL_ROWS: f32 = 3.0;
 
-/// Permintaan membuka menu.
+/// Request to open a menu.
 pub struct Request {
-    /// Penerima pesan `WM_MENU_*`.
+    /// Receiver of the `WM_MENU_*` messages.
     pub owner: HWND,
     pub menu: Menu,
-    /// Sudut kiri atas kartu (piksel layar): tepi kiri sorotan judul, tepi bawah bar.
+    /// Top-left corner of the card (screen pixels): left edge of the title highlight, bottom of the bar.
     pub x: i32,
     pub y: i32,
-    /// Zona yang memicu ganti menu saat disorot (judul di bar), dengan tag-nya.
+    /// Zones that switch menus when hovered (bar titles), with their tags.
     pub zones: Vec<(Rect, usize)>,
-    /// Tag zona menu ini (tidak memicu apa-apa).
+    /// This menu's zone tag (triggers nothing).
     pub tag: usize,
-    /// Klik di sini diteruskan ke pemilik.
+    /// Clicks here are passed to the owner.
     pub bar: Rect,
     pub look: MenuLook,
     pub metrics: Metrics,
     pub font: String,
-    /// Dibuka dari keyboard: baris pertama langsung tersorot.
+    /// Opened from the keyboard: the first row is highlighted right away.
     pub keyboard: bool,
-    /// Jendela yang diberi kembali status depan saat menu ditutup (selagi menu masih jendela
-    /// depan, jadi Windows mengizinkannya). Tidak dipakai kalau aplikasi lain merebut fokus.
+    /// Window that gets the foreground back when the menu closes (while the menu is still foreground, so
+    /// Windows allows it). Not used if another app has taken focus.
     pub restore: HWND,
 }
 
@@ -104,29 +104,29 @@ struct Level {
     hwnd: HWND,
     menu: Menu,
     layout: Layout,
-    /// Kartu di layar (piksel).
+    /// Card on screen (pixels).
     card: Rect,
-    /// Tinggi kartu yang terlihat (piksel logis).
+    /// Visible card height (logical pixels).
     view: f32,
     offset: f32,
     hover: Option<usize>,
-    /// Baris di tingkat induk yang membuka tingkat ini.
+    /// Row in the parent level that opened this level.
     parent: usize,
     host: Option<Host>,
     shadow_dirty: bool,
-    /// Menu utama (menempel di bawah bar).
+    /// Main menu (attached under the bar).
     root: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Phase {
     Open,
-    /// Kedip pilihan: langkah 0 padam, 1 nyala.
+    /// Choice blink: step 0 off, 1 on.
     Blink(u8),
     Fading,
 }
 
-/// Lanjut atau tutup sesi setelah menangani input.
+/// Continue or close the session after handling input.
 #[derive(PartialEq, Eq)]
 enum Flow {
     Keep,
@@ -148,24 +148,24 @@ struct Session {
     gpu: Gpu,
     levels: Vec<Level>,
     scale: f32,
-    /// Area kerja monitor (piksel layar).
+    /// Monitor work area (screen pixels).
     area: Rect,
     zones: Vec<(Rect, usize)>,
     tag: usize,
-    /// Tag yang sudah diminta lewat WM_MENU_ZONE (supaya tidak dikirim berulang).
+    /// Tag already requested through WM_MENU_ZONE (so it is not sent repeatedly).
     asked: Option<usize>,
     bar: Rect,
     restore: HWND,
     look: MenuLook,
-    /// Ukuran dengan `margin` dibulatkan ke piksel fisik.
+    /// Size including `margin`, rounded to physical pixels.
     metrics: Metrics,
     fonts: Fonts,
     phase: Phase,
     chosen: (u32, usize, usize),
     pending_open: Option<(usize, usize)>,
-    /// Tingkat yang dipertahankan saat TIMER_CLOSE berbunyi (yang lebih dalam ditutup).
+    /// Level to keep when TIMER_CLOSE fires (deeper ones are closed).
     pending_close: Option<usize>,
-    /// Gulir tepi yang sedang berjalan: (tingkat, arah).
+    /// Edge scroll in progress: (level, direction).
     scrolling: Option<(usize, f32)>,
 }
 
@@ -177,14 +177,14 @@ struct MenuGhost {
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     static GHOSTS: RefCell<Vec<MenuGhost>> = const { RefCell::new(Vec::new()) };
-    /// None di dalam = compositor tidak tersedia (pakai jalur cadangan tanpa blur).
+    /// Inner None = compositor unavailable (use the fallback path without blur).
     static COMPOSER: OnceCell<Option<Composer>> = const { OnceCell::new() };
 }
 
 fn drop_ghosts() {
     let list = GHOSTS.with_borrow_mut(std::mem::take);
     for g in list {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = KillTimer(Some(g.hwnd), TIMER_GHOST);
             drop(g._host);
@@ -201,7 +201,7 @@ fn register() {
     thread_local! { static DONE: OnceCell<()> = const { OnceCell::new() }; }
     DONE.with(|d| {
         d.get_or_init(|| {
-            // SAFETY: pendaftaran kelas biasa.
+            // SAFETY: ordinary class registration.
             unsafe {
                 let Ok(module) = GetModuleHandleW(None) else {
                     return;
@@ -219,8 +219,8 @@ fn register() {
     });
 }
 
-/// Buka menu, atau ganti isi menu utama yang sedang terbuka (jendelanya dipakai ulang, jadi
-/// berpindah judul tidak berkedip dan capture tidak lepas). false kalau gagal dibuat.
+/// Open a menu, or replace the contents of the open main menu (its window is reused, so switching titles
+/// does not flicker or lose capture). false if creation failed.
 pub fn open(gpu: &Gpu, request: Request) -> bool {
     register();
     drop_ghosts();
@@ -229,7 +229,7 @@ pub fn open(gpu: &Gpu, request: Request) -> bool {
             s.replace(request);
             return None;
         }
-        // Menu lama yang masih memudar ditutup langsung.
+        // An old menu still fading is closed right away.
         if let Some(old) = slot.take() {
             old.destroy();
         }
@@ -240,7 +240,7 @@ pub fn open(gpu: &Gpu, request: Request) -> bool {
     };
     let session = Session::new(gpu, request);
     let ok = session.is_some();
-    // Dibuat di luar pinjaman: pesan bersarang dari CreateWindow/SetCapture jatuh ke bawaan.
+    // Created outside the borrow: nested messages from CreateWindow/SetCapture fall to the default.
     SESSION.with_borrow_mut(|slot| *slot = session);
     if ok {
         SESSION.with_borrow_mut(|slot| {
@@ -252,7 +252,7 @@ pub fn open(gpu: &Gpu, request: Request) -> bool {
     ok
 }
 
-/// Tutup tanpa pilihan (pemilik tetap menerima WM_MENU_DONE dengan 0).
+/// Close without a choice (the owner still gets WM_MENU_DONE with 0).
 pub fn close() {
     let session = SESSION.with_borrow_mut(|slot| slot.take());
     if let Some(s) = session {
@@ -260,8 +260,8 @@ pub fn close() {
     }
 }
 
-/// Lepas sesi: fokus dikembalikan (kalau `restore`), animasi tutup dijalankan (atau hancur),
-/// pemilik diberi tahu segera.
+/// Release the session: restore focus (if `restore`), run the close animation (or destroy), and notify
+/// the owner immediately.
 fn finish(mut s: Session, restore: bool) {
     let notify = s.phase != Phase::Fading;
     if restore && notify {
@@ -270,7 +270,7 @@ fn finish(mut s: Session, restore: bool) {
     let owner = s.owner;
     if notify && !crate::motion::reduced() {
         s.stop_timers();
-        // SAFETY: capture milik kita.
+        // SAFETY: our own capture.
         unsafe {
             if GetCapture() == s.root() {
                 let _ = ReleaseCapture();
@@ -285,7 +285,7 @@ fn finish(mut s: Session, restore: bool) {
                 let anchor = (m_px + level.card.width() as f32 / 2.0, m_px);
                 let started = with_composer(&gpu, |c| host.close_anim(c, anchor, &motion));
                 if started {
-                    // SAFETY: jendela milik kita; tembus klik selama memudar.
+                    // SAFETY: our own window; click-through while fading.
                     unsafe {
                         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
                         SetWindowLongW(
@@ -300,7 +300,7 @@ fn finish(mut s: Session, restore: bool) {
                 }
                 drop(host);
             }
-            // SAFETY: jendela milik kita.
+            // SAFETY: our own window.
             unsafe {
                 let _ = DestroyWindow(hwnd);
             }
@@ -321,12 +321,12 @@ pub fn is_open() -> bool {
     })
 }
 
-/// Naikkan semua jendela menu ke puncak tumpukan topmost (dipanggil setelah bar/pill pindah urutan).
+/// Raise all menu windows to the top of the topmost stack (called after the bar/pill reorders).
 pub fn raise() {
     SESSION.with(|slot| {
         if let Ok(slot) = slot.try_borrow() {
             for level in slot.iter().flat_map(|s| s.levels.iter()) {
-                // SAFETY: jendela milik kita.
+                // SAFETY: our own window.
                 unsafe {
                     let _ = SetWindowPos(
                         level.hwnd,
@@ -343,12 +343,12 @@ pub fn raise() {
     });
 }
 
-/// Jadikan `hwnd` jendela depan. Biasanya langsung diizinkan (klik di bar atau tombol di menu
-/// adalah input terakhir). Kalau Windows menolak (mis. menu dibuka lewat pesan dari program lain),
-/// antrean input thread jendela depan dipinjam sebentar lalu dilepas; tanpa status depan menu
-/// tidak menerima keyboard dan klik di luarnya, dan aplikasi tidak mendapat fokusnya kembali.
+/// Make `hwnd` the foreground window. Usually allowed at once (a click on the bar or a key in the menu is
+/// the last input). If Windows refuses (e.g. the menu was opened by another program's message), briefly
+/// attach to the foreground thread's input queue, then detach; without foreground status the menu gets no
+/// keyboard or outside clicks, and the app does not get its focus back.
 fn bring_to_front(hwnd: HWND) {
-    // SAFETY: AttachThreadInput selalu dilepas lagi; jendela yang sudah hilang hanya gagal.
+    // SAFETY: AttachThreadInput is always detached again; a window that is already gone just fails.
     unsafe {
         if SetForegroundWindow(hwnd).as_bool() {
             return;
@@ -373,20 +373,20 @@ fn bring_to_front(hwnd: HWND) {
 }
 
 fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) {
-    // SAFETY: pesan tanpa pointer.
+    // SAFETY: message with no pointers.
     unsafe {
         let _ = PostMessageW(Some(hwnd), message, WPARAM(wparam), LPARAM(lparam));
     }
 }
 
-/// Skala DPI dan area kerja monitor di titik (x, y).
+/// DPI scale and work area of the monitor at point (x, y).
 fn monitor_at(x: i32, y: i32) -> (f32, Rect) {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     let (mut dpi, mut unused) = (96u32, 96u32);
-    // SAFETY: struct keluaran lengkap.
+    // SAFETY: the out structs are fully sized.
     unsafe {
         let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let _ = GetMonitorInfoW(monitor, &mut info);
@@ -441,11 +441,11 @@ impl Session {
         Some(session)
     }
 
-    /// Jendela utama jadi jendela depan dan memegang capture mouse.
+    /// The main window becomes foreground and holds mouse capture.
     fn activate(&self) {
         let root = self.root();
         bring_to_front(root);
-        // SAFETY: jendela milik kita, di thread ini.
+        // SAFETY: our own window, on this thread.
         unsafe {
             SetCapture(root);
         }
@@ -455,9 +455,9 @@ impl Session {
         self.levels[0].hwnd
     }
 
-    /// Jendela aplikasi kembali ke depan, hanya kalau menu kita masih jendela depan.
+    /// Bring the app window back to the foreground, only if our menu is still foreground.
     fn give_back(&self) {
-        // SAFETY: jendela boleh sudah hilang; fungsi hanya gagal.
+        // SAFETY: the window may already be gone; the call just fails.
         unsafe {
             if GetForegroundWindow() == self.root() && IsWindow(Some(self.restore)).as_bool() {
                 bring_to_front(self.restore);
@@ -481,7 +481,7 @@ impl Session {
         (layout, card, view)
     }
 
-    /// Jendela (x, y, w, h) piksel layar untuk kartu `card`.
+    /// Window (x, y, w, h) in screen pixels for card `card`.
     fn window_rect(&self, card: Rect) -> (i32, i32, i32, i32) {
         let m = self.px(self.metrics.margin);
         (
@@ -507,7 +507,7 @@ impl Session {
         if !root {
             ex |= WS_EX_NOACTIVATE;
         }
-        // SAFETY: kelas sudah terdaftar; jendela tanpa pointer data.
+        // SAFETY: the class is registered; window with no data pointer.
         let hwnd = unsafe {
             let module = GetModuleHandleW(None).ok()?;
             CreateWindowExW(
@@ -582,7 +582,7 @@ impl Session {
         if !root {
             flags |= SWP_NOACTIVATE;
         }
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, flags);
         }
@@ -638,7 +638,7 @@ impl Session {
         self.levels.insert(i, level);
     }
 
-    /// Ganti isi menu utama (pindah judul): submenu ditutup, jendela dipindah dan diubah ukurannya.
+    /// Replace the main menu contents (title switch): submenus close, the window is moved and resized.
     fn replace(&mut self, r: Request) {
         self.truncate(1);
         self.stop_timers();
@@ -673,7 +673,7 @@ impl Session {
                 self.metrics.pad,
             );
         }
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetWindowPos(level.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         }
@@ -682,7 +682,7 @@ impl Session {
         self.levels.insert(0, level);
     }
 
-    /// Tutup tingkat `keep` dan yang lebih dalam (dengan animasi tutup halus bila aktif).
+    /// Close level `keep` and deeper (with a smooth close animation when enabled).
     fn truncate(&mut self, keep: usize) {
         let animate = !crate::motion::reduced();
         let m_px = self.px(self.metrics.margin) as f32;
@@ -696,7 +696,7 @@ impl Session {
                             with_composer(&self.gpu, |c| host.close_anim(c, anchor, &motion));
                         if started {
                             let hwnd = level.hwnd;
-                            // SAFETY: jendela milik kita; tembus klik selama memudar.
+                            // SAFETY: our own window; click-through while fading.
                             unsafe {
                                 let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
                                 SetWindowLongW(
@@ -722,7 +722,7 @@ impl Session {
         self.pending_close = None;
         self.scrolling = None;
         let root = self.root();
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             for id in [TIMER_OPEN, TIMER_CLOSE, TIMER_SCROLL] {
                 let _ = KillTimer(Some(root), id);
@@ -731,21 +731,21 @@ impl Session {
     }
 
     fn timer(&self, id: usize, ms: u32) {
-        // SAFETY: timer pada jendela sendiri; id sama menggantikan jadwal lama.
+        // SAFETY: timer on our own window; the same id replaces the old schedule.
         unsafe {
             SetTimer(Some(self.root()), id, ms, None);
         }
     }
 
     fn kill(&self, id: usize) {
-        // SAFETY: timer pada jendela sendiri.
+        // SAFETY: timer on our own window.
         unsafe {
             let _ = KillTimer(Some(self.root()), id);
         }
     }
 
     fn destroy(mut self) {
-        // SAFETY: capture milik kita (kalau masih).
+        // SAFETY: our own capture (if still held).
         unsafe {
             if GetCapture() == self.root() {
                 let _ = ReleaseCapture();
@@ -798,7 +798,7 @@ impl Session {
         match spot {
             Spot::Row(i, row) => {
                 let row = row.filter(|&r| self.levels[i].menu.rows[r].selectable());
-                // Kembali ke induk submenu: submenu tetap; ke baris lain: tutup setelah jeda.
+                // Back to the submenu's parent: keep the submenu; another row: close after the delay.
                 if self.levels.len() > i + 1 {
                     if row == Some(self.levels[i + 1].parent) {
                         self.pending_close = None;
@@ -810,7 +810,7 @@ impl Session {
                 } else {
                     self.pending_close = None;
                 }
-                // Tingkat di atasnya tetap menyorot baris yang membuka anaknya.
+                // Levels above keep highlighting the row that opened their child.
                 for j in 0..i {
                     let parent = self.levels[j + 1].parent;
                     self.set_hover(j, Some(parent));
@@ -927,7 +927,7 @@ impl Session {
         }
     }
 
-    /// Baris dipilih: kedip (padam 50 ms, nyala 50 ms), lalu pemilik diberi tahu dan menu memudar.
+    /// Row chosen: blink (off 50 ms, on 50 ms), then the owner is notified and the menu fades.
     fn choose(&mut self, i: usize, r: usize) {
         let id = self.levels[i].menu.rows[r].id;
         self.stop_timers();
@@ -948,14 +948,14 @@ impl Session {
             Phase::Blink(_) => {
                 self.kill(TIMER_BLINK);
                 self.phase = Phase::Fading;
-                // Aplikasi kembali ke depan sebelum aksinya (kombinasi tombol) dijalankan.
+                // The app returns to the foreground before its action (a key combination) runs.
                 self.give_back();
-                // SAFETY: capture milik kita.
+                // SAFETY: our own capture.
                 unsafe {
                     let _ = ReleaseCapture();
                 }
                 let m_px = self.px(self.metrics.margin) as f32;
-                // Setelah kedip, menu hanya memudar 160 ms (tanpa susut).
+                // After the blink the menu only fades over 160 ms (no shrink).
                 let motion = Motion {
                     fade_out: crate::motion::Track {
                         ms: FADE_MS,
@@ -972,7 +972,7 @@ impl Session {
                             .is_some_and(|h| h.close_anim(c, anchor, &motion))
                     })
                 });
-                // Aksi berjalan selama menu memudar.
+                // The action runs while the menu fades.
                 post(self.owner, WM_MENU_DONE, id as usize, 0);
                 self.timer(TIMER_FADE, if faded { FADE_MS + 20 } else { 1 });
             }
@@ -1079,7 +1079,7 @@ impl Session {
                 self.kill(TIMER_CLOSE);
                 if let Some(keep) = self.pending_close.take() {
                     self.truncate(keep);
-                    // Baris yang sekarang disorot mungkin punya submenu sendiri.
+                    // The newly highlighted row may have its own submenu.
                     let i = keep - 1;
                     if let Some(r) = self.levels.get(i).and_then(|l| l.hover) {
                         if self.levels[i].menu.rows[r].submenu.is_some() {
@@ -1115,19 +1115,19 @@ impl Session {
 fn destroy_level(level: Level) {
     let hwnd = level.hwnd;
     drop(level.host);
-    // SAFETY: jendela milik kita, di thread ini.
+    // SAFETY: our own window, on this thread.
     unsafe {
         let _ = DestroyWindow(hwnd);
     }
 }
 
-/// Titik layar dari lparam pesan mouse (koordinat klien `hwnd`).
+/// Screen point from a mouse message lparam (client coordinates of `hwnd`).
 fn screen_point(hwnd: HWND, lparam: LPARAM) -> (i32, i32) {
     let mut p = POINT {
         x: (lparam.0 & 0xFFFF) as i16 as i32,
         y: ((lparam.0 >> 16) & 0xFFFF) as i16 as i32,
     };
-    // SAFETY: struct lokal.
+    // SAFETY: local struct.
     unsafe {
         let _ = ClientToScreen(hwnd, &mut p);
     }
@@ -1165,7 +1165,7 @@ fn handle(s: &mut Session, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             Flow::Keep
         }
         WM_TIMER => s.on_timer(wparam.0),
-        // Jendela lain mengambil capture atau aktivasi (Alt+Tab, tombol Windows, ...): tutup.
+        // Another window took capture or activation (Alt+Tab, Windows key, ...): close.
         WM_CAPTURECHANGED if open && HWND(lparam.0 as *mut _) != s.root() => Flow::Dismiss,
         WM_ACTIVATE if open && (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => Flow::Dismiss,
         WM_CANCELMODE if open => Flow::Dismiss,
@@ -1179,7 +1179,7 @@ fn handle(s: &mut Session, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_MOUSEACTIVATE => {
-            // Submenu tidak pernah aktif; menu utama boleh.
+            // A submenu is never activated; the main menu may be.
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             if ex & WS_EX_NOACTIVATE.0 != 0 {
                 return LRESULT(MA_NOACTIVATE as isize);
@@ -1204,7 +1204,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         _ => {}
     }
-    // Pesan bersarang (dari SetWindowPos, DestroyWindow, SetCapture, ...) jatuh ke bawaan.
+    // Nested messages (from SetWindowPos, DestroyWindow, SetCapture, ...) fall to the default.
     let outcome = SESSION.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
         let session = slot.as_mut()?;
@@ -1214,7 +1214,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         let flow = handle(session, hwnd, msg, wparam, lparam)?;
         if flow == Flow::Dismiss {
             let s = slot.take()?;
-            // Aplikasi lain merebut fokus/capture: biarkan.
+            // Another app took focus/capture: leave it.
             let restore = msg != WM_ACTIVATE && msg != WM_CAPTURECHANGED;
             finish(s, restore);
         }

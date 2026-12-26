@@ -1,5 +1,5 @@
-//! Gambar menu: bayangan (permukaan sendiri, digambar sekali per ukuran) dan kartu (lapisan warna,
-//! baris, sorotan, tepi). Piksel logis; jendela = kartu + `margin` di setiap sisi.
+//! Menu painting: the shadow (own surface, painted once per size) and the card (color layer, rows,
+//! highlight, edge). Logical pixels; window = card + `margin` on every side.
 
 use windows::core::{w, Interface, Result, HSTRING};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -42,7 +42,7 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn new(family: &str, m: &Metrics) -> Result<Self> {
-        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        // SAFETY: shared DirectWrite factory; the string lives for the duration of the call.
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let text = font_family(&factory, family, "Segoe UI");
@@ -88,14 +88,14 @@ impl Fonts {
         }
     }
 
-    /// Lebar teks satu baris, dibulatkan ke atas.
+    /// Single-line text width, rounded up.
     pub fn measure(&self, text: &str, font: Font) -> f32 {
         let format = match font {
             Font::Row => &self.row,
             Font::Header => &self.header,
         };
         let wide: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: buffer hidup selama panggilan.
+        // SAFETY: the buffer lives for the duration of the call.
         unsafe {
             let mut metrics = DWRITE_TEXT_METRICS::default();
             self.factory
@@ -107,14 +107,14 @@ impl Fonts {
     }
 }
 
-/// Satu kartu menu yang akan digambar.
+/// One menu card to paint.
 pub struct Card<'a> {
     pub menu: &'a Menu,
     pub layout: &'a Layout,
     pub hover: Option<usize>,
-    /// Isi yang tergulir ke atas (lihat `Layout::offsets`).
+    /// How far the content is scrolled up (see `Layout::offsets`).
     pub offset: f32,
-    /// Tinggi kartu yang terlihat.
+    /// Visible card height.
     pub view: f32,
     pub look: &'a MenuLook,
     pub metrics: &'a Metrics,
@@ -129,9 +129,9 @@ fn paint(c: (Rgb, f32)) -> D2D1_COLOR_F {
     color(c.0, c.1)
 }
 
-/// Bayangan lembut di sekeliling kartu (`card` = ukuran kartu, piksel logis), dipotong di bawah
-/// kartu supaya tidak menggelapkan blur. `cut_above`: bagian di atas kartu juga dikosongkan
-/// (menu yang menempel di bawah bar tidak membayangi bar).
+/// Soft shadow around the card (`card` = card size, logical pixels), cut out under the card so it does
+/// not darken the blur. `cut_above`: the area above the card is cleared too (a menu attached under
+/// the bar must not shade the bar).
 pub fn shadow(
     dc: &ID2D1DeviceContext,
     card: (f32, f32),
@@ -142,7 +142,7 @@ pub fn shadow(
     shadow_raw(dc, card, m.margin, m.radius, look.shadow, cut_above)
 }
 
-/// Bayangan lembut dengan parameter langsung (dipakai menu dan panel status).
+/// Soft shadow with direct parameters (used by menus and status panels).
 pub fn shadow_raw(
     dc: &ID2D1DeviceContext,
     card: (f32, f32),
@@ -156,7 +156,7 @@ pub fn shadow_raw(
     }
     let (w, h) = card;
     let body = rounded(rect(margin, margin, w, h), radius);
-    // SAFETY: di antara BeginDraw dan EndDraw; target dikembalikan sebelum keluar.
+    // SAFETY: between BeginDraw and EndDraw; the target is restored before returning.
     unsafe {
         let world = {
             let mut t = Matrix3x2::default();
@@ -198,7 +198,7 @@ pub fn shadow_raw(
             D2D1_COMPOSITE_MODE_SOURCE_OVER,
         );
 
-        // Kosongkan di bawah kartu (dan di atasnya untuk menu/panel bar).
+        // Clear under the card (and above it for bar menus and panels).
         let clear = dc.CreateSolidColorBrush(&color(Rgb(0, 0, 0), 0.0), None)?;
         dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
         dc.FillRoundedRectangle(&body, &clear);
@@ -217,13 +217,13 @@ struct Pen<'a> {
 
 impl Pen<'_> {
     fn set(&self, c: (Rgb, f32)) {
-        // SAFETY: brush milik dc ini.
+        // SAFETY: the brush belongs to this dc.
         unsafe { self.brush.SetColor(&paint(c)) }
     }
 
     fn text(&self, s: &str, format: &IDWriteTextFormat, r: D2D_RECT_F) {
         let wide: Vec<u16> = s.encode_utf16().collect();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide,
@@ -237,14 +237,14 @@ impl Pen<'_> {
     }
 }
 
-/// Kartu: lapisan warna, baris, panah gulir, tepi 1 px.
+/// Card: color layer, rows, scroll arrows, 1 px edge.
 pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
     let m = c.metrics;
     let look = c.look;
     let (x0, y0) = (m.margin, m.margin);
     let w = c.layout.width;
     let snap = |v: f32| (v * c.scale).round() / c.scale;
-    // SAFETY: di antara BeginDraw dan EndDraw; setiap Push dipasangkan dengan Pop.
+    // SAFETY: between BeginDraw and EndDraw; every Push is paired with a Pop.
     unsafe {
         let pen = Pen {
             dc,
@@ -351,7 +351,7 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
                     } else {
                         look.disabled
                     };
-                    // Teks duduk 0.5 px di atas tengah agar terlihat terpusat.
+                    // Text sits 0.5 px above center so it looks centered.
                     let ty = y - 0.5;
                     pen.set(ink);
                     if row.checked {
@@ -411,7 +411,7 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
                 None,
             );
         } else {
-            // Sama persis dengan panel kartu (Wi-Fi, Bluetooth, Baterai, ...): menu dan panel satu tepi.
+            // Same as the card panels (Wi-Fi, Bluetooth, Battery, ...): menus and panels share one edge.
             draw_glass_rim(
                 dc,
                 rect(x0, y0, w, c.view),
@@ -427,12 +427,12 @@ pub fn card(dc: &ID2D1DeviceContext, fonts: &Fonts, c: &Card) -> Result<()> {
     Ok(())
 }
 
-/// Tepi kaca (gaya Clear & Frosted):
-/// - kaca "regular" (menu): garis gelap sangat tipis di luar memisahkan kaca dari latar;
-/// - kaca "clear" (modul Pusat Kontrol): tanpa garis gelap, benang putih lebih terang;
-/// - kilau spekular: cahaya dari kiri-atas (lebih kuat) dan pantulan kanan-bawah (lebih lemah),
-///   memudar ke tengah sisi; `spec` = 0 mematikan kilau sudut (hanya benang tipis keliling);
-/// - `k` = kekuatan keseluruhan.
+/// Glass edge (Clear and Frosted looks):
+/// - "regular" glass (menus): a very thin dark line outside separates the glass from the backdrop;
+/// - "clear" glass (Control Center modules): no dark line, brighter white thread;
+/// - specular shine: light from the top left (stronger) and a bottom-right reflection (weaker),
+///   fading towards the middle of the sides; `spec` = 0 turns off the corner shine (thin outline only);
+/// - `k` = overall strength.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_glass_rim(
     dc: &ID2D1DeviceContext,
@@ -461,7 +461,7 @@ pub fn draw_glass_rim(
         )
     };
     let white = Rgb(255, 255, 255);
-    // SAFETY: di antara BeginDraw dan EndDraw.
+    // SAFETY: between BeginDraw and EndDraw.
     unsafe {
         if !clear {
             let line = dc.CreateSolidColorBrush(
@@ -506,7 +506,7 @@ pub fn draw_glass_rim(
             };
             let lit = corner(r.left, r.top, d, d)?;
             let back = corner(r.right, r.bottom, -d, -d)?;
-            // Dua cincin 1 px dari luar ke dalam: benang tajam, lalu sisa kilau yang sangat lemah.
+            // Two 1 px rings from outside in: a sharp thread, then a very faint afterglow.
             for (i, a) in [(0.0f32, 0.85f32), (1.0, 0.10)] {
                 let rr = inset((1.0 + i) * px);
                 lit.SetOpacity((a * 0.42 * gain).min(1.0));

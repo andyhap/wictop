@@ -1,16 +1,16 @@
-//! Permukaan jendela menu. Jalur utama Windows.UI.Composition: visual "host backdrop" (blur DWM dari
-//! apa yang ada di belakang jendela; radius blur ditentukan Windows) yang dipotong persegi membulat
-//! antialias, di atasnya permukaan Direct2D untuk bayangan dan kartu. Cadangan kalau compositor
-//! tidak tersedia: DirectComposition biasa tanpa blur (lapisan warna saja).
+//! Menu window surfaces. Main path is Windows.UI.Composition: a "host backdrop" visual (DWM blur of what
+//! is behind the window; Windows picks the blur radius) clipped to an antialiased rounded rectangle, with
+//! a Direct2D surface on top for the shadow and card. Fallback when the compositor is unavailable:
+//! plain DirectComposition without blur (color layer only).
 //!
-//! Material kaca per gaya (tanpa tangkapan layar, tanpa loop render; semua dikerjakan DWM di GPU):
-//! - Classic: host backdrop polos.
-//! - Clear: host backdrop + saturasi D2D (vibrancy; blur DWM sudah ada, kaca tetap "bening").
-//! - Frosted: host backdrop + blur gaussian tambahan + saturasi (kaca buram/leitoso).
+//! Glass material per look (no screen capture, no render loop; DWM does everything on the GPU):
+//! - Classic: plain host backdrop.
+//! - Clear: host backdrop + D2D saturation (vibrancy; DWM already blurs, so the glass stays clear).
+//! - Frosted: host backdrop + extra Gaussian blur + saturation (milky glass).
 //!
-//! Bila driver menolak rantai efek, jatuh ke host backdrop polos.
+//! If the driver rejects the effect chain, it falls back to the plain host backdrop.
 //!
-//! Satuan visual pada DesktopWindowTarget adalah piksel fisik.
+//! Visual units on a DesktopWindowTarget are physical pixels.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -50,17 +50,17 @@ use crate::motion::{Curve, Motion};
 use crate::render::{prepare, Canvas, Gpu};
 use crate::theme::GlassMaterial;
 
-/// DWMWA_USE_HOSTBACKDROPBRUSH: izinkan host backdrop brush di jendela ini.
+/// DWMWA_USE_HOSTBACKDROPBRUSH: allows a host backdrop brush on this window.
 const USE_HOST_BACKDROP: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(17);
 
-/// Nilai properti efek D2D untuk Composition (urutan = indeks properti D2D).
+/// D2D effect property values for Composition (order = D2D property index).
 #[derive(Clone, Copy)]
 enum Prop {
     F32(f32),
     U32(u32),
 }
 
-/// Satu efek D2D bawaan yang dijelaskan ke Composition (yang biasanya dikerjakan Win2D).
+/// One built-in D2D effect described to Composition (Win2D normally does this).
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
 struct D2dEffect {
     name: RefCell<HSTRING>,
@@ -103,7 +103,7 @@ impl IGraphicsEffectD2D1Interop_Impl for D2dEffect_Impl {
         _index: *mut u32,
         _mapping: *mut GRAPHICS_EFFECT_PROPERTY_MAPPING,
     ) -> Result<()> {
-        // Tidak ada properti yang dianimasikan lewat nama.
+        // No property is animated by name.
         Err(E_INVALIDARG.into())
     }
     fn GetPropertyCount(&self) -> Result<u32> {
@@ -129,7 +129,7 @@ fn source() -> Result<IGraphicsEffectSource> {
     CompositionEffectSourceParameter::Create(h!("src"))?.cast()
 }
 
-/// Blur gaussian D2D: deviasi, optimasi SPEED (0), tepi HARD (1) agar tepi tidak menggelap.
+/// D2D Gaussian blur: deviation, SPEED optimization (0), HARD border (1) so edges do not darken.
 fn blur(sigma: f32, input: IGraphicsEffectSource) -> IGraphicsEffect {
     D2dEffect::wrap(
         CLSID_D2D1GaussianBlur,
@@ -142,7 +142,7 @@ fn saturate(amount: f32, input: IGraphicsEffectSource) -> IGraphicsEffect {
     D2dEffect::wrap(CLSID_D2D1Saturation, vec![Prop::F32(amount)], input)
 }
 
-/// Resep kaca per material (`glass::Recipe`), dari yang paling lengkap ke yang paling sederhana.
+/// Glass recipe per material (`glass::Recipe`), from the most complete to the simplest.
 fn glass_factory(
     compositor: &Compositor,
     material: GlassMaterial,
@@ -168,8 +168,8 @@ fn glass_factory(
     })
 }
 
-/// Compositor bersama untuk thread UI. Dibuat saat menu pertama dibuka lalu disimpan (ringan);
-/// permukaan dan visual tiap menu dilepas saat menu tertutup.
+/// Shared compositor for the UI thread. Created when the first menu opens and then kept (it is light);
+/// each menu's surfaces and visuals are released when the menu closes.
 pub struct Composer {
     _queue: DispatcherQueueController,
     compositor: Compositor,
@@ -180,8 +180,8 @@ pub struct Composer {
 
 impl Composer {
     pub fn new(gpu: &Gpu) -> Result<Self> {
-        // SAFETY: thread UI ini sudah COM STA; antrean dispatcher untuk thread ini sendiri,
-        // dipompa oleh message loop yang sudah ada.
+        // SAFETY: this UI thread is already a COM STA; the dispatcher queue belongs to this thread and is
+        // pumped by the existing message loop.
         unsafe {
             let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
                 dwSize: size_of::<DispatcherQueueOptions>() as u32,
@@ -220,7 +220,7 @@ impl Composer {
     }
 }
 
-/// Isi satu jendela menu.
+/// Contents of one menu window.
 pub enum Host {
     Glass(Glass),
     Plain(Plain),
@@ -233,7 +233,7 @@ pub struct Glass {
     brush: CompositionBrush,
     backdrop: SpriteVisual,
     clip: CompositionRoundedRectangleGeometry,
-    /// Potongan kaca terpisah (modul Pusat Kontrol Clear/Frosted), berbagi `brush`.
+    /// Separate glass pieces (Clear/Frosted Control Center modules), sharing `brush`.
     pieces: Vec<(SpriteVisual, CompositionRoundedRectangleGeometry)>,
     piece_rects: Vec<[f32; 6]>,
     blur: bool,
@@ -248,7 +248,7 @@ pub struct Plain {
 }
 
 fn set_attribute(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: BOOL) {
-    // SAFETY: ukuran yang dikirim sama dengan ukuran `value`.
+    // SAFETY: the size passed matches the size of `value`.
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -275,8 +275,8 @@ impl Host {
         }
     }
 
-    /// Ukuran jendela `window` (piksel), kartu di `card` (x, y, w, h piksel), sudut `radius`
-    /// piksel, `blur` = tampilkan blur di belakang kartu.
+    /// Size of the window `window` (pixels), card at `card` (x, y, w, h in pixels), corner `radius`
+    /// in pixels, `blur` = show the blur behind the card.
     pub fn arrange(
         &mut self,
         window: (u32, u32),
@@ -293,16 +293,16 @@ impl Host {
         }
     }
 
-    /// Kaca hanya di belakang potongan-potongan ini (x, y, w, h, radius; piksel), bukan di belakang
-    /// seluruh kartu. Kosong = kembali ke satu kartu.
+    /// Glass only behind these pieces (x, y, w, h, radius; pixels), not behind the whole card.
+    /// Empty = back to a single card.
     pub fn set_pieces(&mut self, pieces: &[[f32; 6]]) {
         if let Host::Glass(g) = self {
             let _ = g.set_pieces(pieces);
         }
     }
 
-    /// Gambar kartu, dan bayangan kalau `shadow_changed` (jalur Glass menyimpan bayangan di
-    /// permukaan sendiri; jalur cadangan selalu menggambar keduanya).
+    /// Paint the card, and the shadow if `shadow_changed` (the Glass path keeps the shadow on its own
+    /// surface; the fallback path always paints both).
     pub fn draw(
         &mut self,
         scale: f32,
@@ -327,7 +327,7 @@ impl Host {
         }
     }
 
-    /// Animasi tutup (pudar + susut) menurut `motion`; lama = `motion.fade_out.ms`.
+    /// Close animation (fade + shrink) following `motion`; duration = `motion.fade_out.ms`.
     pub fn close_anim(
         &self,
         composer: Option<&Composer>,
@@ -340,14 +340,14 @@ impl Host {
         }
     }
 
-    /// Animasi buka (pudar + skala) menurut `motion`. Dilewati pada jalur cadangan.
+    /// Open animation (fade + scale) following `motion`. Skipped on the fallback path.
     pub fn open_anim(&self, composer: Option<&Composer>, anchor: (f32, f32), motion: &Motion) {
         if let (Host::Glass(g), Some(c)) = (self, composer) {
             let _ = g.open_anim(c, anchor, motion);
         }
     }
 
-    /// Animasi buka submenu halus (pudar + skala 0.965 -> 1 + geser horizontal 5 px).
+    /// Smooth submenu open animation (fade + scale 0.965 -> 1 + 5 px horizontal slide).
     pub fn open_submenu_anim(&self, composer: Option<&Composer>, anchor: (f32, f32), slide_x: f32) {
         if let (Host::Glass(g), Some(c)) = (self, composer) {
             let _ = g.open_submenu_anim(c, anchor, slide_x);
@@ -360,7 +360,7 @@ fn draw_surface(
     scale: f32,
     paint: &dyn Fn(&ID2D1DeviceContext) -> Result<()>,
 ) -> Result<()> {
-    // SAFETY: BeginDraw selalu dipasangkan dengan EndDraw.
+    // SAFETY: BeginDraw is always paired with EndDraw.
     unsafe {
         let interop: ICompositionDrawingSurfaceInterop = surface.cast()?;
         let mut offset = POINT::default();
@@ -386,9 +386,9 @@ fn span(ms: u32) -> TimeSpan {
     }
 }
 
-/// Keyframe untuk satu kurva: bezier = satu keyframe di 1.0 dengan easing kubiknya; pegas =
-/// cuplikan tiap ~16 ms (linear di antaranya; DWM tetap menginterpolasi per frame layar).
-/// `put` menerima (progress, nilai kurva, easing).
+/// Keyframes for one curve: bezier = one keyframe at 1.0 with its cubic easing; spring = samples every
+/// ~16 ms (linear in between; DWM still interpolates per screen frame).
+/// `put` receives (progress, curve value, easing).
 fn insert_curve(
     compositor: &Compositor,
     ms: u32,
@@ -417,7 +417,7 @@ impl Glass {
     fn new(c: &Composer, hwnd: HWND, material: GlassMaterial) -> Result<Self> {
         set_attribute(hwnd, USE_HOST_BACKDROP, true.into());
         let compositor = &c.compositor;
-        // SAFETY: hwnd milik kita; target dibuat di thread pemilik jendela.
+        // SAFETY: our own hwnd; the target is created on the window's owner thread.
         let target = unsafe {
             compositor
                 .cast::<ICompositorDesktopInterop>()?
@@ -513,7 +513,7 @@ impl Glass {
         if self.size != window {
             self.size = window;
             for (visual, surface) in [&self.shadow, &self.content] {
-                // SAFETY: ukuran baru untuk permukaan milik kita.
+                // SAFETY: new size for our own surface.
                 unsafe {
                     surface
                         .cast::<ICompositionDrawingSurfaceInterop>()?
@@ -539,8 +539,8 @@ impl Glass {
         Ok(())
     }
 
-    /// Tutup: opasitas 1 -> 0 dan skala 1 -> `scale_to` mengikuti `Motion`, mulai dari nilai saat
-    /// ini (tutup di tengah buka tetap mulus).
+    /// Close: opacity 1 -> 0 and scale 1 -> `scale_to` following `Motion`, starting from the current
+    /// values (closing mid-open stays smooth).
     fn close_anim(&self, c: &Composer, anchor: (f32, f32), m: &Motion) -> Result<()> {
         let compositor = &c.compositor;
         self.root.SetCenterPoint(Vector3 {
@@ -565,8 +565,8 @@ impl Glass {
         self.root.StartAnimation(h!("Scale"), &scale)
     }
 
-    /// Buka: opasitas 0 -> 1 dan skala `scale_from` -> 1 mengikuti `Motion` (panel tidak
-    /// digeser saat buka).
+    /// Open: opacity 0 -> 1 and scale `scale_from` -> 1 following `Motion` (the panel is not moved while
+    /// opening).
     fn open_anim(&self, c: &Composer, anchor: (f32, f32), m: &Motion) -> Result<()> {
         let compositor = &c.compositor;
         self.root.SetCenterPoint(Vector3 {

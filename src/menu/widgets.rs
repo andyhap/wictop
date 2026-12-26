@@ -1,5 +1,5 @@
-//! Widget panel status yang bisa dipakai ulang (Baterai, Suara, dan panel berikutnya: Wi-Fi,
-//! Bluetooth, Pusat Kontrol): tata letak murni, hit test, dan gambar Direct2D.
+//! Reusable status panel widgets (Battery, Sound, and later panels: Wi-Fi, Bluetooth, Control Center):
+//! pure layout, hit testing, and Direct2D painting.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -30,7 +30,7 @@ use crate::ui_util::{push_opacity_in, rect, rounded_clamped as rounded};
 
 const WHITE_RGB: Rgb = Rgb(255, 255, 255);
 
-/// Ukuran standar widget (piksel logis, Classic).
+/// Standard widget metrics (logical pixels, Classic).
 pub const TITLE_H: f32 = 20.0;
 pub const SUBTITLE_H: f32 = 18.0;
 pub const SEPARATOR_H: f32 = 10.0;
@@ -50,11 +50,11 @@ pub const CC_SLIDER_TILE_H: f32 = 64.0;
 pub const CC_MEDIA_TILE_H: f32 = 64.0;
 pub const CC_BOTTOM_H: f32 = 40.0;
 pub const CC_CARD_PAIR_H: f32 = 64.0;
-/// Kisi Pusat Kontrol Clear/Frosted: 2 kolom 138, baris 62, jarak 14.
+/// Clear/Frosted Control Center grid: 2 columns of 138, row 62, gap 14.
 pub const CC_GRID_COL: f32 = 138.0;
 pub const CC_GRID_ROW: f32 = 62.0;
 pub const CC_GRID_GAP: f32 = 14.0;
-/// Tinggi kisi menurut ada/tidaknya Now Playing (4 baris, atau 3 baris tanpa Now Playing).
+/// Grid height with or without Now Playing (4 rows, or 3 rows without it).
 pub fn grid_height(media: bool) -> f32 {
     let rows = if media { 4.0 } else { 3.0 };
     rows * CC_GRID_ROW + (rows - 1.0) * CC_GRID_GAP
@@ -62,13 +62,13 @@ pub fn grid_height(media: bool) -> f32 {
 pub const CC_LIST_ROW_H: f32 = 46.0;
 pub const CC_EDIT_HEADER_H: f32 = 34.0;
 pub const CC_EDIT_H: f32 = 22.0;
-/// Lebar tombol "Edit Controls", "Windows Controls", dan jarak di antaranya.
+/// Widths of the "Edit Controls" and "Windows Controls" buttons and the gap between them.
 const CC_EDIT_W: f32 = 110.0;
 const CC_SIDE_W: f32 = 134.0;
 const CC_EDIT_GAP: f32 = 8.0;
 
-/// Rentang x (kiri, kanan; relatif ke tepi kiri panel) tombol utama dan tombol sampingan; grup
-/// keduanya terpusat di panel berlebar `width`. Tanpa tombol samping, tombol utama saja di tengah.
+/// x ranges (left, right; relative to the panel's left edge) of the main and side buttons; the pair is
+/// centered in a panel `width` wide. Without a side button the main button alone is centered.
 pub(crate) fn cc_edit_buttons(width: f32, has_side: bool) -> ((f32, f32), Option<(f32, f32)>) {
     if !has_side {
         let l = (width - CC_EDIT_W) / 2.0;
@@ -82,21 +82,21 @@ pub(crate) fn cc_edit_buttons(width: f32, has_side: bool) -> ((f32, f32), Option
 pub const BACK_HEADER_H: f32 = 28.0;
 pub const WEATHER_HEADER_H: f32 = 78.0;
 pub const WEATHER_HOURLY_H: f32 = 86.0;
-/// Kartu notifikasi: tinggi minimum 55, ikon 34 di x 13, teks di x 57,
-/// padding atas 11, baris judul 17, baris isi 16.
+/// Notification card: minimum height 55, icon 34 at x 13, text at x 57,
+/// top padding 11, title line 17, body line 16.
 pub const NOTIF_CARD_H: f32 = 55.0;
 const NOTIF_ICON: f32 = 34.0;
 const NOTIF_ICON_X: f32 = 13.0;
 const NOTIF_TEXT_X: f32 = NOTIF_ICON_X + NOTIF_ICON + 10.0;
 const NOTIF_PAD_V: f32 = 11.0;
 const NOTIF_PAD_R: f32 = 14.0;
-/// Tiap lapis tumpukan menjorok sejauh ini di bawah kartu depan (pt).
+/// Each stack layer is inset this far below the front card (pt).
 const PEEK_STEP: f32 = 5.0;
-/// Widget kecil Notification Center: persegi 164, jarak 16.
+/// Small Notification Center widget: 164 square, gap 16.
 pub const NC_WIDGETS_H: f32 = 164.0;
 
-/// Jam analog: muka hitam, angka putih, jarum jam & menit putih, titik oranye.
-/// `time` = "HH:MM"; jarum detik tidak digambar (panel hanya diperbarui tiap 2 detik).
+/// Analog clock: black face, white numerals, white hour and minute hands, orange dot.
+/// `time` = "HH:MM"; no second hand (the panel only refreshes every 2 seconds).
 fn analog_clock(pen: &Pen<'_>, fonts: &PanelFonts, tile: D2D_RECT_F, time: &str) {
     let (hh, mm) = time.split_once(':').unwrap_or(("0", "0"));
     let hh: f32 = hh.trim().parse().unwrap_or(0.0);
@@ -120,7 +120,7 @@ fn analog_clock(pen: &Pen<'_>, fonts: &PanelFonts, tile: D2D_RECT_F, time: &str)
     }
     let hand = |angle_deg: f32, len: f32, width: f32| {
         let a = angle_deg.to_radians();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             pen.dc.DrawLine(
                 Vector2 { X: cx, Y: cy },
@@ -140,16 +140,16 @@ fn analog_clock(pen: &Pen<'_>, fonts: &PanelFonts, tile: D2D_RECT_F, time: &str)
     pen.circle(cx, cy, 3.0);
 }
 
-/// Padding kiri/kanan kapsul "Clear" di sekitar teks.
+/// Horizontal padding of the "Clear" capsule around its text.
 const NC_CLEAR_PAD: f32 = 14.0;
 
 thread_local! {
-    /// Lebar teks "Clear" terukur (DirectWrite) dari gambar terakhir; hit test memakainya.
+    /// "Clear" text width measured (DirectWrite) in the last paint; hit testing uses it.
     static CLEAR_TEXT_W: std::cell::RefCell<Option<(String, f32)>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Lebar kapsul: lebar teks sebenarnya + padding. Sebelum teks pernah diukur (belum ada gambar),
-/// perkiraan per huruf.
+/// Capsule width: actual text width + padding. Before the text is first measured (nothing painted yet),
+/// a per-character estimate.
 fn nc_clear_width(label: &str) -> f32 {
     let text = CLEAR_TEXT_W.with(|c| match &*c.borrow() {
         Some((l, w)) if l == label => Some(*w),
@@ -158,7 +158,7 @@ fn nc_clear_width(label: &str) -> f32 {
     (text.unwrap_or(label.chars().count() as f32 * 6.4) + 2.0 * NC_CLEAR_PAD).max(56.0)
 }
 
-/// Ukur lebar satu baris teks dengan `format` (DirectWrite, pembulatan ke atas).
+/// Measure single-line text width with `format` (DirectWrite, rounded up).
 unsafe fn measure_text(format: &IDWriteTextFormat, s: &str) -> f32 {
     let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else {
         return 0.0;
@@ -172,7 +172,7 @@ unsafe fn measure_text(format: &IDWriteTextFormat, s: &str) -> f32 {
         .unwrap_or(0.0)
 }
 const NC_WIDGET_GAP: f32 = 16.0;
-/// Kolom teks 30 pt + jarak 6.
+/// 30 pt text column + 6 gap.
 const FIELD_H: f32 = 36.0;
 const HEADING_LARGE_H: f32 = 34.0;
 const HEADING_H: f32 = 30.0;
@@ -183,11 +183,11 @@ const METER_BAR_H: f32 = 6.0;
 const DEVICE_ROW_H: f32 = 40.0;
 const BIG_CODE_H: f32 = 56.0;
 const BUTTON_PAIR_H: f32 = 38.0;
-/// Perkiraan karakter per baris paragraf (kartu ±300 pt) dan tinggi satu baris.
+/// Estimated characters per paragraph line (card about 300 pt) and the height of one line.
 const PARA_CHARS: usize = 40;
 const PARA_LINE_H: f32 = 15.0;
 
-/// Jumlah baris bila `text` dibungkus per kata dengan lebar `max` karakter (minimal 1).
+/// Line count when `text` is word-wrapped at `max` characters (at least 1).
 pub fn wrap_count(text: &str, max: usize) -> usize {
     let (mut lines, mut cur) = (1usize, 0usize);
     for word in text.split_whitespace() {
@@ -212,7 +212,7 @@ pub fn wrap_count(text: &str, max: usize) -> usize {
     lines
 }
 
-/// Lebar dengan spasi akhir, tanpa pembulatan (posisi caret/seleksi).
+/// Width including trailing spaces, unrounded (caret/selection position).
 unsafe fn measure_caret(format: &IDWriteTextFormat, s: &str) -> f32 {
     let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) else {
         return 0.0;
@@ -226,22 +226,22 @@ unsafe fn measure_caret(format: &IDWriteTextFormat, s: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Rentang X (kartu) bagian dalam kolom teks dan tombol mata.
+/// Card x ranges of the text field interior and the eye button.
 fn field_box(spec: &PanelSpec) -> (f32, f32) {
     (spec.margin, spec.width - spec.margin)
 }
 
-/// Lebar teks (piksel logis) sampai indeks `i` pada kolom `id` — untuk klik mouse memilih caret.
+/// Text width (logical pixels) up to index `i` of field `id`, for placing the caret on mouse click.
 pub fn field_caret_at(id: u32, masked: bool, x_in_text: f32, fonts: &PanelFonts) -> usize {
     super::textedit::with(id, |t| {
         let n = t.len();
-        // SAFETY: DirectWrite dipakai di thread UI.
+        // SAFETY: DirectWrite is used on the UI thread.
         super::textedit::caret_at(n, x_in_text, |i| unsafe {
             measure_caret(&fonts.row, &t.display_prefix(i, masked))
         })
     })
 }
-/// Tinggi baris (dan kapsul + 1 pt jarak atas/bawah) tombol Clear.
+/// Row height of the Clear button (capsule + 1 pt padding top and bottom).
 const NC_CLEAR_H: f32 = 26.0;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -261,11 +261,11 @@ pub struct CcConnRow {
     pub title: String,
     pub subtitle: String,
     pub active: bool,
-    /// Warna lingkaran saat aktif (mis. ungu Focus); None = warna aksen.
+    /// Circle color when active (e.g. Focus purple); None = accent color.
     pub tint: Option<Rgb>,
 }
 
-/// Tanda di ujung kanan baris daftar Pusat Kontrol.
+/// Mark at the right end of a Control Center list row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListMark {
     None,
@@ -281,8 +281,8 @@ pub struct CcSmallTile {
     pub active: bool,
 }
 
-/// Piksel sampul album (BGRA premultiplied, persegi) milik pill, dibagi tanpa salinan. Dua nilai
-/// dianggap sama bila Arc-nya sama (tanpa membandingkan isi tiap pembaruan spec).
+/// Album art pixels (premultiplied BGRA, square) owned by the pill, shared without copying. Two values
+/// are equal if the Arc is the same (contents are not compared on every spec update).
 #[derive(Clone)]
 pub struct ArtPixels(pub Arc<Vec<u8>>);
 
@@ -299,7 +299,7 @@ impl std::fmt::Debug for ArtPixels {
 }
 
 impl ArtPixels {
-    /// Sisi persegi bila panjang buffer cocok (sisi x sisi x 4), selain itu None.
+    /// Square side if the buffer length matches (side x side x 4), otherwise None.
     pub fn side(&self) -> Option<u32> {
         let px = self.0.len() / 4;
         let side = (px as f64).sqrt().round() as usize;
@@ -315,14 +315,14 @@ struct ArtCache {
 }
 
 thread_local! {
-    /// Brush bitmap sampul terakhir: dibuat sekali per lagu pada perangkat host menu, dipakai ulang tiap frame.
+    /// Brush for the last art bitmap: created once per track on the menu host device, reused every frame.
     static ART_CACHE: RefCell<Option<ArtCache>> = const { RefCell::new(None) };
 }
 
-/// Isi `r` (sudut membulat `radius`) dengan sampul; false bila tak bisa (pemanggil menggambar placeholder).
+/// Fill `r` (corner `radius`) with the album art; false if not possible (caller draws a placeholder).
 ///
 /// # Safety
-/// Dipanggil di antara BeginDraw dan EndDraw pada `dc`.
+/// Call between BeginDraw and EndDraw on `dc`.
 unsafe fn fill_art(dc: &ID2D1DeviceContext, art: &ArtPixels, r: D2D_RECT_F, radius: f32) -> bool {
     use windows::Win32::Graphics::Direct2D::Common::{
         D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_SIZE_U,
@@ -390,7 +390,7 @@ unsafe fn fill_art(dc: &ID2D1DeviceContext, art: &ArtPixels, r: D2D_RECT_F, radi
     })
 }
 
-/// Isi Now Playing untuk kisi Clear.
+/// Now Playing contents for the Clear grid.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CcMedia {
     pub title: String,
@@ -405,26 +405,26 @@ pub struct CcMedia {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Widget {
-    /// Judul panel (tebal 13.5 pt). Opsional: teks kanan (mis. "85%") atau sakelar 38x22.
+    /// Panel title (13.5 pt bold). Optional right text (e.g. "85%") or a 38x22 switch.
     Title {
         label: String,
         right: String,
         toggle: Option<(u32, bool)>,
     },
-    /// Header halaman detail Pusat Kontrol dengan tombol kembali `‹` di kiri.
+    /// Control Center detail page header with a `‹` back button on the left.
     BackHeader {
         back_id: u32,
         label: String,
         toggle: Option<(u32, bool)>,
     },
-    /// Baris keterangan sekunder (mis. "Power Source: Power Adapter").
+    /// Secondary info line (e.g. "Power Source: Power Adapter").
     Subtitle { text: String },
-    /// Garis pemisah tipis.
+    /// Thin separator line.
     Separator,
-    /// Judul bagian 11 pt semibold (mis. "Output", "Apps", "Known Networks").
+    /// 11 pt semibold section title (e.g. "Output", "Apps", "Known Networks").
     SectionHeader { label: String },
-    /// Slider lebar penuh dengan ikon kiri/kanan (mis. volume utama di y=46).
-    /// Klik ikon kiri mengirim Click(mute_id) bila mute_id != 0.
+    /// Full-width slider with left/right icons (e.g. main volume at y=46).
+    /// Clicking the left icon sends Click(mute_id) if mute_id != 0.
     Slider {
         id: u32,
         mute_id: u32,
@@ -433,8 +433,8 @@ pub enum Widget {
         left_icon: &'static str,
         right_icon: &'static str,
     },
-    /// Slider per baris dengan label di kiri (slider mulai x=128, tinggi 30).
-    /// Klik label mengirim Click(mute_id) bila mute_id != 0.
+    /// Per-row slider with a label on the left (slider starts at x=128, height 30).
+    /// Clicking the label sends Click(mute_id) if mute_id != 0.
     LabeledSlider {
         id: u32,
         mute_id: u32,
@@ -442,22 +442,22 @@ pub enum Widget {
         value: f32,
         muted: bool,
     },
-    /// Baris pilihan dengan lingkaran ikon 26 pt di kiri (tinggi 32, mis. perangkat Output).
+    /// Choice row with a 26 pt icon circle on the left (height 32, e.g. Output devices).
     CircleRow {
         id: u32,
         label: String,
         icon: &'static str,
         active: bool,
     },
-    /// Baris aplikasi tray: ikon asli (snapshot Windows) + nama; klik kiri/kanan diteruskan.
+    /// Tray app row: real icon (Windows snapshot) + name; left/right clicks are passed on.
     TrayRow {
         id: u32,
         label: String,
         icon: Option<crate::system::tray::TrayIcon>,
     },
-    /// Baris aksi yang bisa diklik (mis. "Battery Settings…", "Sound Settings…").
+    /// Clickable action row (e.g. "Battery Settings…", "Sound Settings…").
     ActionRow { id: u32, label: String, height: f32 },
-    /// Baris atas Pusat Kontrol Classic: ubin konektivitas kiri (150x140) + Focus (65) + 2 ubin kecil.
+    /// Top of Classic Control Center: connectivity tile left (150x140) + Focus (65) + 2 small tiles.
     CcTopRow {
         conn: Box<[CcConnRow; 3]>,
         focus_id: u32,
@@ -467,7 +467,7 @@ pub enum Widget {
         left_small: CcSmallTile,
         right_small: CcSmallTile,
     },
-    /// Ubin slider Pusat Kontrol (Display / Sound, tinggi 64 + gap 10).
+    /// Control Center slider tile (Display / Sound, height 64 + 10 gap).
     CcSliderTile {
         title: String,
         status: String,
@@ -481,10 +481,10 @@ pub enum Widget {
         enabled: bool,
         left_icon: &'static str,
         right_icon: &'static str,
-        /// Mode sunting: != 0 = badge "−" (hapus) dan kartu bergaris putus; header = pilih ulang.
+        // Edit mode: != 0 = "−" badge (remove) and dashed card; header = pick again.
         remove_id: u32,
     },
-    /// Ubin Now Playing Pusat Kontrol (art 44x44, judul/artis, play/pause, next).
+    /// Control Center Now Playing tile (44x44 art, title/artist, play/pause, next).
     CcMediaTile {
         title: String,
         artist: String,
@@ -494,21 +494,21 @@ pub enum Widget {
         tint: Option<Rgb>,
         art: Option<ArtPixels>,
     },
-    /// Baris bawah Pusat Kontrol: tombol edit 40x40 + tombol Screenshot.
+    /// Bottom row of Control Center: 40x40 edit button + Screenshot button.
     CcBottomRow { edit_id: u32, shot_id: u32 },
-    /// Kisi Pusat Kontrol Clear/Frosted: kapsul konektivitas (Wi-Fi, Bluetooth, dst.) di kiri, Now Playing
-    /// persegi di kanan atas, dua tombol bulat di baris 3 kanan dan baris 4 kiri, kapsul Focus.
+    /// Clear/Frosted Control Center grid: connectivity capsules (Wi-Fi, Bluetooth, etc.) on the left, square
+    /// Now Playing top right, two round buttons on row 3 right and row 4 left, Focus capsule.
     CcGrid {
-        /// Tiga kapsul kiri lalu kapsul keempat (slot Focus).
+        /// Three left capsules, then the fourth capsule (Focus slot).
         caps: Box<[CcConnRow; 4]>,
-        /// None = tanpa Now Playing (kisi 3 baris).
+        /// None = no Now Playing (3-row grid).
         media: Option<CcMedia>,
         circles: Box<[CcSmallTile; 4]>,
-        /// Mode sunting: tiap slot bergaris putus; `media_remove` != 0 = badge "−" di Now Playing.
+        /// Edit mode: each slot dashed; `media_remove` != 0 = "−" badge on Now Playing.
         edit: bool,
         media_remove: u32,
     },
-    /// Kepala halaman sunting/pilih: judul kiri, tombol teks opsional (Reset) dan tombol utama (OK).
+    /// Edit/picker page header: title left, optional text button (Reset) and main button (OK).
     CcEditHeader {
         title: String,
         ok_label: String,
@@ -516,7 +516,7 @@ pub enum Widget {
         side_label: String,
         side_id: u32,
     },
-    /// Baris daftar kontrol (daftar pilih dan "All Controls"): ikon, nama, keterangan, tanda.
+    /// Control list row (picker and "All Controls"): icon, name, detail, mark.
     CcListRow {
         id: u32,
         icon: &'static str,
@@ -524,20 +524,20 @@ pub enum Widget {
         desc: String,
         mark: ListMark,
     },
-    /// Tombol kapsul kecil di tengah ("Edit Controls").
-    /// `side_id != 0`: tombol kedua di sebelahnya ("Windows Controls"); grup keduanya terpusat.
+    /// Small centered capsule button ("Edit Controls").
+    /// `side_id != 0`: a second button next to it ("Windows Controls"); the pair is centered.
     CcEditButton {
         id: u32,
         label: String,
         side_id: u32,
         side_label: String,
     },
-    /// Sepasang kartu aksi berdampingan (mis. Dark Mode & Night Light di halaman Display).
+    /// Pair of side-by-side action cards (e.g. Dark Mode & Night Light on the Display page).
     CcCardPair {
         left: CcSmallTile,
         right: CcSmallTile,
     },
-    /// Header panel Cuaca (tinggi 78): kota, ikon kondisi, suhu besar 34 pt, H/L.
+    /// Weather panel header (height 78): city, condition icon, 34 pt temperature, H/L.
     WeatherHeader {
         city: String,
         temp: String,
@@ -545,29 +545,29 @@ pub enum Widget {
         range: String,
         icon: &'static str,
         icon_color: Option<Rgb>,
-        /// != 0: nama kota (dengan ikon pin) bisa diklik untuk mengganti lokasi.
+        // != 0: the city name (with a pin icon) is clickable to change location.
         loc_id: u32,
     },
-    /// 5 kolom prakiraan per jam panel Cuaca (tinggi 86).
+    /// 5 hourly forecast columns of the Weather panel (height 86).
     WeatherHourly { hours: Vec<WeatherHourCell> },
-    /// Kartu notifikasi di Notification Center (tinggi 55 + gap 8; tumpukan > 1 menampilkan bayangan bawah).
+    /// Notification Center card (height 55 + 8 gap; a stack > 1 shows layers below).
     NotifCard {
         id: u32,
         close_id: u32,
         app: String,
         title: String,
         body: String,
-        /// Waktu relatif ("now", "5m ago", ...), rata kanan di baris judul.
+        // Relative time ("now", "5m ago", ...), right-aligned on the title line.
         time: String,
         icon: Option<crate::system::tray::TrayIcon>,
         stack_count: usize,
     },
-    /// Pill kaca "Clear" kecil di tengah (Pusat Notifikasi melayang); hanya pill yang bisa diklik.
+    /// Small centered "Clear" glass pill (floating Notification Center); only the pill is clickable.
     NcClear { id: u32, label: String },
-    /// Catatan satu baris rata tengah (mis. "3 more notifications").
+    /// Centered single-line note (e.g. "3 more notifications").
     Note { text: String },
-    /// Baris jaringan Wi-Fi (tinggi 32): lingkaran dengan bar sinyal 1-4, nama, gembok/ceklis di
-    /// kanan; `busy` = "Connecting…" dengan spinner; `forget_id` != 0 = tombol "lupakan" saat di-hover.
+    /// Wi-Fi network row (height 32): circle with 1-4 signal bars, name, lock/checkmark on the right;
+    /// `busy` = "Connecting…" with a spinner; `forget_id` != 0 = "forget" button on hover.
     WifiRow {
         id: u32,
         label: String,
@@ -577,8 +577,8 @@ pub enum Widget {
         busy: bool,
         forget_id: u32,
     },
-    /// Baris perangkat Bluetooth (tinggi 40): lingkaran ikon, nama, dan status di bawahnya;
-    /// `busy` = spinner + "Connecting…"; `forget_id` != 0 = tombol "lupakan" saat di-hover.
+    /// Bluetooth device row (height 40): icon circle, name, and status below it;
+    /// `busy` = spinner + "Connecting…"; `forget_id` != 0 = "forget" button on hover.
     DeviceRow {
         id: u32,
         label: String,
@@ -588,46 +588,46 @@ pub enum Widget {
         busy: bool,
         forget_id: u32,
     },
-    /// Kode besar rata tengah (PIN 6 digit pairing).
+    /// Large centered code (6-digit pairing PIN).
     BigCode { text: String },
-    /// Kolom teks satu baris (isi di `textedit::with(id)`); `masked` = bullet; `eye_id` != 0 = tombol mata.
+    /// Single-line field (text in `textedit::with(id)`); `masked` = bullets; `eye_id` != 0 = eye button.
     TextField {
         id: u32,
         placeholder: String,
         masked: bool,
         eye_id: u32,
     },
-    /// Dua tombol sejajar: Cancel (kiri) dan tombol utama (kanan).
+    /// Two buttons in a row: Cancel (left) and the main button (right).
     ButtonPair {
         cancel_id: u32,
         ok_id: u32,
         ok_label: String,
         ok_enabled: bool,
     },
-    /// Paragraf yang dibungkus (pesan galat atau keterangan panjang).
+    /// Wrapped paragraph (error message or long note).
     Paragraph { text: String, error: bool },
-    /// Judul besar panel (`large`) atau kepala bagian semibold dengan titik aksen kecil di kiri.
+    /// Large panel title (`large`) or semibold section header with a small accent dot on the left.
     Heading {
         label: String,
         accent: Option<Rgb>,
         large: bool,
     },
-    /// Dua angka besar berdampingan, masing-masing (nilai, label kecil di bawahnya).
+    /// Two large figures side by side, each (value, small label below).
     StatPair {
         left: (String, String),
         right: (String, String),
     },
-    /// Label di kiri, nilai di kanan; kontras teks penuh (bukan abu-abu pudar).
+    /// Label left, value right; full text contrast (not faded gray).
     KeyValue { label: String, value: String },
-    /// Label + teks kanan + kapsul progres `fraction` (0..1). `warn` = warna naik kuning/merah
-    /// pada >= 75% / >= 90% (untuk "terpakai"); tanpa `warn` selalu warna aksen.
+    /// Label + right text + progress capsule `fraction` (0..1). `warn` = color turns yellow/red at
+    /// >= 75% / >= 90% (for "used"); without `warn` always the accent color.
     Meter {
         label: String,
         right: String,
         fraction: f32,
         warn: bool,
     },
-    /// Sepasang widget Calendar + Clock di bawah Notification Center (tinggi 116).
+    /// Calendar + Clock widget pair under Notification Center (height 116).
     NcWidgets {
         cal_weekday: String,
         cal_day: String,
@@ -700,7 +700,7 @@ impl Widget {
     }
 }
 
-/// Definisi isi satu panel status.
+/// Contents of one status panel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelSpec {
     pub width: f32,
@@ -709,24 +709,24 @@ pub struct PanelSpec {
     pub top_pad: f32,
     pub bottom_pad: f32,
     pub widgets: Vec<Widget>,
-    /// ID aksi bawaan saat Enter ditekan (mis. Battery Settings…).
+    /// Default action id when Enter is pressed (e.g. Battery Settings…).
     pub enter_id: Option<u32>,
-    /// Petunjuk animasi isi (layar/mode dan getar); bawaan = tanpa animasi layar.
+    /// Content animation hint (screen/mode and shake); default = no screen animation.
     pub anim: SpecAnim,
 }
 
-/// Petunjuk animasi dari pemilik spec ke penggambar panel.
+/// Animation hints from the spec owner to the panel painter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SpecAnim {
-    /// Nomor layar (mode) bila panel ikut animasi pergantian layar; lebih besar = lebih dalam.
+    /// Screen (mode) number if the panel animates screen changes; higher = deeper.
     pub screen: Option<u8>,
-    /// Penghitung getar: naik = kolom teks bergetar sekali (password salah).
+    /// Shake counter: an increase shakes the text field once (wrong password).
     pub shake: u32,
-    /// Esc tanpa kolom berfokus mengirim `Event::Cancel` (mundur satu langkah) alih-alih menutup.
+    /// Esc with no focused field sends `Event::Cancel` (back one step) instead of closing.
     pub esc_cancel: bool,
 }
 
-/// Hasil tata letak widget di dalam kartu (koordinat kartu, piksel logis).
+/// Widget layout inside the card (card coordinates, logical pixels).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelLayout {
     pub width: f32,
@@ -734,7 +734,7 @@ pub struct PanelLayout {
     pub rows: Vec<(f32, f32)>,
 }
 
-/// Sasaran klik/seret di dalam panel.
+/// Click/drag target inside the panel.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
     Click(u32),
@@ -761,17 +761,17 @@ pub fn layout(spec: &PanelSpec) -> PanelLayout {
     }
 }
 
-/// Rentang X track slider penuh di kartu selebar `width`.
+/// Track x range of a full slider on a card `width` wide.
 pub fn full_slider_track(width: f32) -> (f32, f32) {
     (30.0, (width - 38.0).max(40.0))
 }
 
-/// Rentang X track slider berlabel (per-app) di kartu selebar `width`.
+/// Track x range of a labeled (per-app) slider on a card `width` wide.
 pub fn labeled_slider_track(width: f32) -> (f32, f32) {
     (LABELED_TRACK_X, (width - 16.0).max(LABELED_TRACK_X + 20.0))
 }
 
-/// Rentang X track slider di dalam ubin Pusat Kontrol.
+/// Track x range of the slider in a Control Center tile.
 pub fn cc_slider_track(width: f32, margin: f32, has_action: bool) -> (f32, f32) {
     let left = margin + 32.0;
     let right = if has_action {
@@ -782,16 +782,16 @@ pub fn cc_slider_track(width: f32, margin: f32, has_action: bool) -> (f32, f32) 
     (left, right.max(left + 40.0))
 }
 
-/// Sel kisi Clear (x, y, w, h; relatif ke kartu, y dari atas widget).
+/// Clear grid cell (x, y, w, h; x relative to the card, y from the widget top).
 pub struct GridCells {
-    /// Tiga kapsul kiri lalu kapsul keempat (slot Focus).
+    /// Three left capsules, then the fourth capsule (Focus slot).
     pub caps: [[f32; 4]; 4],
     pub media: Option<[f32; 4]>,
     pub circles: [[f32; 4]; 4],
 }
 
-/// Dengan Now Playing: media kanan atas (2 baris), bulat 0/1 kanan baris 3, bulat 2/3 kiri baris 4,
-/// kapsul keempat kanan baris 4. Tanpa Now Playing: kolom kanan = kapsul keempat, lalu dua pasang bulat.
+/// With Now Playing: media top right (2 rows), rounds 0/1 right on row 3, rounds 2/3 left on row 4,
+/// fourth capsule right on row 4. Without it: right column = fourth capsule, then two round pairs.
 pub fn grid_cells(margin: f32, media: bool) -> GridCells {
     let (c, r, g) = (CC_GRID_COL, CC_GRID_ROW, CC_GRID_GAP);
     let row = |i: f32| i * (r + g);
@@ -836,8 +836,8 @@ pub fn grid_cells(margin: f32, media: bool) -> GridCells {
     }
 }
 
-/// Posisi tombol putar/berikutnya di sel Now Playing (pusat x, pusat y; relatif kartu).
-/// Pusat tombol (sebelumnya, putar/jeda, berikutnya) di ubin Now Playing kisi Clear.
+/// Play/next button positions in the Now Playing cell (center x, center y; card-relative).
+/// Button centers (previous, play/pause, next) in the Clear grid Now Playing tile.
 fn grid_media_buttons(media: [f32; 4]) -> [(f32, f32); 3] {
     let cy = media[1] + media[3] - 26.0;
     let cx = media[0] + media[2] / 2.0;
@@ -848,12 +848,12 @@ fn inside(cell: [f32; 4], x: f32, y: f32) -> bool {
     x >= cell[0] && x <= cell[0] + cell[2] && y >= cell[1] && y <= cell[1] + cell[3]
 }
 
-/// Nilai slider 0..1 dari posisi X di dalam kartu.
+/// Slider value 0..1 from an x position inside the card.
 pub fn slider_value(x: f32, track_left: f32, track_right: f32) -> f32 {
     ((x - track_left) / (track_right - track_left).max(1.0)).clamp(0.0, 1.0)
 }
 
-/// Indeks baris di ketinggian `y` (koordinat kartu, sudah termasuk offset gulir).
+/// Row index at height `y` (card coordinates, scroll offset included).
 pub fn row_at(layout: &PanelLayout, y: f32, offset: f32) -> Option<usize> {
     let y = y + offset;
     layout
@@ -862,7 +862,7 @@ pub fn row_at(layout: &PanelLayout, y: f32, offset: f32) -> Option<usize> {
         .position(|&(top, bottom)| y >= top && y < bottom)
 }
 
-/// Hit test pada koordinat kartu `(x, y)` dengan gulir `offset`.
+/// Hit test at card coordinates `(x, y)` with scroll `offset`.
 pub fn hit(
     spec: &PanelSpec,
     layout: &PanelLayout,
@@ -1155,7 +1155,7 @@ pub fn hit(
                 return None;
             }
             if *remove_id != 0 {
-                // Mode sunting: badge "−" di kiri atas menghapus, bagian lain memilih ulang.
+                // Edit mode: the top-left "−" badge removes, anywhere else picks again.
                 if x <= spec.margin + 26.0 && ly <= 26.0 {
                     return Some((i, Hit::Click(*remove_id)));
                 }
@@ -1232,7 +1232,7 @@ pub fn hit(
             if ly > NOTIF_CARD_H || x < spec.margin || x > spec.width - spec.margin {
                 return None;
             }
-            // Tombol tutup: lingkaran di sudut kiri atas kartu (tampil saat disorot).
+            // Close button: circle at the card's top-left corner (shown on hover).
             let (cx, cy) = notif_close_center(spec.margin);
             if *close_id != 0 && (x - cx).hypot(ly - cy) <= 11.0 {
                 return Some((i, Hit::Click(*close_id)));
@@ -1259,7 +1259,7 @@ pub struct PanelFonts {
     tile_sub: IDWriteTextFormat,
     tile_center: IDWriteTextFormat,
     tile_center_bold: IDWriteTextFormat,
-    /// Tombol kapsul (OK): semibold rata tengah.
+    /// Capsule button (OK): semibold, centered.
     button: IDWriteTextFormat,
     tile_right: IDWriteTextFormat,
     temp_big: IDWriteTextFormat,
@@ -1275,7 +1275,7 @@ pub struct PanelFonts {
 
 impl PanelFonts {
     pub fn new(family: &str, font_size: f32) -> Result<Self> {
-        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        // SAFETY: shared DirectWrite factory; the string lives for the duration of the call.
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let text = font_family(&factory, family, "Segoe UI");
@@ -1454,12 +1454,12 @@ impl PanelFonts {
     }
 }
 
-/// Teks sekunder yang tetap terbaca di atas kaca blur (lebih kontras daripada `look.secondary`).
+/// Secondary text that stays readable on blurred glass (more contrast than `look.secondary`).
 fn soft_text(look: &PanelLook) -> (Rgb, f32) {
     (look.text.0, look.text.1 * 0.74)
 }
 
-/// Warna isi kapsul progres: aksen; dengan `warn` kuning mulai 75% dan merah mulai 90%.
+/// Progress capsule fill: accent; with `warn`, yellow from 75% and red from 90%.
 pub fn meter_tone(fraction: f32, warn: bool, accent: Rgb) -> Rgb {
     match fraction {
         f if warn && f >= 0.9 => tokens::DANGER,
@@ -1479,7 +1479,7 @@ struct Pen<'a> {
 
 impl Pen<'_> {
     fn set(&self, c: (Rgb, f32)) {
-        // SAFETY: brush milik dc ini.
+        // SAFETY: the brush belongs to this dc.
         unsafe { self.brush.SetColor(&paint(c)) }
     }
 
@@ -1488,7 +1488,7 @@ impl Pen<'_> {
             return;
         }
         let wide: Vec<u16> = s.encode_utf16().collect();
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe {
             self.dc.DrawText(
                 &wide,
@@ -1501,8 +1501,8 @@ impl Pen<'_> {
         }
     }
 
-    /// Teks di tengah `pill` (rect kapsul/tombol apa adanya): `format` harus rata tengah; rata tengah
-    /// vertikal datang dari paragraf DirectWrite, jadi tanpa offset manual.
+    /// Text centered in `pill` (the capsule/button rect as is): `format` must be center-aligned; vertical
+    /// centering comes from the DirectWrite paragraph, so there is no manual offset.
     fn centered(&self, s: &str, format: &IDWriteTextFormat, pill: D2D_RECT_F) {
         self.text(s, format, pill);
     }
@@ -1513,7 +1513,7 @@ impl Pen<'_> {
             radiusX: r,
             radiusY: r,
         };
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe { self.dc.FillEllipse(&e, &self.brush) }
     }
 
@@ -1523,12 +1523,12 @@ impl Pen<'_> {
             radiusX: r,
             radiusY: r,
         };
-        // SAFETY: di antara BeginDraw dan EndDraw.
+        // SAFETY: between BeginDraw and EndDraw.
         unsafe { self.dc.DrawEllipse(&e, &self.brush, width, None) }
     }
 }
 
-/// Ada spinner "Connecting…" yang perlu frame clock.
+/// A "Connecting…" spinner is showing and needs the frame clock.
 pub fn spins(spec: &PanelSpec) -> bool {
     spec.widgets.iter().any(|w| {
         matches!(
@@ -1538,7 +1538,7 @@ pub fn spins(spec: &PanelSpec) -> bool {
     })
 }
 
-/// Arah navigasi keyboard di daftar/grid pemilih.
+/// Keyboard navigation direction in the picker list/grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavDir {
     Up,
@@ -1547,7 +1547,7 @@ pub enum NavDir {
     Right,
 }
 
-/// Item yang bisa dinavigasi dengan keyboard (baris `CcListRow`): (indeks widget, id), berurutan.
+/// Keyboard-navigable items (`CcListRow` rows): (widget index, id), in order.
 pub fn nav_items(spec: &PanelSpec) -> Vec<(usize, u32)> {
     spec.widgets
         .iter()
@@ -1559,9 +1559,9 @@ pub fn nav_items(spec: &PanelSpec) -> Vec<(usize, u32)> {
         .collect()
 }
 
-/// Indeks item berikutnya di grid `cols` kolom berisi `count` item (urutan baris demi baris).
-/// Tidak membungkus: di tepi tetap di tempat. Tanpa seleksi (`None`): Bawah/Kanan memilih yang
-/// pertama, Atas/Kiri yang terakhir. Panah ke samping tidak berlaku di daftar satu kolom.
+/// Index of the next item in a `cols`-column grid of `count` items (row by row). No wrapping: stays put
+/// at the edges. With no selection (`None`): Down/Right picks the first, Up/Left the last. Sideways
+/// arrows do nothing in a single-column list.
 pub fn nav_step(cur: Option<usize>, count: usize, cols: usize, dir: NavDir) -> Option<usize> {
     if count == 0 {
         return None;
@@ -1583,7 +1583,7 @@ pub fn nav_step(cur: Option<usize>, count: usize, cols: usize, dir: NavDir) -> O
     Some(next)
 }
 
-/// Id kolom teks di panel, berurutan.
+/// Text field ids in the panel, in order.
 pub fn fields(spec: &PanelSpec) -> Vec<u32> {
     spec.widgets
         .iter()
@@ -1594,7 +1594,7 @@ pub fn fields(spec: &PanelSpec) -> Vec<u32> {
         .collect()
 }
 
-/// (masked, eye_id) kolom `id`.
+/// (masked, eye_id) of field `id`.
 pub fn field_info(spec: &PanelSpec, id: u32) -> Option<bool> {
     spec.widgets.iter().find_map(|w| match w {
         Widget::TextField {
@@ -1604,7 +1604,7 @@ pub fn field_info(spec: &PanelSpec, id: u32) -> Option<bool> {
     })
 }
 
-/// Pangkal kolom teks: (kiri teks, lebar terlihat) dalam koordinat kartu untuk baris `row`.
+/// Text field origin: (text left, visible width) in card coordinates for row `row`.
 pub fn field_text_origin(spec: &PanelSpec) -> (f32, f32) {
     let (l, r) = field_box(spec);
     let eye = spec
@@ -1614,14 +1614,14 @@ pub fn field_text_origin(spec: &PanelSpec) -> (f32, f32) {
     (l + 9.0, (r - l) - 18.0 - if eye { 22.0 } else { 0.0 })
 }
 
-/// Panel Pusat Notifikasi (kartu atau widget kalender/jam): satu-satunya yang isinya dianimasikan.
+/// Notification Center panel (cards or calendar/clock widgets): the only one whose content is animated.
 pub fn animates(spec: &PanelSpec) -> bool {
     spec.widgets
         .iter()
         .any(|w| matches!(w, Widget::NotifCard { .. } | Widget::NcWidgets { .. }))
 }
 
-/// Halaman utama Pusat Kontrol (kisi/ubin/slider): ubinnya muncul berurutan saat panel dibuka.
+/// Control Center main page (grid/tiles/sliders): its tiles appear in sequence when the panel opens.
 pub fn staggers_on_open(spec: &PanelSpec) -> bool {
     spec.widgets.iter().any(|w| {
         matches!(
@@ -1633,13 +1633,13 @@ pub fn staggers_on_open(spec: &PanelSpec) -> bool {
     })
 }
 
-/// Jumlah sel animasi di `CcGrid`: 4 kapsul (0..4), Now Playing (4), 4 tombol bulat (5..9).
+/// Animation cells in `CcGrid`: 4 capsules (0..4), Now Playing (4), 4 round buttons (5..9).
 pub const GRID_SLOTS: usize = 9;
 
-/// Jadwal masuk berurutan: satu `RowAnim` per widget (kisi tidak digerakkan sebagai satu baris) dan
-/// per sel kisi, diurut dari atas ke bawah lalu kiri ke kanan menurut letak sel di layar.
+/// Staggered entrance schedule: one `RowAnim` per widget (the grid does not move as one row) and per
+/// grid cell, ordered top to bottom then left to right by on-screen cell position.
 pub fn stagger_plan(spec: &PanelSpec) -> (Vec<RowAnim>, Vec<RowAnim>) {
-    // Unit: (indeks widget, atas, kiri, slot sel); slot `usize::MAX` = seluruh widget.
+    // Units: (widget index, top, left, cell slot); slot `usize::MAX` = the whole widget.
     let mut units: Vec<(usize, i32, i32, usize)> = Vec::new();
     for (i, wd) in spec.widgets.iter().enumerate() {
         if let Widget::CcGrid { media, .. } = wd {
@@ -1675,12 +1675,12 @@ pub fn stagger_plan(spec: &PanelSpec) -> (Vec<RowAnim>, Vec<RowAnim>) {
     (rows, cells)
 }
 
-/// Isi spec yang berubah dianimasikan (Pusat Notifikasi atau panel dengan layar bernomor).
+/// Changed spec content is animated (Notification Center or a screen-numbered panel).
 pub fn animates_content(spec: &PanelSpec) -> bool {
     animates(spec) || spec.anim.screen.is_some()
 }
 
-/// Baris yang sudah ada tetapi baru menjadi tersambung: ceklisnya muncul dengan skala.
+/// An existing row that just became connected: its checkmark scales in.
 pub fn pop_state(w: &Widget) -> bool {
     matches!(
         w,
@@ -1691,18 +1691,18 @@ pub fn pop_state(w: &Widget) -> bool {
     )
 }
 
-/// Awal vertikal baris yang masuk bila bukan naik 8 pt (pesan galat turun dari atas).
+/// Vertical start of an entering row when it is not the 8 pt rise (the error message drops from above).
 pub fn enter_dy(w: &Widget) -> Option<f32> {
     matches!(w, Widget::Paragraph { error: true, .. }).then_some(-super::anim::ERROR_DROP)
 }
 
-/// Skala awal baris yang masuk (kode PIN besar).
+/// Initial scale of an entering row (large PIN code).
 pub fn enter_scale(w: &Widget) -> Option<f32> {
     matches!(w, Widget::BigCode { .. }).then_some(super::anim::CODE_FROM)
 }
 
-/// Kunci identitas baris untuk mencocokkan baris lama dan baru saat spec berubah (isi seperti waktu
-/// relatif dan ikon tidak ikut, jadi baris yang sama tetap dikenali).
+/// Row identity key to match old and new rows on a spec change (content such as relative time and icon
+/// is excluded, so the same row is still recognized).
 pub fn row_key(w: &Widget) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1718,7 +1718,7 @@ pub fn row_key(w: &Widget) -> u64 {
         Widget::StatPair { left, right } => ("stat", &left.1, &right.1).hash(&mut h),
         Widget::CcSliderTile { title, .. } => ("slider", title).hash(&mut h),
         Widget::CcListRow { name, .. } => ("cclist", name).hash(&mut h),
-        // Menurut nama saja (bukan id/posisi) agar baris yang pindah bagian atau urutan bergeser.
+        // By name only (not id/position) so a row that changes section or order slides.
         Widget::WifiRow { label, .. } | Widget::DeviceRow { label, .. } => {
             ("dev", label).hash(&mut h)
         }
@@ -1727,14 +1727,14 @@ pub fn row_key(w: &Widget) -> u64 {
     h.finish()
 }
 
-/// Baris yang sedang keluar (sudah tak ada di spec): digambar di posisi lamanya dengan `fx`.
+/// A leaving row (no longer in the spec): drawn at its old position with `fx`.
 pub struct Leaving<'a> {
     pub widget: &'a Widget,
     pub rows: (f32, f32),
     pub fx: RowFx,
 }
 
-/// Baris yang sedang ditekan (umpan balik tekan): `id` = id elemen yang kena (tombol x, dll).
+/// Row being pressed (press feedback): `id` = id of the element hit (x button, etc.).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Press {
     pub row: usize,
@@ -1743,18 +1743,18 @@ pub struct Press {
 }
 
 pub struct PanelCard<'a> {
-    /// Efek animasi per baris (sejajar `spec.widgets`); kosong = diam.
+    /// Per-row animation effects (parallel to `spec.widgets`); empty = still.
     pub fx: &'a [RowFx],
-    /// Efek animasi per sel kisi Pusat Kontrol (`GRID_SLOTS`); kosong = diam.
+    /// Per-cell effects of the Control Center grid (`GRID_SLOTS`); empty = still.
     pub cells: &'a [RowFx],
     pub leaving: &'a [Leaving<'a>],
     pub press: Option<Press>,
-    /// Kolom teks yang memegang fokus keyboard dan fase kedip caret (menyala).
+    /// Text field with keyboard focus, and the caret blink phase (lit).
     pub focus: Option<u32>,
     pub caret_on: bool,
-    /// Cincin fokus kolom teks memudar masuk (0..1).
+    /// Text field focus ring fade-in (0..1).
     pub focus_amt: f32,
-    /// Tombol utama yang sedang memudar aktif/nonaktif: (ok_id, jumlah aktif 0..1).
+    /// Primary button fading between enabled and disabled: (ok_id, enabled amount 0..1).
     pub btn: Option<(u32, f32)>,
     pub spec: &'a PanelSpec,
     pub layout: &'a PanelLayout,
@@ -1767,9 +1767,9 @@ pub struct PanelCard<'a> {
     pub scale: f32,
 }
 
-/// Gambar kartu panel: lapisan warna, widget, tepi ganda Classic (luar gelap + dalam terang).
-/// Pusat Kontrol Clear/Frosted: halaman yang hanya berisi ubin digambar sebagai modul kaca
-/// terpisah tanpa wadah. Halaman detail tetap memakai kartu biasa.
+/// Paint the panel card: color layer, widgets, Classic double edge (dark outside + light inside).
+/// Clear/Frosted Control Center: a page made only of tiles is painted as separate glass modules with
+/// no container. Detail pages still use an ordinary card.
 pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
     look.floating
         && !spec.widgets.is_empty()
@@ -1794,7 +1794,7 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
                     | Widget::NcClear { .. }
             )
         })
-        // Pusat Notifikasi: wajib punya modul kaca (kartu/widget), kalau tidak panel kosong tanpa latar.
+        // Notification Center needs glass modules (cards/widgets), else the panel has no backdrop.
         && (spec.widgets.iter().any(|w| !matches!(
                 w,
                 Widget::Title { .. }
@@ -1804,19 +1804,19 @@ pub fn floats(spec: &PanelSpec, look: &PanelLook) -> bool {
             )))
 }
 
-/// Modul kaca yang digambar sejak `draw_panel` terakhir (x, y, w, h, radius; piksel logis
-/// termasuk margin). `None` = bukan mode modul.
+/// Glass modules painted since the last `draw_panel` (x, y, w, h, radius; logical pixels including
+/// margin). `None` = not module mode.
 #[derive(Default)]
 struct TileGlass {
-    /// (x, y, w, h, radius, opasitas).
+    /// (x, y, w, h, radius, opacity).
     pieces: Vec<[f32; 6]>,
-    /// Efek baris yang sedang digambar (dx, dy, opasitas): piece kaca ikut bergeser dan memudar.
+    /// Effect of the row being painted (dx, dy, opacity): its glass piece moves and fades with it.
     fx: (f32, f32, f32),
-    /// Gelap/terang sistem (teks modul selalu putih, tapi tint mengikuti tema).
+    /// System dark/light (module text is always white, but the tint follows the theme).
     dark: bool,
     frosted: bool,
     scale: f32,
-    /// Pusat Notifikasi: tint kaca yang lebih bening dan teks mengikuti tema (bukan putih).
+    /// Notification Center: clearer glass tint and text that follows the theme (not white).
     notif: bool,
 }
 
@@ -1825,17 +1825,17 @@ thread_local! {
 }
 
 thread_local! {
-    /// Skala ceklis tersambung pada baris yang sedang digambar (1 = normal).
+    /// Connected checkmark scale on the row being painted (1 = normal).
     static ROW_POP: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
 }
 
 thread_local! {
-    /// Seberapa dalam tombol x kartu yang sedang digambar ditekan (0..1).
+    /// How far the painted card's x button is pressed (0..1).
     static CLOSE_PRESS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
-/// Lapisan opasitas seragam untuk baris yang memudar (dipasangkan dengan `PopLayer`).
-/// Lapisan opasitas hanya bila baris benar-benar transparan.
+/// Uniform opacity layer for a fading row (paired with `PopLayer`).
+/// Opacity layer only if the row is actually transparent.
 fn opacity_layer_needed(alpha: f32) -> bool {
     alpha < 0.999
 }
@@ -1854,22 +1854,22 @@ unsafe fn push_opacity(dc: &ID2D1DeviceContext, alpha: f32) {
 }
 
 thread_local! {
-    /// Seberapa dalam baris yang sedang digambar ditekan (0..1); menggelapkan ubin kaca.
+    /// How far the painted row is pressed (0..1); darkens glass tiles.
     static ROW_PRESS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 thread_local! {
-    /// Panel yang sedang digambar adalah Pusat Notifikasi (untuk tint kartu non-kaca Classic).
+    /// The panel being painted is Notification Center (tint of Classic non-glass cards).
     static NOTIF_PANEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Ambil potongan kaca dari gambar terakhir (kosong bila panel tidak dalam mode modul).
+/// Take the glass pieces from the last paint (empty if the panel is not in module mode).
 pub fn take_pieces() -> Vec<[f32; 6]> {
     TILE_GLASS.with(|t| t.borrow_mut().take().map(|g| g.pieces).unwrap_or_default())
 }
 
-/// Radius modul kaca: Clear kapsul sampai 24; Frosted lebih kecil (14 untuk ubin lebar,
-/// 20 untuk ubin tinggi, selain itu kapsul sampai 16).
+/// Glass module radius: Clear capsules up to 24; Frosted smaller (14 for wide tiles,
+/// 20 for tall tiles, otherwise capsules up to 16).
 fn tile_radius(w: f32, h: f32, frosted: bool) -> f32 {
     if !frosted {
         (h / 2.0).min(24.0)
@@ -1882,7 +1882,7 @@ fn tile_radius(w: f32, h: f32, frosted: bool) -> f32 {
     }
 }
 
-/// Warna untuk halaman modul: teks & simbol putih di atas kaca.
+/// Colors for module pages: white text and symbols on glass.
 fn floating_look(look: &PanelLook, notif: bool) -> PanelLook {
     if notif {
         return *look;
@@ -1923,7 +1923,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
     let (x0, y0) = (c.margin, c.margin);
     let w = c.layout.width;
     let snap = |v: f32| (v * c.scale).round() / c.scale;
-    // SAFETY: di antara BeginDraw dan EndDraw; PushAxisAlignedClip dipasangkan dengan Pop.
+    // SAFETY: between BeginDraw and EndDraw; PushAxisAlignedClip is paired with Pop.
     unsafe {
         let pen = Pen {
             dc,
@@ -1947,7 +1947,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
             (Rgb(0, 0, 0), 0.08)
         };
 
-        // Baris spec + baris yang sedang keluar (indeks usize::MAX: tak pernah di-hover/ditekan).
+        // Spec rows plus leaving rows (index usize::MAX: never hovered or pressed).
         let items = spec
             .widgets
             .iter()
@@ -1995,7 +1995,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 });
                 let mut base = Matrix3x2::default();
                 dc.GetTransform(&mut base);
-                // Baris perangkat/Wi-Fi: skala hanya untuk ceklis (ROW_POP); baris lain: skala baris.
+                // Device/Wi-Fi rows: scale the checkmark only (ROW_POP); other rows: scale the row.
                 let pop_row = matches!(widget, Widget::WifiRow { .. } | Widget::DeviceRow { .. });
                 ROW_POP.with(|p| p.set(if pop_row { fx.scale } else { 1.0 }));
                 let sc = if pop_row { 1.0 } else { fx.scale };
@@ -2009,7 +2009,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     M32: cy * (1.0 - sc) + fx.dy,
                 };
                 dc.SetTransform(&(local * base));
-                // alpha penuh tidak butuh lapisan offscreen (hasil gambar sama).
+                // Full alpha needs no offscreen layer (same result).
                 if layered {
                     push_opacity(dc, fx.alpha);
                 }
@@ -2145,7 +2145,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 } => {
                     let (tl, tr) = full_slider_track(w);
                     let mid = y + h / 2.0;
-                    // Ikon speaker kiri (klik = bisu) & kanan.
+                    // Left (click = mute) and right speaker icons.
                     pen.set(if *muted { look.text } else { look.secondary });
                     pen.text(left_icon, &fonts.icon_sm, rect(x0 + 4.0, y, tl - 8.0, h));
                     pen.set(look.secondary);
@@ -2210,7 +2210,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             &pen.brush,
                         );
                     }
-                    let r = 13.0; // diameter 26 pt
+                    let r = 13.0; // Diameter 26 pt.
                     let cx = x0 + spec.margin + r;
                     let cy = y + h / 2.0;
                     pen.set(circle_fill(*active, look, inactive_circle));
@@ -2260,7 +2260,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     );
                 }
                 Widget::NcClear { label, .. } => {
-                    // Kapsul kaca kecil di tengah; teks mengisi seluruh kapsul (rata tengah dua arah).
+                    // Small centered glass capsule; text fills it (centered both ways).
                     let tw = measure_text(&fonts.tile_center, label);
                     CLEAR_TEXT_W.with(|cw| *cw.borrow_mut() = Some((label.clone(), tw)));
                     let pw = nc_clear_width(label);
@@ -2354,7 +2354,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let right_x = x0 + m + left_w + CC_GAP;
                     let right_w = (w - 2.0 * m - left_w - CC_GAP).max(60.0);
 
-                    // Ubin konektivitas kiri (150 x 140, radius 12).
+                    // Left connectivity tile (150 x 140, radius 12).
                     draw_tile(dc, &pen, rect(x0 + m, y, left_w, CC_TOP_H), look, false);
                     let row_h = (CC_TOP_H - 16.0) / 3.0;
                     for (idx, item) in conn.iter().enumerate() {
@@ -2393,7 +2393,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         );
                     }
 
-                    // Kolom kanan atas: ubin Focus (tinggi 65).
+                    // Top right column: Focus tile (65 tall).
                     let focus_h = 65.0;
                     let focus_hover = *focus_id != 0 && c.hover_id == Some(*focus_id);
                     draw_tile(
@@ -2438,7 +2438,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         pen.text(focus_sub, &fonts.tile_sub, rect(ftx, y + 32.0, ftw, 16.0));
                     }
 
-                    // Kolom kanan bawah: dua ubin kecil (65 x 65).
+                    // Bottom right column: two small tiles (65 x 65).
                     let sy = y + focus_h + CC_GAP;
                     let half = (right_w - CC_GAP) / 2.0;
                     draw_small_tile(
@@ -2483,8 +2483,8 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let editing = *remove_id != 0;
                     let hdr_hover = *header_id != 0 && c.hover_id == Some(*header_id);
                     if hdr_hover && !editing {
-                        // Sorotan header: pil yang seluruhnya berada di dalam sudut membulat tile
-                        // (radius tile menentukan inset), tanpa kotak yang menembus sudut.
+                        // Header highlight: a pill fully inside the tile's rounded corner
+                        // (the tile radius sets the inset), with no box poking through the corner.
                         let (inset, pr) = header_hover_shape(
                             tile_radius_for(look, tw, CC_SLIDER_TILE_H),
                             HEADER_HOVER_H,
@@ -2497,7 +2497,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             ),
                             &pen.brush,
                         );
-                        // Chevron punya sorotan bulat sendiri.
+                        // The chevron has its own round highlight.
                         pen.set(look.hover);
                         pen.circle(x0 + m + tw - 18.0, y + 4.0 + HEADER_HOVER_H / 2.0, 9.0);
                     }
@@ -2551,7 +2551,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let mid_y = y + 44.0;
                     let shown = if *muted || !*enabled { 0.0 } else { *value };
                     if look.glass == GlassMaterial::Classic {
-                        // Classic: kapsul tebal 22 pt mulai dari kolom ikon, simbol di dalamnya.
+                        // Classic: 22 pt thick capsule from the icon column, with the symbol inside.
                         draw_slider_track(
                             dc,
                             &pen,
@@ -2641,7 +2641,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     if !has_cover {
                         dc.FillRoundedRectangle(&art, &pen.brush);
                     }
-                    // Garis tipis: sampul terang tetap terlihat di ubin terang (Classic light).
+                    // Thin line: light art stays visible on a light tile (Classic light).
                     pen.set(if look.dark {
                         (WHITE_RGB, 0.12)
                     } else {
@@ -2730,7 +2730,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let cap_radius = |cell: [f32; 4]| {
                         pill(cell).unwrap_or_else(|| tile_radius(cell[2], cell[3], true))
                     };
-                    // Kapsul: lingkaran 42 di kiri, judul + keterangan lewat satu helper teks.
+                    // Capsule: 42 circle on the left, title and detail through one text helper.
                     for (k, (cell, item)) in g.caps.iter().zip(caps.iter()).enumerate() {
                         let cf = cell_begin(dc, cell_fx(c, k), x0, y, cell);
                         let hovered = c.hover_id.is_some_and(|h| h == item.detail_id && h != 0);
@@ -2779,7 +2779,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         }
                         cell_end(dc, cf);
                     }
-                    // Now Playing persegi: sampul kiri atas, judul, kontrol di bawah.
+                    // Square Now Playing: art top left, title, controls below.
                     if let (Some(cell), Some(media)) = (g.media, media) {
                         let cf = cell_begin(dc, cell_fx(c, 4), x0, y, &cell);
                         draw_tile_r(dc, &pen, at(cell), look, false, None);
@@ -2797,7 +2797,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                             );
                         }
                         let text_w = cell[2] - 32.0;
-                        // Judul dan artis: dua baris tetap di bawah sampul (tanpa media: satu baris).
+                        // Title and artist: two fixed lines under the art (one line without media).
                         if media.title.is_empty() {
                             tile_text(&pen, fonts, look, mx, text_w, my + 64.0, "Not Playing", "");
                         } else {
@@ -2861,7 +2861,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         }
                         cell_end(dc, cf);
                     }
-                    // Tombol bulat 62.
+                    // Round button 62.
                     for (k, (cell, tile)) in g.circles.iter().zip(circles.iter()).enumerate() {
                         let cf = cell_begin(dc, cell_fx(c, 5 + k), x0, y, cell);
                         let hovered = tile.id != 0 && c.hover_id == Some(tile.id);
@@ -3158,9 +3158,9 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let tw = w - 2.0 * m;
                     let radius = notif_radius(look);
                     if *stack_count > 1 {
-                        // Tumpukan: dua lapis sempit di belakang kartu depan, digambar hanya pada
-                        // bagian yang menjorok di bawahnya (clip), supaya tepi dan kilau lapisan
-                        // tidak tembus di dalam kartu depan yang tembus pandang.
+                        // Stack: two narrow layers behind the front card, painted only where they
+                        // stick out below it (clip), so their edges and shine do not show through
+                        // the translucent front card.
                         let below = y + NOTIF_CARD_H;
                         dc.PushAxisAlignedClip(
                             &rect(x0 + m - 1.0, below, tw + 2.0, PEEK_STEP * 2.0 + 1.0),
@@ -3199,7 +3199,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         hovered,
                         Some(radius),
                     );
-                    // Ikon aplikasi 34 pt (logo dari Windows; tanpa logo: huruf pertama nama aplikasi).
+                    // 34 pt app icon (logo from Windows; without one, the app name's first letter).
                     let ix = x0 + m + NOTIF_ICON_X;
                     let iy = y + (NOTIF_CARD_H - NOTIF_ICON) / 2.0;
                     let icon_r = rect(ix, iy, NOTIF_ICON, NOTIF_ICON);
@@ -3217,7 +3217,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let tx = x0 + m + NOTIF_TEXT_X;
                     let right = x0 + m + tw - NOTIF_PAD_R;
                     let top = y + NOTIF_PAD_V;
-                    // Waktu rata kanan di baris judul; jumlah tumpukan ikut di sana.
+                    // Time right-aligned on the title line; the stack count goes there too.
                     let when = if *stack_count > 1 {
                         format!("{time}  +{}", stack_count - 1)
                     } else {
@@ -3301,7 +3301,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let cy = y + h / 2.0;
                     pen.set(circle_fill(*connected, look, inactive_circle));
                     pen.circle(cx, cy, r);
-                    // Empat bar sinyal; yang melebihi kekuatan sinyal diredupkan.
+                    // Four signal bars; those above the signal strength are dimmed.
                     let (gc, ga) = circle_glyph(*connected, look);
                     for k in 0..4u8 {
                         let bh = 3.0 + 2.6 * k as f32;
@@ -3316,7 +3316,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     let tx = cx + r + 10.0;
                     let mut text_right;
                     if *busy {
-                        // Spinner 8 titik yang berputar (frame clock) + "Connecting…".
+                        // Rotating 8-dot spinner (frame clock) + "Connecting…".
                         let step = ((crate::frame::now_ms() / 85.0) as i64).rem_euclid(8) as f32;
                         let (sx, sy) = (right - 8.0, cy);
                         for k in 0..8 {
@@ -3533,7 +3533,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                         );
                         let caret_w =
                             measure_caret(&fonts.row, &t.display_prefix(t.caret(), *masked));
-                        // Gulir bila caret melewati sisi kanan.
+                        // Scroll when the caret passes the right side.
                         let scroll = (caret_w - (vis_w - 4.0)).max(0.0);
                         if t.is_empty() {
                             pen.set(look.secondary);
@@ -3586,7 +3586,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                     }
                     pen.set(look.text);
                     pen.centered("Cancel", &fonts.subtitle_center, cancel);
-                    // Aktif/nonaktif memudar (c.btn) alih-alih melompat.
+                    // Enable/disable fades (c.btn) instead of jumping.
                     let on = match c.btn {
                         Some((bid, amt)) if bid == *ok_id => amt.clamp(0.0, 1.0),
                         _ => {
@@ -3707,7 +3707,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
             return Ok(());
         }
         if look.glass != GlassMaterial::Classic {
-            // Clear / Frosted: tepi kaca "regular" (garis gelap tipis + kilau spekular).
+            // Clear / Frosted: "regular" glass edge (thin dark line + specular shine).
             return super::draw::draw_glass_rim(
                 dc,
                 rect(x0, y0, w, c.view),
@@ -3719,7 +3719,7 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
                 1.0,
             );
         }
-        // Tepi ganda Classic: luar gelap + dalam terang tipis (1 px fisik).
+        // Classic double edge: dark outside + thin light inside (1 physical px).
         let px = 1.0 / c.scale;
         if look.border_inner.1 > 0.0 {
             pen.set(look.border_inner);
@@ -3759,8 +3759,8 @@ pub fn draw_panel(dc: &ID2D1DeviceContext, fonts: &PanelFonts, c: &PanelCard) ->
     Ok(())
 }
 
-/// Lingkaran tombol: Classic aktif = biru aksen + simbol putih; Clear/Frosted aktif = putih 97%
-/// + simbol biru; tidak aktif = lingkaran redup + simbol warna teks.
+/// Button circle: Classic active = accent blue + white symbol; Clear/Frosted active = 97% white
+/// + blue symbol; inactive = dim circle + text-colored symbol.
 fn circle_fill(active: bool, look: &PanelLook, inactive: (Rgb, f32)) -> (Rgb, f32) {
     match (active, look.glass) {
         (false, _) => inactive,
@@ -3777,8 +3777,8 @@ fn circle_glyph(active: bool, look: &PanelLook) -> (Rgb, f32) {
     }
 }
 
-/// Slider per tema: Classic = kapsul tebal (tinggi = diameter kenop) dengan isi putih
-/// dan kenop putih di ujung isi; Clear/Frosted = garis tipis 4 pt, isi putih, tanpa kenop.
+/// Slider per look: Classic = thick capsule (height = knob diameter) with white fill and a white knob at
+/// the end of the fill; Clear/Frosted = thin 4 pt line, white fill, no knob.
 #[allow(clippy::too_many_arguments)]
 unsafe fn draw_slider_track(
     dc: &ID2D1DeviceContext,
@@ -3803,9 +3803,9 @@ unsafe fn draw_slider_track(
             (Rgb(0xE8, 0xE8, 0xE8), 1.0)
         });
         dc.FillRoundedRectangle(&rounded(rect(left, top, track_w, 2.0 * r), r), &pen.brush);
-        // Clear: kenop kapsul putih 20x16 berbayang yang selalu tampak, sehingga nilai
-        // tetap terbaca walau trilho terang dan isi putih nyaris sewarna (mode terang).
-        // Frosted tidak menampilkan kenop (kenop saat disorot belum ada).
+        // Clear: an always-visible 20x16 white capsule knob with a shadow, so the value stays
+        // readable even when the light track and white fill are nearly the same color (light mode).
+        // Frosted shows no knob (there is no hover knob yet).
         let knob = look.glass == GlassMaterial::Clear;
         let (kw, kh) = (20.0_f32, 16.0_f32);
         let kx = if knob {
@@ -3850,7 +3850,7 @@ unsafe fn draw_slider_track(
     let top = mid_y - r;
     pen.set(track_bg);
     dc.FillRoundedRectangle(&rounded(rect(left, top, track_w, h), r), &pen.brush);
-    // Isi sampai kenop: kenop menutup ujung isi (pada 0 kenop duduk di ujung kiri).
+    // Fill up to the knob: the knob covers the fill end (at 0 the knob sits at the left end).
     let x = left + h + v * (track_w - h).max(0.0);
     pen.set((WHITE_RGB, if look.dark { 0.95 } else { 1.0 }));
     dc.FillRoundedRectangle(&rounded(rect(left, top, x - left, h), r), &pen.brush);
@@ -3881,7 +3881,7 @@ unsafe fn draw_toggle(
     let knob_r = r - 2.0;
     let kx = if on { x + TOGGLE_W - r } else { x + r };
     let ky = y + r;
-    // Kenop di atas aksen terang (aksen Windows) memakai warna teks aksen; selain itu putih seperti semula.
+    // A knob on a light accent (Windows accent) uses the accent text color; otherwise white.
     pen.set((
         if on {
             look.accent_text
@@ -3903,7 +3903,7 @@ unsafe fn draw_tile(
     draw_tile_r(dc, pen, r, look, hovered, None)
 }
 
-/// `draw_tile` dengan radius tetap (lingkaran, kapsul penuh); None = radius modul tema.
+/// `draw_tile` with a fixed radius (circle, full capsule); None = the theme's module radius.
 unsafe fn draw_tile_r(
     dc: &ID2D1DeviceContext,
     pen: &Pen<'_>,
@@ -3915,22 +3915,22 @@ unsafe fn draw_tile_r(
     draw_tile_impl(dc, pen, r, look, hovered, radius, None, 1.0)
 }
 
-/// Isi ubin/kartu. `piece` = bagian ubin yang benar-benar tampak (piece kaca hanya sebesar itu);
-/// `k` mengalikan opasitas isi dan tepi (lapisan tumpukan makin ke belakang makin pudar).
-/// Efek masuk sel kisi ke-`slot` (diam bila tidak ada animasi).
+/// Tile/card fill. `piece` = the actually visible part of the tile (the glass piece is only that big);
+/// `k` scales fill and edge opacity (stack layers further back are fainter).
+/// Entrance effect of grid cell `slot` (still when not animating).
 fn cell_fx(c: &PanelCard, slot: usize) -> RowFx {
     c.cells.get(slot).copied().unwrap_or(RowFx::NONE)
 }
 
-/// Keadaan gambar sebuah sel yang sedang bergerak (lihat `cell_begin`/`cell_end`).
+/// Draw state of a moving cell (see `cell_begin`/`cell_end`).
 struct CellFx {
     moved: bool,
     layered: bool,
     base: Matrix3x2,
 }
 
-/// Mulai menggambar satu sel kisi dengan efek `fx` (geser, skala, opasitas; kaca ubin ikut). Tanpa
-/// efek tidak mengubah apa pun. Selalu dipasangkan dengan `cell_end`.
+/// Start drawing one grid cell with effect `fx` (offset, scale, opacity; the glass tile follows).
+/// Without an effect nothing changes. Always paired with `cell_end`.
 unsafe fn cell_begin(
     dc: &ID2D1DeviceContext,
     fx: RowFx,
@@ -3960,7 +3960,7 @@ unsafe fn cell_begin(
         };
         dc.SetTransform(&(local * base));
         if layered {
-            // Batas sel + 10 pt untuk tepi/kilau: lapisan sekecil ubin, bukan seluruh kartu.
+            // Cell bounds + 10 pt for edge/shine: the layer is tile-sized, not the whole card.
             let pad = 10.0;
             push_opacity_in(
                 dc,
@@ -4028,9 +4028,9 @@ unsafe fn draw_tile_impl(
         })
     });
     if let Some((radius, dark, scale, notif, frosted)) = glass {
-        // Clear: kaca jernih, tint tipis agar latar terlihat tembus. Frosted: kaca susu, tint
-        // pekat dan lebih terang, ditambah kerudung putih tipis. Kartu Pusat Notifikasi lebih bening
-        // daripada ubin Pusat Kontrol di kedua gaya.
+        // Clear: clear glass, thin tint so the backdrop shows through. Frosted: milky glass, denser and
+        // lighter tint plus a thin white veil. Notification Center cards are clearer than Control Center
+        // tiles in both looks.
         let rr = rounded(r, radius);
         let base = match (notif, frosted, dark) {
             (true, false, true) => (Rgb(26, 26, 28), 0.38),
@@ -4081,7 +4081,7 @@ unsafe fn draw_tile_impl(
     let fill = if hovered {
         look.hover
     } else if look.dark && NOTIF_PANEL.with(|n| n.get()) {
-        // Kartu Pusat Notifikasi Classic gelap: (0.13, 0.13, 0.14) 68%.
+        // Classic dark Notification Center card: (0.13, 0.13, 0.14) 68%.
         (Rgb(33, 33, 36), 0.68)
     } else if look.dark {
         (Rgb(255, 255, 255), 0.08)
@@ -4129,8 +4129,8 @@ unsafe fn draw_small_tile(
         rect(cx - 10.0, cy - 10.0, 20.0, 20.0),
     );
     pen.set(look.text);
-    // Label dua kata (mis. "Dark Mode") dipecah dua baris, bukan dipotong "Dark Mo…". Tiap baris di rect sendiri: DirectWrite membuang baris yang
-    // tidak muat penuh di satu rect.
+    // Two-word labels (e.g. "Dark Mode") split onto two lines instead of truncating to "Dark Mo…". Each line
+    // has its own rect: DirectWrite drops a line that does not fully fit in one rect.
     let label = two_line_label(&tile.label);
     let w = (r.right - r.left - 6.0).max(16.0);
     let lines: Vec<&str> = label.lines().collect();
@@ -4149,10 +4149,10 @@ unsafe fn draw_small_tile(
     }
 }
 
-/// Tinggi sorotan header slider (pil).
+/// Height of the slider header highlight (pill).
 const HEADER_HOVER_H: f32 = 22.0;
 
-/// Radius sudut tile menurut gaya kaca (sama dengan `tile_radius` yang dipakai `draw_tile`).
+/// Tile corner radius per glass look (same as `tile_radius` used by `draw_tile`).
 fn tile_radius_for(look: &PanelLook, w: f32, h: f32) -> f32 {
     match look.glass {
         GlassMaterial::Classic => CC_TILE_RADIUS,
@@ -4161,24 +4161,24 @@ fn tile_radius_for(look: &PanelLook, w: f32, h: f32) -> f32 {
     }
 }
 
-/// (inset, radius) sorotan pil setinggi `h` di sudut atas tile berradius `tile_r`: inset terkecil
-/// (minimal 4) agar seluruh pil berada di dalam lengkung sudut tile.
+/// (inset, radius) of a highlight pill `h` tall at the top corner of a tile with radius `tile_r`:
+/// smallest inset (at least 4) that keeps the whole pill inside the tile's corner curve.
 pub fn header_hover_shape(tile_r: f32, h: f32) -> (f32, f32) {
     let p = h / 2.0;
     let need = ((tile_r - p).max(0.0)) * (1.0 - std::f32::consts::FRAC_1_SQRT_2);
     (need.max(4.0), p)
 }
 
-/// Rentang X tombol kepala sunting: (utama, samping) di dalam kartu; `right` = tepi kanan area isi.
+/// x ranges of the edit header buttons: (main, side) on the card; `right` = content area right edge.
 pub fn edit_header_buttons(right: f32, side_label: &str) -> ((f32, f32), (f32, f32)) {
     let ok = (right - 60.0, right);
     let side_w = if side_label.is_empty() { 0.0 } else { 64.0 };
     (ok, (ok.0 - 6.0 - side_w, ok.0 - 6.0))
 }
 
-/// Persegi panjang teks judul/keterangan tile yang terpusat vertikal pada `cy`: dua baris rata
-/// kiri (judul di atas `cy`, keterangan di bawahnya, simetris), atau satu baris tepat di `cy`.
-/// Tinggi tiap rect tetap sehingga tile tidak melompat saat teks berubah.
+/// Title/detail text rects of a tile centered vertically on `cy`: two left-aligned lines (title above
+/// `cy`, detail below, symmetric), or one line exactly on `cy`.
+/// Each rect has a fixed height so the tile does not jump when the text changes.
 pub fn tile_text_rects(x: f32, w: f32, cy: f32, two_lines: bool) -> ([f32; 4], Option<[f32; 4]>) {
     if two_lines {
         ([x, cy - 18.0, w, 18.0], Some([x, cy, w, 18.0]))
@@ -4187,7 +4187,7 @@ pub fn tile_text_rects(x: f32, w: f32, cy: f32, two_lines: bool) -> ([f32; 4], O
     }
 }
 
-/// Teks tile terpusat: satu helper untuk semua tile (judul tebal + keterangan redup, elipsis).
+/// Centered tile text: one helper for all tiles (bold title + dim detail, ellipsis).
 #[allow(clippy::too_many_arguments)]
 unsafe fn tile_text(
     pen: &Pen<'_>,
@@ -4209,7 +4209,7 @@ unsafe fn tile_text(
     }
 }
 
-/// Garis putus halus di tepi slot + ikon tukar kecil (slot yang bisa diganti) dan badge "−".
+/// Faint dashed line at the slot edge + small swap icon (replaceable slot) and a "−" badge.
 #[allow(clippy::too_many_arguments)]
 unsafe fn edit_marks(
     dc: &ID2D1DeviceContext,
@@ -4270,7 +4270,7 @@ unsafe fn edit_marks(
     }
 }
 
-/// Pecah label ubin kecil pada spasi pertama bila lebih dari satu kata.
+/// Split a small tile label at the first space when it has more than one word.
 fn two_line_label(label: &str) -> std::borrow::Cow<'_, str> {
     match label.split_once(' ') {
         Some((a, b)) if label.chars().count() > 9 => format!("{a}\n{b}").into(),
@@ -4278,7 +4278,7 @@ fn two_line_label(label: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Radius kartu notifikasi per tema: Classic 17, Clear 22, Frosted 16.
+/// Notification card radius per look: Classic 17, Clear 22, Frosted 16.
 fn notif_radius(look: &PanelLook) -> f32 {
     match look.glass {
         GlassMaterial::Classic => 17.0,
@@ -4287,13 +4287,13 @@ fn notif_radius(look: &PanelLook) -> f32 {
     }
 }
 
-/// Pusat tombol tutup kartu notifikasi relatif terhadap baris (x dari tepi kiri panel).
+/// Center of the notification card close button relative to the row (x from the panel's left edge).
 fn notif_close_center(margin: f32) -> (f32, f32) {
     (margin + 4.0, 4.0)
 }
 
-/// Gambar ikon PBGRA ke `dst` (bitmap dibuat per gambar; panel hanya digambar ulang saat berubah).
-/// Cache kecil berurutan (FIFO) dengan batas jumlah; yang tertua dibuang saat penuh.
+/// Paint a PBGRA icon into `dst` (bitmap created per paint; the panel only repaints on change).
+/// Small bounded FIFO cache; the oldest entry is dropped when full.
 struct Fifo<K, V> {
     items: Vec<(K, V)>,
     max: usize,
@@ -4323,18 +4323,18 @@ impl<K: PartialEq, V> Fifo<K, V> {
     }
 }
 
-/// Kunci bitmap ikon: pemilik piksel (Arc dipegang agar alamatnya tidak dipakai ulang), ukuran, dan
-/// perangkat D2D (bitmap terikat pada perangkat).
+/// Icon bitmap key: pixel owner (the Arc is held so its address is not reused), size, and D2D device
+/// (bitmaps are bound to a device).
 type IconKey = (usize, u32, usize);
 
 type IconEntry = (Arc<[u8]>, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1);
 
 thread_local! {
-    /// Bitmap ikon notifikasi per perangkat; dibuat sekali, bukan tiap frame tiap kartu.
+    /// Notification icon bitmaps per device; created once, not per frame per card.
     static ICON_CACHE: RefCell<Fifo<IconKey, IconEntry>> = const { RefCell::new(Fifo::new(24)) };
 }
 
-/// Lepas bitmap ikon (dipanggil saat panel ditutup supaya memori kembali).
+/// Release the icon bitmaps (called when the panel closes to give the memory back).
 pub fn release_caches() {
     ICON_CACHE.with(|c| c.borrow_mut().clear());
 }
@@ -4409,7 +4409,7 @@ mod tests {
             assert!(((main.0) - (width - side.1)).abs() < 1e-3, "grup terpusat");
             assert!(main.0 >= 12.0, "margin kiri wajar");
         }
-        // Tanpa tombol samping: tombol utama saja di tengah.
+        // No side button: the main button alone, centered.
         let (main, none) = cc_edit_buttons(320.0, false);
         assert!(none.is_none());
         assert!(((main.0 + main.1) / 2.0 - 160.0).abs() < 1e-3);
@@ -4444,7 +4444,7 @@ mod tests {
     #[test]
     fn nav_step_grid_edges() {
         use NavDir::*;
-        // 3 kolom, 7 item: baris terakhir hanya satu item.
+        // 3 columns, 7 items: the last row has one item.
         assert_eq!(nav_step(Some(0), 7, 3, Right), Some(1));
         assert_eq!(nav_step(Some(2), 7, 3, Right), Some(2), "tepi kanan");
         assert_eq!(nav_step(Some(3), 7, 3, Left), Some(3), "tepi kiri");
@@ -4593,10 +4593,10 @@ mod tests {
             anim: Default::default(),
         };
         let l = layout(&spec);
-        // Sakelar di kanan judul.
+        // Switch right of the title.
         assert_eq!(hit(&spec, &l, 290.0, 20.0, 0.0), Some((0, Hit::Toggle(99))));
         assert_eq!(hit(&spec, &l, 50.0, 20.0, 0.0), None);
-        // Slider utama: klik kiri = mute, klik track = slider.
+        // Main slider: left click = mute, track click = slider.
         assert_eq!(hit(&spec, &l, 14.0, 46.0, 0.0), Some((1, Hit::Click(11))));
         assert_eq!(
             hit(&spec, &l, 156.0, 46.0, 0.0),
@@ -4612,7 +4612,7 @@ mod tests {
         assert!((slider_value(156.0, 30.0, 282.0) - 0.5).abs() < 1e-4);
         assert_eq!(slider_value(0.0, 30.0, 282.0), 0.0);
         assert_eq!(slider_value(500.0, 30.0, 282.0), 1.0);
-        // Slider per aplikasi: klik label = mute, klik track = slider.
+        // Per-app slider: label click = mute, track click = slider.
         assert_eq!(hit(&spec, &l, 40.0, 75.0, 0.0), Some((2, Hit::Click(21))));
         assert_eq!(
             hit(&spec, &l, 200.0, 75.0, 0.0),
@@ -4815,25 +4815,25 @@ mod tests {
         assert_eq!(spec.widgets[0].height(), CIRCLE_ROW_H);
         assert_eq!(l.rows[1].0, 10.0 + CIRCLE_ROW_H);
         let right = spec.width - spec.margin;
-        // Tombol lupakan di kiri slot gembok; sisanya baris.
+        // Forget button left of the lock slot; the rest is the row.
         assert_eq!(
             hit(&spec, &l, right - 40.0, 20.0, 0.0),
             Some((0, Hit::Click(400)))
         );
         assert_eq!(hit(&spec, &l, 100.0, 20.0, 0.0), Some((0, Hit::Click(100))));
-        // Kolom teks: badan = id kolom, mata = eye id.
+        // Text field: body = field id, eye = eye id.
         let y = l.rows[1].0 + 15.0;
         assert_eq!(hit(&spec, &l, 100.0, y, 0.0), Some((1, Hit::Click(8))));
         assert_eq!(
             hit(&spec, &l, right - 8.0, y, 0.0),
             Some((1, Hit::Click(9)))
         );
-        // Tombol: kiri Cancel, kanan Connect (aktif).
+        // Buttons: Cancel left, Connect right (enabled).
         let y = l.rows[2].0 + 18.0;
         assert_eq!(hit(&spec, &l, 40.0, y, 0.0), Some((2, Hit::Click(10))));
         assert_eq!(hit(&spec, &l, 250.0, y, 0.0), Some((2, Hit::Click(11))));
         assert_eq!(hit(&spec, &l, 40.0, l.rows[2].0 + 1.0, 0.0), None);
-        // Paragraf tidak bisa diklik.
+        // A paragraph is not clickable.
         assert_eq!(hit(&spec, &l, 40.0, l.rows[3].0 + 5.0, 0.0), None);
     }
 
@@ -4882,7 +4882,7 @@ mod tests {
             hit(&spec, &l, right - 8.0, y0, 0.0),
             Some((0, Hit::Click(400)))
         );
-        // Tanpa tombol lupakan: seluruh baris = klik baris (juga di tepi kanan).
+        // Without a forget button the whole row clicks the row (the right edge too).
         assert_eq!(
             hit(&spec, &l, right - 8.0, y1, 0.0),
             Some((1, Hit::Click(101)))
@@ -4927,7 +4927,7 @@ mod tests {
             *busy = true;
         }
         assert!(spins(&spec));
-        // Baris sibuk tidak menawarkan tombol lupakan.
+        // A busy row offers no forget button.
         let l = layout(&spec);
         let right = spec.width - spec.margin;
         assert_eq!(
@@ -4936,9 +4936,9 @@ mod tests {
         );
     }
 
-    // ---- Pusat Kontrol Clear: geometri sorotan, teks tile, hit mode sunting ----
+    // Clear Control Center: highlight geometry, tile text, edit mode hits.
 
-    /// Titik (x, y) berada di dalam persegi membulat (0,0,w,h) berradius r.
+    /// Point (x, y) is inside the rounded rect (0,0,w,h) with radius r.
     fn in_rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> bool {
         if x < 0.0 || y < 0.0 || x > w || y > h {
             return false;
@@ -4955,7 +4955,7 @@ mod tests {
         for r in [24.0, 14.0, 12.0, 6.0] {
             let (inset, pr) = header_hover_shape(r, HEADER_HOVER_H);
             let (px, py, pw) = (inset, inset, w - 2.0 * inset);
-            // Sampel tepi pil membulat; semuanya harus di dalam sudut tile.
+            // Samples of the rounded pill edge; all must be inside the tile corner.
             for k in 0..=360 {
                 let a = (k as f32).to_radians();
                 let (cx, cy) = (
@@ -4969,7 +4969,7 @@ mod tests {
                 let (x, y) = (cx + pr * a.cos(), cy + pr * a.sin());
                 assert!(in_rounded(x, y, w, h, r), "r={r} a={k} ({x},{y})");
             }
-            // Lingkaran chevron di kanan atas juga di dalam.
+            // The chevron circle at the top right is inside too.
             for k in 0..360 {
                 let a = (k as f32).to_radians();
                 let (x, y) = (
@@ -4986,7 +4986,7 @@ mod tests {
         for cy in [31.0_f32, 40.0, 100.0] {
             let (t2, s2) = tile_text_rects(10.0, 80.0, cy, true);
             let s2 = s2.expect("subtitle rect");
-            // Dua baris simetris terhadap cy, berhimpit tanpa tumpang tindih.
+            // Two lines symmetric about cy, touching without overlap.
             assert_eq!(t2[1] + t2[3], s2[1]);
             assert_eq!(((t2[1] + s2[1] + s2[3]) / 2.0), cy);
             let (t1, none) = tile_text_rects(10.0, 80.0, cy, false);
@@ -5112,7 +5112,7 @@ mod tests {
             hit(&spec, &l, 150.0, top + 10.0, 0.0),
             Some((0, Hit::Click(5)))
         );
-        // Area slider juga memilih ulang (tidak menggeser nilai).
+        // The slider area also picks again (does not move the value).
         assert_eq!(
             hit(&spec, &l, 150.0, top + 50.0, 0.0),
             Some((0, Hit::Click(5)))
@@ -5166,16 +5166,16 @@ mod tests {
         }]);
         assert!(staggers_on_open(&spec));
         let (rows, cells) = stagger_plan(&spec);
-        // Kisi bukan satu baris yang bergerak; tiap sel punya jadwalnya sendiri.
+        // The grid is not one moving row; each cell has its own schedule.
         assert_eq!(rows[0], RowAnim::STILL);
         assert_eq!(cells.len(), GRID_SLOTS);
         let d = |slot: usize| cells[slot].delay;
-        // Baris 0: Wi-Fi lalu Now Playing; baris 1: Bluetooth; baris 2: Hotspot lalu bulat kanan;
-        // baris 3: bulat kiri, lalu kapsul keempat.
+        // Row 0: Wi-Fi then Now Playing; row 1: Bluetooth; row 2: Hotspot then the right round button;
+        // row 3: left round button, then the fourth capsule.
         assert!(d(0) < d(4) && d(4) < d(1) && d(1) < d(2));
         assert!(d(2) < d(5) && d(5) < d(6) && d(6) < d(7));
         assert!(d(7) < d(8) && d(8) < d(3));
-        // Edit mode tidak diberi animasi buka berurutan.
+        // Edit mode gets no staggered open animation.
         let edit = edit_spec(vec![Widget::CcGrid {
             caps: Box::new([conn(1), conn(2), conn(3), conn(4)]),
             media: None,
@@ -5229,13 +5229,13 @@ mod tests {
 
     #[test]
     fn secondary_font_floor_is_enforced_at_any_menu_size() {
-        // Semua font sekunder dibentuk lewat tokens::secondary/caption (lantai MIN_SECONDARY_PT).
+        // Every secondary font is built through tokens::secondary/caption (MIN_SECONDARY_PT floor).
         for font in [0.0_f32, 9.0, 11.0, 13.0, 16.0, 30.0] {
             let base = tokens::body(font);
             assert!(tokens::secondary(base) >= tokens::MIN_SECONDARY_PT);
             assert!(tokens::caption(base) >= tokens::MIN_SECONDARY_PT);
         }
-        // Tidak ada pembentukan font sekunder manual di widgets.rs (harus lewat token).
+        // No manual secondary font construction in widgets.rs (it must go through tokens).
         let src = include_str!("widgets.rs");
         let manual = src
             .lines()

@@ -1,17 +1,16 @@
-//! Alert konfirmasi kaca di tengah layar untuk Restart / Shut Down / Log Out (pengganti message
-//! box bawaan Windows), memakai mesin kaca yang sama dengan menu dan panel (`host`, `PanelLook`,
-//! `Motion::panel`).
+//! Centered glass confirmation alert for Restart / Shut Down / Log Out (replaces the Windows message
+//! box), using the same glass engine as the menus and panels (`host`, `PanelLook`, `Motion::panel`).
 //!
-//! - Kartu kaca ±380x234 pt di tengah monitor tempat kursor berada, dengan scrim hitam ~30% di
-//!   monitor itu saja (dimulai di bawah bar: bar dan notch tidak digelapkan): SATU jendela layered ringan (alpha diatur lewat `SetLayeredWindowAttributes`,
-//!   dianimasikan oleh frame clock), bukan satu jendela per monitor. Klik pada scrim atau di luar
-//!   kartu tidak menutup apa pun (hanya mengembalikan fokus keyboard ke kartu).
-//! - Cancel = tombol bawaan: fokus awal, Enter/Esc = Cancel. Tab memindahkan fokus; Space/Enter pada
-//!   tombol aksi yang terfokus menjalankan aksi. Hitung mundur 1 dtk (timer hanya hidup selama
-//!   alert); habis = aksi dijalankan.
-//! - Tidak ada modal loop: bar tetap hidup. Satu instansi; semua resource dilepas saat ditutup.
-//! - Logika (keadaan, hitung mundur, fokus, kurva scrim) murni dan diuji tanpa jendela; aksi daya
-//!   dijalankan lewat `on_run` (di bar: `PowerBackend`, mendukung `WICTOP_POWER_DRYRUN=1`).
+//! - A glass card about 380x234 pt, centered on the monitor under the cursor, with a ~30% black scrim on
+//!   that monitor only (starting below the bar, so the bar and notch are not dimmed): ONE light layered
+//!   window (alpha set through `SetLayeredWindowAttributes`, animated by the frame clock), not one window
+//!   per monitor. Clicking the scrim closes nothing, it only returns keyboard focus to the card.
+//! - Cancel is the default button: initial focus, Enter/Esc = Cancel. Tab moves focus; Space/Enter on a
+//!   focused action button runs the action. A 1 s countdown (the timer lives only while the alert does)
+//!   runs the action when it expires.
+//! - No modal loop: the bar stays alive. Single instance; all resources are released on close.
+//! - The logic (state, countdown, focus, scrim curve) is pure and tested without a window; power actions
+//!   run through `on_run` (in the bar: `PowerBackend`, which honors `WICTOP_POWER_DRYRUN=1`).
 
 use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
@@ -58,7 +57,7 @@ const CLASS_SCRIM: PCWSTR = w!("WictopScrim");
 const TIMER_TICK: usize = 1;
 const TIMER_END: usize = 2;
 
-// Ukuran (pt). Kartu dialog kecil: ikon, judul, info, hitung mundur, dua tombol.
+// Sizes in pt: icon, title, info, countdown, two buttons.
 const CARD_W: f32 = 380.0;
 const CARD_H: f32 = 234.0;
 const MARGIN: f32 = 24.0;
@@ -67,17 +66,14 @@ const ICON_R: f32 = 24.0;
 const BTN_H: f32 = 30.0;
 const BTN_GAP: f32 = 10.0;
 
-/// Scrim: hitam ~30%, naik 160 ms, turun 120 ms (reduce-motion: 80/60 ms).
+/// Scrim: ~30% black, 160 ms in, 120 ms out (reduce-motion: 80/60 ms).
 pub const SCRIM_MAX: f32 = 0.30;
 const SCRIM_IN_MS: f32 = 160.0;
 const SCRIM_OUT_MS: f32 = 120.0;
 const SCRIM_IN_REDUCED_MS: f32 = 80.0;
 const SCRIM_OUT_REDUCED_MS: f32 = 60.0;
 
-// ---------------------------------------------------------------------------------------------
-// Logika murni
-
-/// Fokus keyboard di antara dua tombol.
+/// Keyboard focus between the two buttons.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Focus {
     Cancel,
@@ -95,7 +91,7 @@ pub enum Key {
     Right,
 }
 
-/// Hasil satu masukan.
+/// Result of one input.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Outcome {
     Stay,
@@ -103,7 +99,7 @@ pub enum Outcome {
     Run,
 }
 
-/// Keadaan alert: jenis aksi, sisa detik hitung mundur (None = tanpa), dan fokus.
+/// Action kind, countdown seconds left (None = no countdown), and focus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct State {
     pub kind: PowerKind,
@@ -112,7 +108,7 @@ pub struct State {
 }
 
 impl State {
-    /// `timeout_s` = 0: tanpa hitung mundur. Fokus awal selalu Cancel.
+    /// `timeout_s` = 0 means no countdown. Initial focus is always Cancel.
     pub fn new(kind: PowerKind, timeout_s: u32) -> Self {
         Self {
             kind,
@@ -121,7 +117,7 @@ impl State {
         }
     }
 
-    /// Satu detik berlalu; habis -> `Run`.
+    /// One second has passed; `Run` when the countdown expires.
     pub fn tick(&mut self) -> Outcome {
         if let Some(left) = self.remaining.as_mut() {
             *left = left.saturating_sub(1);
@@ -154,7 +150,7 @@ impl State {
         }
     }
 
-    /// Klik/aktivasi satu tombol.
+    /// Click or activate a button.
     pub fn activate(&self, button: Focus) -> Outcome {
         match button {
             Focus::Cancel => Outcome::Cancel,
@@ -163,7 +159,7 @@ impl State {
     }
 }
 
-/// Terapkan hasil ke `backend`; true bila alert harus ditutup.
+/// Apply the outcome to `backend`; true when the alert must close.
 pub fn apply(outcome: Outcome, kind: PowerKind, backend: &dyn PowerBackend) -> bool {
     match outcome {
         Outcome::Stay => false,
@@ -175,14 +171,14 @@ pub fn apply(outcome: Outcome, kind: PowerKind, backend: &dyn PowerBackend) -> b
     }
 }
 
-/// Penjaga satu instansi: permintaan kedua tidak menumpuk.
+/// Single-instance guard: a second request does not stack.
 #[derive(Default)]
 pub struct Gate {
     open: bool,
 }
 
 impl Gate {
-    /// true bila boleh membuka (dan menandai terbuka).
+    /// True if opening is allowed (and marks it open).
     pub fn enter(&mut self) -> bool {
         !std::mem::replace(&mut self.open, true)
     }
@@ -226,7 +222,7 @@ pub fn countdown(kind: PowerKind, seconds: u32) -> String {
     format!("{what} automatically in {seconds} {unit}…")
 }
 
-/// Warna aksen per jenis: Restart = aksen/biru, Shut Down = merah, Log Out = abu netral.
+/// Accent per kind: Restart = accent/blue, Shut Down = red, Log Out = neutral gray.
 pub fn accent_for(kind: PowerKind, look: &PanelLook) -> Rgb {
     match kind {
         PowerKind::Restart => look.accent,
@@ -247,7 +243,7 @@ pub fn accent_for(kind: PowerKind, look: &PanelLook) -> Rgb {
     }
 }
 
-/// Radius kartu per tema: Classic 14, Clear 30, Frosted 24.
+/// Card radius per look: Classic 14, Clear 30, Frosted 24.
 pub fn radius_for(glass: GlassMaterial) -> f32 {
     match glass {
         GlassMaterial::Classic => 14.0,
@@ -261,7 +257,7 @@ fn smooth(x: f32) -> f32 {
     x * x * (3.0 - 2.0 * x)
 }
 
-/// Kurva scrim: dari `from` ke `to` selama `ms`, dimulai di `start_ms`.
+/// Scrim curve from `from` to `to` over `ms`, starting at `start_ms`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fade {
     pub start_ms: f64,
@@ -307,9 +303,6 @@ impl Fade {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Penggambaran
-
 struct Fonts {
     title: IDWriteTextFormat,
     body: IDWriteTextFormat,
@@ -318,7 +311,7 @@ struct Fonts {
 
 impl Fonts {
     fn new(family: &str, size: f32) -> Result<Self> {
-        // SAFETY: factory DirectWrite bersama; string hidup selama panggilan.
+        // SAFETY: shared DirectWrite factory; the string lives for the duration of the call.
         unsafe {
             let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let family = font_family(&factory, family, "Segoe UI");
@@ -345,7 +338,7 @@ impl Fonts {
     }
 }
 
-/// Letak dua tombol di dalam kartu (koordinat kartu, tanpa margin): (Cancel, Action).
+/// Rects of the two buttons (card coordinates, without margin): (Cancel, Action).
 fn button_rects() -> (D2D_RECT_F, D2D_RECT_F) {
     let w = (CARD_W - 2.0 * PAD - BTN_GAP) / 2.0;
     let y = CARD_H - PAD - BTN_H;
@@ -356,32 +349,32 @@ fn inside(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-/// Apa yang digambar: keadaan + interaksi.
+/// What gets drawn: state plus interaction.
 struct View<'a> {
     state: &'a State,
     hover: Option<Focus>,
     pressed: Option<Focus>,
     look: &'a PanelLook,
     scale: f32,
-    /// Fokus keyboard terlihat (setelah ada masukan keyboard, atau alert baru dibuka).
+    /// Keyboard focus is visible (after keyboard input, or when the alert has just opened).
     show_focus: bool,
 }
 
-/// Gambar isi kartu (tanpa bayangan) dengan pojok kiri atas kartu di (MARGIN, MARGIN).
+/// Draw the card contents (no shadow) with the card's top-left corner at (MARGIN, MARGIN).
 fn draw_card(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> Result<()> {
     let look = v.look;
     let kind = v.state.kind;
     let accent = accent_for(kind, look);
     let (x0, y0) = (MARGIN, MARGIN);
     let radius = radius_for(look.glass);
-    // SAFETY: di antara BeginDraw dan EndDraw.
+    // SAFETY: between BeginDraw and EndDraw.
     unsafe {
         let brush = dc.CreateSolidColorBrush(&color(look.tint.0, look.tint.1), None)?;
         let set = |c: (Rgb, f32)| brush.SetColor(&color(c.0, c.1));
         let body = rect(x0, y0, CARD_W, CARD_H);
         dc.FillRoundedRectangle(&rounded(body, radius), &brush);
 
-        // Ikon: lingkaran berwarna + simbol putih gambar sendiri.
+        // Icon: colored circle with a hand-drawn white symbol.
         let (cx, cy) = (x0 + CARD_W / 2.0, y0 + PAD + ICON_R);
         set((accent, 1.0));
         dc.FillEllipse(
@@ -395,7 +388,6 @@ fn draw_card(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> Result<()> {
         set((Rgb(255, 255, 255), 1.0));
         draw_glyph(dc, &brush, kind, cx, cy)?;
 
-        // Teks.
         set(look.text);
         let title_y = y0 + PAD + ICON_R * 2.0 + 8.0;
         text(
@@ -423,7 +415,6 @@ fn draw_card(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> Result<()> {
             );
         }
 
-        // Tombol.
         let (cancel, action) = button_rects();
         let shift =
             |r: D2D_RECT_F| rect(r.left + x0, r.top + y0, r.right - r.left, r.bottom - r.top);
@@ -465,7 +456,7 @@ fn draw_card(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> Result<()> {
             set(ink);
             text(dc, &brush, label, &fonts.button, r);
             if v.show_focus && v.state.focus == which {
-                // Cincin fokus terlihat di luar tombol.
+                // Focus ring sits outside the button.
                 set((look.accent, 0.95));
                 let ring = rect(
                     r.left - 2.5,
@@ -477,7 +468,7 @@ fn draw_card(dc: &ID2D1DeviceContext, fonts: &Fonts, v: &View) -> Result<()> {
             }
         }
 
-        // Tepi kartu: kaca (Clear/Frosted) atau garis ganda Classic.
+        // Card edge: glass (Clear/Frosted) or the Classic double line.
         if look.glass != GlassMaterial::Classic {
             super::draw::draw_glass_rim(dc, body, radius, v.scale, look.dark, 1.0, false, 1.0)?;
         } else {
@@ -519,7 +510,7 @@ fn text(
     r: D2D_RECT_F,
 ) {
     let wide: Vec<u16> = s.encode_utf16().collect();
-    // SAFETY: di antara BeginDraw dan EndDraw.
+    // SAFETY: between BeginDraw and EndDraw.
     unsafe {
         dc.DrawText(
             &wide,
@@ -536,8 +527,8 @@ fn pt(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-/// Simbol aksi dengan path Direct2D (garis putih membulat): Restart = panah melingkar, Shut Down =
-/// simbol power, Log Out = pintu + panah keluar.
+/// Action symbol as Direct2D paths (rounded white lines): Restart = circular arrow, Shut Down = power
+/// symbol, Log Out = door with an outgoing arrow.
 unsafe fn draw_glyph(
     dc: &ID2D1DeviceContext,
     brush: &windows::Win32::Graphics::Direct2D::ID2D1SolidColorBrush,
@@ -565,7 +556,7 @@ unsafe fn draw_glyph(
     let r = 11.0;
     match kind {
         PowerKind::Restart => {
-            // Busur 290° searah jarum jam; celah di kanan atas.
+            // 290° clockwise arc; gap at the top right.
             let (from, sweep) = (-35.0f32, 290.0f32);
             sink.BeginFigure(on_circle(r, from), D2D1_FIGURE_BEGIN_HOLLOW);
             sink.AddArc(&D2D1_ARC_SEGMENT {
@@ -581,7 +572,7 @@ unsafe fn draw_glyph(
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
         }
         PowerKind::ShutDown => {
-            // Busur 300° dengan celah di atas, ditambah garis tegak.
+            // 300° arc with a gap at the top, plus a vertical stroke.
             let (from, sweep) = (-60.0f32, 300.0f32);
             sink.BeginFigure(on_circle(r, from), D2D1_FIGURE_BEGIN_HOLLOW);
             sink.AddArc(&D2D1_ARC_SEGMENT {
@@ -600,7 +591,7 @@ unsafe fn draw_glyph(
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
         }
         PowerKind::SignOut => {
-            // Kusen pintu terbuka di kiri, panah ke kanan.
+            // Open door frame on the left, arrow pointing right.
             sink.BeginFigure(pt(cx - 2.0, cy - 11.0), D2D1_FIGURE_BEGIN_HOLLOW);
             sink.AddLine(pt(cx - 10.0, cy - 11.0));
             sink.AddLine(pt(cx - 10.0, cy + 11.0));
@@ -619,7 +610,7 @@ unsafe fn draw_glyph(
     dc.DrawGeometry(&path, brush, 2.6, &style);
 
     if kind == PowerKind::Restart {
-        // Kepala panah di ujung busur, searah singgung (searah jarum jam).
+        // Arrowhead at the end of the arc, along the clockwise tangent.
         let a = (-35.0f32 + 290.0).to_radians();
         let tip_base = pt(cx + r * a.cos(), cy + r * a.sin());
         let tangent = pt(-a.sin(), a.cos());
@@ -639,16 +630,13 @@ unsafe fn draw_glyph(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------------------------
-// Jendela
-
 pub struct Request {
     pub kind: PowerKind,
     pub timeout_s: u32,
     pub look: PanelLook,
     pub font: String,
     pub font_size: f32,
-    /// Pelaksana aksi daya (di bar: `SystemPower`; tes: palsu).
+    /// Runs the power action (in the bar: `SystemPower`; tests: a fake).
     pub backend: Rc<dyn PowerBackend>,
 }
 
@@ -681,7 +669,7 @@ fn register() {
     thread_local! { static DONE: OnceCell<()> = const { OnceCell::new() }; }
     DONE.with(|d| {
         d.get_or_init(|| {
-            // SAFETY: pendaftaran kelas jendela biasa.
+            // SAFETY: ordinary window class registration.
             unsafe {
                 let Ok(module) = GetModuleHandleW(None) else {
                     return;
@@ -706,12 +694,12 @@ fn register() {
     });
 }
 
-/// Alert terbuka?
+/// Is the alert open?
 pub fn is_open() -> bool {
     SESSION.with(|s| s.try_borrow().map(|s| s.is_some()).unwrap_or(true))
 }
 
-/// Monitor di bawah kursor: (kotak penuh, skala DPI).
+/// Monitor under the cursor: (full rect, DPI scale).
 fn active_monitor() -> (RECT4, i32, f32) {
     let mut cursor = POINT::default();
     let mut info = MONITORINFO {
@@ -719,7 +707,7 @@ fn active_monitor() -> (RECT4, i32, f32) {
         ..Default::default()
     };
     let (mut dpi, mut unused) = (96u32, 96u32);
-    // SAFETY: struct keluaran lengkap.
+    // SAFETY: the out structs are fully sized.
     unsafe {
         let _ = GetCursorPos(&mut cursor);
         let monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
@@ -747,9 +735,9 @@ struct RECT4 {
     bottom: i32,
 }
 
-/// Area scrim: seluruh monitor, tetapi dimulai di bawah bar (batas atas area kerja) agar bar dan notch
-/// tidak ikut digelapkan. Tanpa ruang yang dipesan bar (auto-hide / tak ada) `work_top` sama dengan
-/// atas monitor, jadi hasilnya seluruh monitor. Nilai di luar monitor dijepit.
+/// Scrim area: the whole monitor, but starting below the bar (top of the work area) so the bar and notch
+/// are not dimmed. With no space reserved (auto-hide or no bar), `work_top` equals the monitor top, so
+/// the result is the whole monitor. Values outside the monitor are clamped.
 fn scrim_rect(monitor: RECT4, work_top: i32) -> RECT4 {
     RECT4 {
         top: work_top.clamp(monitor.top, monitor.bottom - 1),
@@ -757,11 +745,11 @@ fn scrim_rect(monitor: RECT4, work_top: i32) -> RECT4 {
     }
 }
 
-/// Buka alert. false = gagal dibuat (pemanggil memakai cadangan). Bila sudah terbuka, tidak
-/// menumpuk: alert yang ada dinaikkan dan true dikembalikan.
+/// Open the alert. false = creation failed (the caller uses its fallback). If one is already open it is
+/// not stacked: the existing alert is raised and true is returned.
 pub fn open(gpu: &Gpu, req: Request) -> bool {
     if is_open() {
-        // Sedang menutup: selesaikan seketika; terbuka normal: jangan menumpuk.
+        // Closing: finish immediately. Open normally: do not stack.
         let closing = SESSION.with(|s| {
             s.try_borrow()
                 .ok()
@@ -795,7 +783,7 @@ pub fn open(gpu: &Gpu, req: Request) -> bool {
     }
 }
 
-/// Tutup tanpa menjalankan apa pun (mis. wictop keluar).
+/// Close without running anything (for example when wictop exits).
 pub fn close() {
     start_close(false);
     destroy_now();
@@ -819,7 +807,7 @@ fn destroy_now() {
     GATE.with_borrow_mut(|g| g.leave());
 }
 
-/// Mulai animasi tutup; `run` = jalankan aksi setelahnya.
+/// Start the close animation; `run` = run the action afterwards.
 fn start_close(run: bool) {
     let action = SESSION.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
@@ -832,7 +820,7 @@ fn start_close(run: bool) {
         Some((s.state.kind, run))
     });
     if let Some((kind, true)) = action {
-        // Dijalankan di luar pinjaman SESSION.
+        // Run outside the SESSION borrow.
         let backend = SESSION.with(|slot| {
             slot.try_borrow()
                 .ok()
@@ -861,10 +849,10 @@ impl Session {
         let (ww, wh) = (px(CARD_W + 2.0 * MARGIN), px(CARD_H + 2.0 * MARGIN));
         let (mw, mh) = (mon.right - mon.left, mon.bottom - mon.top);
         let sc = scrim_rect(mon, work_top);
-        // Sedikit di atas tengah layar.
+        // Slightly above the screen center.
         let wx = mon.left + (mw - ww) / 2;
         let wy = mon.top + (mh - wh) / 2 - px(mh as f32 / scale * 0.04);
-        // SAFETY: kelas sudah terdaftar; jendela popup tanpa pointer data.
+        // SAFETY: the class is registered; popup window with no data pointer.
         let (scrim, hwnd) = unsafe {
             let module = GetModuleHandleW(None).ok()?;
             let scrim = CreateWindowExW(
@@ -908,7 +896,7 @@ impl Session {
         let mut s = Self {
             hwnd,
             scrim,
-            // SAFETY: tanpa prasyarat.
+            // SAFETY: no preconditions.
             previous: unsafe { GetForegroundWindow() },
             gpu: gpu.clone(),
             host,
@@ -973,7 +961,7 @@ impl Session {
     }
 
     fn show(&self) {
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetLayeredWindowAttributes(self.scrim, Default::default(), 0, LWA_ALPHA);
             let _ = ShowWindow(self.scrim, SW_SHOWNOACTIVATE);
@@ -998,7 +986,7 @@ impl Session {
                 }
             });
         }
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -1019,13 +1007,13 @@ impl Session {
 
     fn set_scrim(&self, level: f32) {
         let a = (level.clamp(0.0, 1.0) * 255.0).round() as u8;
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = SetLayeredWindowAttributes(self.scrim, Default::default(), a, LWA_ALPHA);
         }
     }
 
-    /// Satu detak frame: scrim mengikuti kurva; berhenti saat selesai.
+    /// One frame tick: the scrim follows the curve and stops when done.
     fn frame(&mut self) {
         let now = frame::now_ms();
         self.set_scrim(self.fade.level(now));
@@ -1038,14 +1026,14 @@ impl Session {
         let now = frame::now_ms();
         let from = self.fade.level(now);
         self.fade = Fade::close(now, from, self.reduced);
-        // SAFETY: jendela milik kita.
+        // SAFETY: our own window.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_TICK);
-            // Kembalikan fokus segera ke jendela sebelumnya.
+            // Give focus back to the previous window right away.
             if GetForegroundWindow() == self.hwnd && IsWindow(Some(self.previous)).as_bool() {
                 let _ = SetForegroundWindow(self.previous);
             }
-            // Selama animasi tutup, kartu tembus klik.
+            // The card is click-through during the close animation.
             let ex = GetWindowLongW(self.hwnd, GWL_EXSTYLE);
             SetWindowLongW(
                 self.hwnd,
@@ -1070,7 +1058,7 @@ impl Session {
     }
 
     fn destroy(self) {
-        // SAFETY: jendela milik kita, di thread ini.
+        // SAFETY: our own window, on this thread.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_TICK);
             let _ = KillTimer(Some(self.hwnd), TIMER_END);
@@ -1108,7 +1096,7 @@ fn key_of(vk: u16) -> Option<Key> {
         VK_LEFT => Some(Key::Left),
         VK_RIGHT => Some(Key::Right),
         VK_TAB => {
-            // SAFETY: tanpa prasyarat.
+            // SAFETY: no preconditions.
             if unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 {
                 Some(Key::BackTab)
             } else {
@@ -1119,7 +1107,7 @@ fn key_of(vk: u16) -> Option<Key> {
     }
 }
 
-/// Jalankan `f` pada sesi aktif; hasilnya `Outcome` (bila ada) lalu diterapkan di luar pinjaman.
+/// Run `f` on the active session; any resulting `Outcome` is applied outside the borrow.
 fn with_session(hwnd: HWND, f: impl FnOnce(&mut Session) -> Outcome) -> Option<Outcome> {
     SESSION.with(|slot| {
         let mut slot = slot.try_borrow_mut().ok()?;
@@ -1233,7 +1221,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             destroy_now();
             LRESULT(0)
         }
-        // Alert modal secara perilaku: tidak menutup saat kehilangan fokus.
+        // Behaves modally: losing focus does not close it.
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
@@ -1247,7 +1235,7 @@ unsafe extern "system" fn scrim_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
-        // Klik di luar kartu tidak melakukan apa pun, hanya mengembalikan fokus keyboard ke kartu.
+        // A click outside the card only returns keyboard focus to it.
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             raise();
             LRESULT(0)
@@ -1257,15 +1245,13 @@ unsafe extern "system" fn scrim_proc(
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
     use windows_numerics::Matrix3x2;
 
-    /// Pelaksana palsu: mencatat aksi, tidak pernah memanggil Windows.
+    /// Fake runner: records actions and never calls Windows.
     #[derive(Default)]
     struct Fake(RefCell<Vec<PowerKind>>);
 
@@ -1348,7 +1334,7 @@ mod tests {
 
     #[test]
     fn confirm_false_skips_the_alert_by_config() {
-        // Bar memutuskan lewat config.power.confirm; defaultnya true.
+        // The bar decides through config.power.confirm; the default is true.
         assert!(crate::config::Power::default().confirm);
         assert_eq!(crate::config::Power::default().confirm_timeout_s, 60);
     }
@@ -1384,12 +1370,12 @@ mod tests {
             right: 1920,
             bottom: 1080,
         };
-        // Bar memesan 32 px: scrim mulai di bawahnya, sisi lain tetap monitor penuh.
+        // The bar reserves 32 px: the scrim starts below it, the other sides stay full monitor.
         let r = scrim_rect(m, 32);
         assert_eq!((r.left, r.top, r.right, r.bottom), (0, 32, 1920, 1080));
-        // Bar auto-hide / tanpa bar: seluruh monitor.
+        // Auto-hide bar or no bar: the whole monitor.
         assert_eq!(scrim_rect(m, 0), m);
-        // Monitor kedua dengan origin tidak nol; nilai di luar monitor dijepit.
+        // Second monitor with a non-zero origin; values outside the monitor are clamped.
         let m2 = RECT4 {
             left: 1920,
             top: -200,
@@ -1435,7 +1421,7 @@ mod tests {
         assert_ne!(c(PowerKind::Restart), c(PowerKind::SignOut));
     }
 
-    /// 3 aksi x 3 tema (grid): `./build.sh test --release -- --ignored render_alert --nocapture`
+    /// 3 actions x 3 looks (grid): `./build.sh test --release -- --ignored render_alert --nocapture`
     #[test]
     #[ignore]
     fn render_alert_grid() {

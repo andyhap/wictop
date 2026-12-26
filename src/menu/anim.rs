@@ -1,28 +1,28 @@
-//! Logika murni animasi isi panel Pusat Notifikasi (tanpa Win32): jadwal masuk bertahap, transisi
-//! saat baris berubah (geser, keluar, masuk), dan penentuan kapan refresh perlu menggambar ulang.
-//! Waktu selalu dalam milidetik dari jam frame (`frame::now_ms`); penggambar hanya membaca `RowFx`.
+//! Pure animation logic for the Notification Center panel contents (no Win32): the staggered entrance
+//! schedule, transitions when rows change (slide, exit, enter), and whether a refresh needs a redraw.
+//! Time is always in frame-clock milliseconds (`frame::now_ms`); the painter only reads `RowFx`.
 
 use std::collections::HashMap;
 
-/// Selisih mulai antar baris saat panel dibuka.
+/// Start offset between rows when the panel opens.
 pub const ENTER_STEP_MS: f64 = 28.0;
-/// Batas jumlah baris yang diberi jeda berurutan (sisanya ikut baris terakhir yang diberi jeda).
+/// Maximum number of rows staggered in sequence (the rest follow the last staggered one).
 const ENTER_MAX_STAGGER_ROWS: usize = 7;
 pub const ENTER_MS: f64 = 220.0;
-/// Baris masuk naik dari bawah sejauh ini (pt).
+/// Entering rows rise from this far below (pt).
 pub const ENTER_RISE: f32 = 8.0;
 pub const MOVE_MS: f64 = 200.0;
 pub const LEAVE_MS: f64 = 160.0;
-/// Kartu yang dihapus bergeser ke kanan sejauh ini (pt) sambil memudar.
+/// A removed card slides this far to the right (pt) while fading.
 pub const LEAVE_SLIDE: f32 = 36.0;
-/// Jeda antar kartu saat beberapa kartu keluar bersamaan (Clear).
+/// Delay between cards when several leave at once (Clear).
 pub const LEAVE_STEP_MS: f64 = 30.0;
-/// Total jeda bertahap (ms) yang diizinkan antar baris pertama dan terakhir pada transisi
-/// halaman; dengan banyak baris, langkah antar-baris mengecil agar animasi tidak memanjang.
+/// Total stagger (ms) allowed between the first and last row in a page transition; with many rows the
+/// per-row step shrinks so the animation does not stretch.
 pub const STAGGER_TOTAL_MS: f64 = 240.0;
 
-/// Langkah efektif antar baris untuk `n` baris yang bergantian: `step` bila totalnya muat
-/// dalam `STAGGER_TOTAL_MS`, kalau tidak dikecilkan.
+/// Effective step between rows for `n` staggered rows: `step` if the total fits in `STAGGER_TOTAL_MS`,
+/// otherwise smaller.
 pub fn stagger_step(step: f64, n: usize) -> f64 {
     if n <= 1 {
         step
@@ -30,18 +30,18 @@ pub fn stagger_step(step: f64, n: usize) -> f64 {
         step.min(STAGGER_TOTAL_MS / (n - 1) as f64)
     }
 }
-/// Baris di bawah kartu yang keluar mulai naik sesudah jeda ini.
+/// Rows below a leaving card start moving up after this delay.
 pub const CLOSE_GAP_MS: f64 = 80.0;
-/// Umpan balik tekan: waktu menuju/dari tekan penuh.
+/// Press feedback: time to reach and to release a full press.
 pub const PRESS_MS: f64 = 90.0;
 
-/// Efek gambar satu baris: geser (pt) dan opasitas.
+/// Draw effect of one row: offset (pt) and opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowFx {
     pub dx: f32,
     pub dy: f32,
     pub alpha: f32,
-    /// Skala 1.0 = normal (kode PIN, ceklis tersambung).
+    /// Scale 1.0 = normal (PIN code, connected checkmark).
     pub scale: f32,
 }
 
@@ -58,35 +58,35 @@ impl RowFx {
     }
 }
 
-/// Ease-out kubik, t di 0..=1.
+/// Cubic ease-out, t in 0..=1.
 pub fn ease_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }
 
-/// Kemajuan mentah 0..=1 untuk jeda `delay` dan durasi `dur`.
+/// Raw progress 0..=1 for a `delay` and a duration `dur`.
 pub fn progress(elapsed: f64, delay: f64, dur: f64) -> f32 {
     (((elapsed - delay) / dur.max(1.0)).clamp(0.0, 1.0)) as f32
 }
 
-/// Jadwal satu baris yang ada di spec sekarang: mulai dari `dy0`/`alpha0` lalu menuju diam.
+/// Schedule of one row in the current spec: starts at `dy0`/`alpha0` and settles to rest.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowAnim {
     pub delay: f64,
     pub dur: f64,
     pub dy0: f32,
     pub alpha0: f32,
-    /// Geser horizontal awal (pt); menuju 0.
+    /// Initial horizontal offset (pt); goes to 0.
     pub dx0: f32,
-    /// Skala awal; menuju 1.0.
+    /// Initial scale; goes to 1.0.
     pub scale0: f32,
-    /// Getar horizontal (amplitudo pt, 0 = tidak) yang berjalan SHAKE_MS sejak `delay_shake`.
+    /// Horizontal shake (amplitude in pt, 0 = none) that runs for SHAKE_MS from `delay_shake`.
     pub shake: f32,
     pub delay_shake: f64,
 }
 
 impl RowAnim {
-    /// Baris diam (tanpa efek).
+    /// A row at rest (no effect).
     pub const STILL: RowAnim = RowAnim {
         delay: 0.0,
         dur: 1.0,
@@ -122,7 +122,7 @@ impl RowAnim {
         }
     }
 
-    /// Tanpa efek sama sekali (tidak perlu menggambar ulang).
+    /// No effect at all (no redraw needed).
     pub fn is_still(&self) -> bool {
         self.dy0 == 0.0
             && self.dx0 == 0.0
@@ -132,7 +132,7 @@ impl RowAnim {
     }
 }
 
-/// Getar: 2 siklus sinus yang meredup, amplitudo 1 (kalikan dengan `SHAKE_AMP`).
+/// Shake: 2 decaying sine cycles with amplitude 1 (multiply by `SHAKE_AMP`).
 pub fn shake_wave(t_ms: f64) -> f32 {
     if !(0.0..SHAKE_MS).contains(&t_ms) {
         return 0.0;
@@ -141,36 +141,36 @@ pub fn shake_wave(t_ms: f64) -> f32 {
     (t * std::f32::consts::TAU * SHAKE_CYCLES).sin() * (1.0 - t)
 }
 
-/// Pergantian layar (mode) panel: isi lama keluar, isi baru masuk dari sisi yang berlawanan.
+/// Panel screen (mode) change: old content leaves, new content enters from the opposite side.
 pub const SCREEN_OUT_MS: f64 = 110.0;
 pub const SCREEN_IN_MS: f64 = 170.0;
-/// Isi baru mulai sedikit sebelum isi lama habis (total <= 250 ms).
+/// New content starts slightly before the old one is gone (total <= 250 ms).
 pub const SCREEN_IN_DELAY: f64 = 80.0;
 pub const SCREEN_OUT_SLIDE: f32 = 6.0;
 pub const SCREEN_IN_SLIDE: f32 = 8.0;
 pub const SHAKE_AMP: f32 = 4.0;
 pub const SHAKE_MS: f64 = 220.0;
 pub const SHAKE_CYCLES: f32 = 2.0;
-/// Awal getar bila bersamaan dengan pergantian layar (agar total tetap <= 250 ms).
+/// Shake start when it coincides with a screen change (keeps the total <= 250 ms).
 pub const SHAKE_DELAY_WITH_SCREEN: f64 = 30.0;
 pub const FOCUS_FADE_MS: f64 = 120.0;
 pub const BTN_FADE_MS: f64 = 100.0;
 pub const POP_MS: f64 = 160.0;
 pub const POP_FROM: f32 = 0.8;
 pub const CODE_FROM: f32 = 0.96;
-/// Tinggi kartu berubah mulus dalam waktu ini (sama dengan total transisi layar).
+/// The card height changes smoothly over this time (same as the whole screen transition).
 pub const CARD_MS: f64 = 250.0;
 
-/// Tinggi kartu yang terlihat `elapsed` ms setelah perubahan dari `from` ke `to` (piksel):
-/// ease-out kubik, monoton, tepat `from` di awal dan `to` di akhir.
+/// Visible card height `elapsed` ms after a change from `from` to `to` (pixels): cubic ease-out,
+/// monotonic, exactly `from` at the start and `to` at the end.
 pub fn card_height(from: f32, to: f32, elapsed: f64) -> f32 {
     from + (to - from) * ease_out(progress(elapsed, 0.0, CARD_MS))
 }
 
-/// Pesan galat masuk turun dari atas sejauh ini (pt).
+/// An incoming error message drops in from this far above (pt).
 pub const ERROR_DROP: f32 = 6.0;
 
-/// Arah pergantian layar: maju (lebih dalam) atau kembali.
+/// Direction of a screen change: forward (deeper) or back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
     Forward,
@@ -178,7 +178,7 @@ pub enum Dir {
 }
 
 impl Dir {
-    /// Maju: isi lama bergeser ke kiri, isi baru datang dari kanan (+1 = kanan).
+    /// Forward: old content slides left, new content comes in from the right (+1 = right).
     pub fn sign(self) -> f32 {
         match self {
             Dir::Forward => 1.0,
@@ -187,7 +187,7 @@ impl Dir {
     }
 }
 
-/// Layar dengan nomor lebih besar dianggap lebih dalam.
+/// A screen with a higher number counts as deeper.
 pub fn screen_dir(old: u8, new: u8) -> Dir {
     if new >= old {
         Dir::Forward
@@ -196,7 +196,7 @@ pub fn screen_dir(old: u8, new: u8) -> Dir {
     }
 }
 
-/// Transisi layar: semua baris lama memudar sambil bergeser, semua baris baru masuk.
+/// Screen transition: all old rows fade while sliding, all new rows enter.
 pub fn screen_transition(old_rows: usize, new_rows: usize, dir: Dir) -> Transition {
     let sg = dir.sign();
     Transition {
@@ -221,24 +221,24 @@ pub fn screen_transition(old_rows: usize, new_rows: usize, dir: Dir) -> Transiti
     }
 }
 
-/// Nilai pudar 0..=1 (ease-out) untuk perubahan yang dimulai di `since`.
+/// Fade value 0..=1 (ease-out) for a change that began at `since`.
 pub fn fade_amount(since: f64, now: f64, dur: f64) -> f32 {
     ease_out(progress(now - since, 0.0, dur))
 }
 
-/// Dari `from` menuju `to` untuk perubahan di `since` (arah balik di tengah jalan tetap mulus).
+/// From `from` towards `to` for a change at `since` (reversing midway stays smooth).
 pub fn lerp_fade(from: f32, to: f32, since: f64, now: f64, dur: f64) -> f32 {
     from + (to - from) * fade_amount(since, now, dur)
 }
 
-/// Baris yang sedang keluar (sudah tidak ada di spec baru); digambar di posisi lamanya.
+/// A leaving row (no longer in the new spec), drawn at its old position.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LeaveAnim {
-    /// Indeks baris di spec lama.
+    /// Row index in the old spec.
     pub old_index: usize,
     pub delay: f64,
     pub dur: f64,
-    /// Jarak geser horizontal akhir (pt).
+    /// Final horizontal travel (pt).
     pub slide: f32,
 }
 
@@ -262,7 +262,7 @@ impl LeaveAnim {
     }
 }
 
-/// Jadwal masuk panel: tiap baris naik dan memudar masuk berurutan.
+/// Panel entrance schedule: rows rise and fade in one after another.
 pub fn enter_plan(rows: usize) -> Vec<RowAnim> {
     (0..rows)
         .map(|i| RowAnim {
@@ -275,8 +275,8 @@ pub fn enter_plan(rows: usize) -> Vec<RowAnim> {
         .collect()
 }
 
-/// Jadwal masuk unit ke-`k` dari `n` unit yang tampil berurutan (ubin Pusat Kontrol): naik dan
-/// memudar masuk; langkah antar unit mengecil bila `n` banyak (`stagger_step`), jadi total tetap pendek.
+/// Entrance schedule of unit `k` of `n` sequential units (Control Center tiles): rise and fade in; the
+/// step between units shrinks when `n` is large (`stagger_step`), so the total stays short.
 pub fn unit_enter(k: usize, n: usize) -> RowAnim {
     RowAnim {
         delay: k as f64 * stagger_step(ENTER_STEP_MS, n),
@@ -287,18 +287,18 @@ pub fn unit_enter(k: usize, n: usize) -> RowAnim {
     }
 }
 
-/// Hasil membandingkan susunan baris lama dan baru.
+/// Result of comparing the old and new row layouts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transition {
-    /// Sejajar dengan baris spec baru.
+    /// Parallel to the new spec's rows.
     pub rows: Vec<RowAnim>,
     pub leaving: Vec<LeaveAnim>,
-    /// Untuk tiap baris baru: indeks baris lama yang cocok (None = baris baru masuk).
+    /// For each new row: index of the matching old row (None = new row entering).
     pub matched: Vec<Option<usize>>,
 }
 
 impl Transition {
-    /// Kapan seluruh transisi selesai (ms sejak mulai).
+    /// When the whole transition is done (ms from start).
     pub fn end(&self) -> f64 {
         let r = self.rows.iter().map(RowAnim::end).fold(0.0, f64::max);
         let l = self.leaving.iter().map(LeaveAnim::end).fold(0.0, f64::max);
@@ -310,12 +310,12 @@ impl Transition {
     }
 }
 
-/// Satu baris untuk perbandingan: kunci identitas dan (atas, bawah) di kartu.
+/// One row for comparison: identity key and (top, bottom) within the card.
 pub type KeyedRow = (u64, (f32, f32));
 
-/// Cocokkan baris lama dan baru menurut kunci (urutan kemunculan dihormati untuk kunci kembar).
-/// Baris yang ada di keduanya bergeser dari posisi lama ke baru; yang hanya ada di baru masuk;
-/// yang hanya ada di lama keluar (bergeser ke kanan sambil memudar).
+/// Match old and new rows by key (occurrence order is respected for duplicate keys).
+/// Rows in both move from the old position to the new one; rows only in the new one enter; rows only in
+/// the old one leave (sliding right while fading).
 pub fn plan_transition(old: &[KeyedRow], new: &[KeyedRow]) -> Transition {
     let mut by_key: HashMap<u64, Vec<usize>> = HashMap::new();
     for (i, (k, _)) in old.iter().enumerate().rev() {
@@ -385,9 +385,9 @@ pub fn plan_transition(old: &[KeyedRow], new: &[KeyedRow]) -> Transition {
     }
 }
 
-/// Sesuaikan baris yang masuk: `enter_dy[i]` = Some(dy awal) menggantikan naik 8 pt (mis. galat
-/// turun dari atas); `pops[i]` = baris yang sudah ada tapi ceklisnya baru muncul (skala 0.8 -> 1);
-/// `scales[i]` = skala awal baris yang masuk (mis. kode PIN 0.96).
+/// Adjust entering rows: `enter_dy[i]` = Some(initial dy) replaces the 8 pt rise (e.g. an error dropping
+/// from above); `pops[i]` = an existing row whose checkmark just appeared (scale 0.8 -> 1);
+/// `scales[i]` = initial scale of an entering row (e.g. PIN code 0.96).
 pub fn style_rows(
     t: &mut Transition,
     enter_dy: &[Option<f32>],
@@ -410,8 +410,8 @@ pub fn style_rows(
     }
 }
 
-/// Tambahkan getar ke baris `rows` (indeks spec baru); `with_screen` = bersamaan pergantian layar.
-/// Mengembalikan jadwal selesai tertunda terpanjang (ms).
+/// Add a shake to `rows` (indices in the new spec); `with_screen` = together with a screen change.
+/// Returns the longest pending end time (ms).
 pub fn add_shake(rows: &mut [RowAnim], targets: &[usize], with_screen: bool) {
     let delay = if with_screen {
         SHAKE_DELAY_WITH_SCREEN
@@ -426,7 +426,7 @@ pub fn add_shake(rows: &mut [RowAnim], targets: &[usize], with_screen: bool) {
     }
 }
 
-/// Menggerakkan `amount` (0..=1) menuju `target` dengan laju 1/PRESS_MS per ms.
+/// Move `amount` (0..=1) towards `target` at 1/PRESS_MS per ms.
 pub fn press_step(amount: f32, target: f32, dt_ms: f64) -> f32 {
     let d = (dt_ms / PRESS_MS) as f32;
     if amount < target {
@@ -436,7 +436,7 @@ pub fn press_step(amount: f32, target: f32, dt_ms: f64) -> f32 {
     }
 }
 
-/// Refresh berkala hanya perlu menggambar ulang bila spec berubah.
+/// A periodic refresh only needs a redraw when the spec changed.
 pub fn needs_repaint<T: PartialEq>(current: &T, next: &T) -> bool {
     current != next
 }
@@ -476,12 +476,12 @@ mod tests {
         assert_eq!(plan[0].delay, 0.0);
         assert_eq!(plan[1].delay - plan[0].delay, ENTER_STEP_MS);
         assert_eq!(plan[3].delay, 3.0 * ENTER_STEP_MS);
-        // Sebelum jedwal: tersembunyi dan di bawah; sesudah: diam penuh.
+        // Before the schedule: hidden and low; after it: fully at rest.
         let before = plan[2].fx(0.0);
         assert_eq!((before.alpha, before.dy), (0.0, ENTER_RISE));
         assert!(plan[2].fx(plan[2].end()).dy.abs() < 1e-4);
         assert_eq!(plan[2].fx(plan[2].end() + 1.0), RowFx::NONE);
-        // Monoton: makin lama makin jelas.
+        // Monotonic: clearer over time.
         let a: Vec<f32> = (0..=10)
             .map(|k| plan[1].fx(plan[1].delay + 22.0 * k as f64).alpha)
             .collect();
@@ -498,13 +498,13 @@ mod tests {
 
     #[test]
     fn removing_a_card_slides_it_out_then_rows_below_rise() {
-        // Tiga kartu 63 pt; yang tengah dihapus.
+        // Three 63 pt cards; the middle one is removed.
         let old = [(1, (0.0, 63.0)), (2, (63.0, 126.0)), (3, (126.0, 189.0))];
         let new = [(1, (0.0, 63.0)), (3, (63.0, 126.0))];
         let t = plan_transition(&old, &new);
         assert_eq!(t.leaving.len(), 1);
         assert_eq!(t.leaving[0].old_index, 1);
-        // Kartu pertama diam; kartu ketiga mulai 63 pt lebih rendah lalu naik setelah jeda.
+        // The first card stays; the third starts 63 pt lower and moves up after the delay.
         assert_eq!(t.rows[0].dy0, 0.0);
         assert_eq!(t.rows[1].dy0, 63.0);
         assert_eq!(t.rows[1].delay, CLOSE_GAP_MS);
